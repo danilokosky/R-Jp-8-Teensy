@@ -535,8 +535,8 @@ void scanFaderBankCd74hc4067() {
 }
 
 void setup() {
-  // 1. Tela TFT 2.8" ILI9341 320x240 SPI (Clock 24MHz estável para fios de protoboard)
-  tft.begin(24000000);
+  // 1. Tela TFT 2.8" ILI9341 320x240 SPI (Inicializa PRIMEIRO para feedback visual imediato)
+  tft.begin();
   tft.setRotation(1);
   tft.fillScreen(0x0000);
 
