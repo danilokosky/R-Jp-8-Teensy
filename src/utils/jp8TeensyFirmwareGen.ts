@@ -848,8 +848,8 @@ public:
 
 #if JP8_STEREO_PAN
         const float pan = (static_cast<float>(v) / std::max(1, MaxVoices - 1));
-        const float gainL = 0.85f * (1.0f - 0.35f * pan);
-        const float gainR = 0.85f * (0.65f + 0.35f * pan);
+        const float gainL = 1.00f * (1.0f - 0.30f * pan);
+        const float gainR = 1.00f * (0.70f + 0.30f * pan);
         stepL += sample * gainL;
         stepR += sample * gainR;
 #else
@@ -861,7 +861,8 @@ public:
       accumR += stepR;
     }
 
-    const float invOs = (1.0f / static_cast<float>(Oversample)) * 0.28f;
+    // Ganho Master 100% Full-Scale (0 dBFS no DAC PCM5102A com soft-clip analógico OTA)
+    const float invOs = (1.0f / static_cast<float>(Oversample)) * 1.15f;
     outLeft  = fastOtaTanh(accumL * invOs);
     outRight = fastOtaTanh(accumR * invOs);
 
@@ -1074,6 +1075,7 @@ private:
     const float G = g / (1.0f + g);
     const float kRes = (params_.vcfResonance / 10.0f) * 3.85f;
 
+    const float vcfMakeup = (1.0f + 0.55f * kRes) * 1.45f;
 #if JP8_USE_ZDF
     const float G2 = G * G;
     const float G3 = G2 * G;
@@ -1085,14 +1087,14 @@ private:
     const float v1 = G * fastOtaTanh(y0 - v.vcfState[1]);  const float y1 = v1 + v.vcfState[1]; v.vcfState[1] = y1 + v1;
     const float v2 = G * fastOtaTanh(y1 - v.vcfState[2]);  const float y2 = v2 + v.vcfState[2]; v.vcfState[2] = y2 + v2;
     const float v3 = G * fastOtaTanh(y2 - v.vcfState[3]);  const float y3 = v3 + v.vcfState[3]; v.vcfState[3] = y3 + v3;
-    const float vcfOut = (params_.vcfSlopeDb == 12) ? y1 : y3;
+    const float vcfOut = ((params_.vcfSlopeDb == 12) ? y1 : y3) * vcfMakeup;
 #else
     float stageIn = hpfOut - kRes * v.vcfState[3];
     for (int p = 0; p < 4; ++p) {
       v.vcfState[p] += G * (stageIn - v.vcfState[p]);
       stageIn = v.vcfState[p];
     }
-    const float vcfOut = (params_.vcfSlopeDb == 12) ? v.vcfState[1] : v.vcfState[3];
+    const float vcfOut = ((params_.vcfSlopeDb == 12) ? v.vcfState[1] : v.vcfState[3]) * vcfMakeup;
 #endif
 
     // 7. VCA BA662A (ENV-2 * VCA Level * Velocity)
@@ -2238,8 +2240,8 @@ static const uint8_t kFont5x7[96][5] = {
 
 class BreadboardILI9341 {
 public:
-  static constexpr uint32_t kInitSpiHz = 4000000;
-  static constexpr uint32_t kDrawSpiHz = 8000000;
+  static constexpr uint32_t kInitSpiHz = 2000000;
+  static constexpr uint32_t kDrawSpiHz = 2000000;
 
   BreadboardILI9341(uint8_t cs, uint8_t dc, uint8_t rst, uint8_t mosi, uint8_t sck, uint8_t miso)
     : cs_(cs), dc_(dc), rst_(rst), mosi_(mosi), sck_(sck), miso_(miso) {}
@@ -2351,24 +2353,26 @@ public:
     if (y + h > height_) h = height_ - y;
     if (w <= 0 || h <= 0) return;
 
-    setAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
-                  static_cast<uint16_t>(x + w - 1), static_cast<uint16_t>(y + h - 1));
-
     const uint8_t hi = static_cast<uint8_t>(color >> 8);
     const uint8_t lo = static_cast<uint8_t>(color & 0xFF);
-    uint32_t total = static_cast<uint32_t>(w) * static_cast<uint32_t>(h);
 
-    SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
-    digitalWrite(dc_, HIGH);
-    digitalWrite(cs_, LOW);
-    delayMicroseconds(1);
-    while (total-- > 0) {
-      SPI.transfer(hi);
-      SPI.transfer(lo);
+    for (int row = 0; row < h; ++row) {
+      const uint16_t py = static_cast<uint16_t>(y + row);
+      setAddrWindow(static_cast<uint16_t>(x), py,
+                    static_cast<uint16_t>(x + w - 1), py);
+
+      SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
+      digitalWrite(dc_, HIGH);
+      digitalWrite(cs_, LOW);
+      delayMicroseconds(1);
+      for (int col = 0; col < w; ++col) {
+        SPI.transfer(hi);
+        SPI.transfer(lo);
+      }
+      delayMicroseconds(1);
+      digitalWrite(cs_, HIGH);
+      SPI.endTransaction();
     }
-    delayMicroseconds(1);
-    digitalWrite(cs_, HIGH);
-    SPI.endTransaction();
   }
 
   void drawFastHLine(int x, int y, int w, uint16_t color) {
@@ -2432,13 +2436,17 @@ public:
     const uint8_t* glyph = kFont5x7[idx - 32];
     for (int col = 0; col < 5; ++col) {
       const uint8_t bits = glyph[col];
-      for (int row = 0; row < 7; ++row) {
+      int row = 0;
+      while (row < 7) {
         if (bits & (1u << row)) {
-          if (size == 1) {
-            drawPixel(x + col, y + row, color);
-          } else {
-            fillRect(x + col * size, y + row * size, size, size, color);
+          int run = 1;
+          while ((row + run) < 7 && (bits & (1u << (row + run)))) {
+            run++;
           }
+          fillRect(x + col * size, y + row * size, size, run * size, color);
+          row += run;
+        } else {
+          row++;
         }
       }
     }
@@ -2994,25 +3002,28 @@ void setup() {
   std::snprintf(statusBanner, sizeof(statusBanner), "BOOT TEST: C4-E4-G4");
   drawJupiterDashboard();
 
-  // 7. Arpejo de Confirmação de Boot (C4 -> E4 -> G4) no DAC PCM5102A
-  static const uint8_t kBootNotes[3] = {60, 64, 67};
-  for (int i = 0; i < 3; ++i) {
+  // 7. Arpejo de Confirmação de Boot em Volume 100% (C4 -> E4 -> G4 -> C5) no DAC PCM5102A
+  static const uint8_t kBootNotes[4] = {60, 64, 67, 72};
+  for (int i = 0; i < 4; ++i) {
     lastMidiNote = kBootNotes[i];
-    jp8Synth.noteOn(kBootNotes[i], 115);
-    delay(260);
+    jp8Synth.noteOn(kBootNotes[i], 127);
+    delay(280);
     jp8Synth.noteOff(kBootNotes[i]);
     delay(60);
   }
-  std::snprintf(statusBanner, sizeof(statusBanner), "READY · PLAY MIDI P2/USB");
+  std::snprintf(statusBanner, sizeof(statusBanner), "VOL 100%% · AUTO-TEST ON");
   drawJupiterDashboard();
 }
 
 elapsedMillis displayTimer;
 elapsedMillis tftHealTimer;
+elapsedMillis autoTestTimer;
 elapsedMillis panelPollTimer;
 elapsedMillis faderScanTimer;
 elapsedMillis tuneDebounceTimer;
 bool lastTuneBtnState = HIGH;
+uint8_t autoTestStep = 0;
+bool autoTestNoteGate = false;
 
 void loop() {
   // Prioridade #1: Leitura UART Hardware Serial1 (TRS 3.5mm P2 @ 31.250 bps)
@@ -3041,15 +3052,38 @@ void loop() {
   }
   lastTuneBtnState = tuneBtn;
 
-  // Auto-recuperação da tela a cada 2 segundos contra mau contato nos jumpers
-  if (tftHealTimer >= 2000) {
+  // Auto-Teste Sonoro Contínuo em Volume 100% (enquanto nenhum pacote MIDI externo chegar)
+  if (trsMidiPacketCount == 0) {
+    static const uint8_t kTestNotes[5] = {48, 60, 64, 67, 72};
+    if (!autoTestNoteGate && autoTestTimer >= 1200) {
+      autoTestTimer = 0;
+      autoTestNoteGate = true;
+      const uint8_t n = kTestNotes[autoTestStep % 5];
+      lastMidiNote = n;
+      jp8Synth.noteOn(n, 127);
+      std::snprintf(statusBanner, sizeof(statusBanner), "TEST 100%% NOTE %u", static_cast<unsigned>(n));
+      uiDirty = true;
+    } else if (autoTestNoteGate && autoTestTimer >= 550) {
+      autoTestTimer = 0;
+      autoTestNoteGate = false;
+      const uint8_t n = kTestNotes[autoTestStep % 5];
+      jp8Synth.noteOff(n);
+      autoTestStep++;
+      uiDirty = true;
+    }
+  } else if (autoTestNoteGate) {
+    autoTestNoteGate = false;
+    jp8Synth.allNotesOff();
+  }
+
+  // Auto-recuperação silenciosa dos registradores da tela a cada 3 segundos
+  if (tftHealTimer >= 3000) {
     tftHealTimer = 0;
     tft.healController();
-    uiDirty = true;
   }
 
   // Tela Workstation ILI9341
-  if (displayTimer >= 50) {
+  if (displayTimer >= 60) {
     displayTimer = 0;
     if (uiDirty) {
       drawJupiterDashboard();

@@ -65,7 +65,7 @@ struct JP8Parameters {
   float   hpfCutoffHz     = 55.0f;
 
   // VCF Roland IR3109 (IC27A Quad OTA + BA662 IC25A, Pág. 16)
-  float   vcfCutoffHz     = 1450.0f;
+  float   vcfCutoffHz     = 2200.0f;
   float   vcfResonance    = 2.80f; // 0..10
   uint8_t vcfSlopeDb      = 24;                 // 12 ou 24 dB/oct
   float   vcfEnvMod       = 6.80f;    // 0..10
@@ -74,8 +74,8 @@ struct JP8Parameters {
   float   vcfLfoMod       = 0.20f;
   float   vcfKeyFollow    = 0.750f; // 0..1.2
 
-  // VCA (BA662A Selecionado por Offset IC29A/IC30A)
-  float   vcaLevel        = 0.850f;
+  // VCA (BA662A Selecionado por Offset IC29A/IC30A — Volume 100% Full-Scale)
+  float   vcaLevel        = 1.000f;
   float   vcaLfoMod       = 0.00f;
 
   // ENV-1 (IR3R01 IC38A)

@@ -157,8 +157,8 @@ static const uint8_t kFont5x7[96][5] = {
 
 class BreadboardILI9341 {
 public:
-  static constexpr uint32_t kInitSpiHz = 4000000; // 4 MHz p/ acordar o chip sem ruído em jumpers longos
-  static constexpr uint32_t kDrawSpiHz = 8000000; // 8 MHz p/ escrita gráfica limpa na protoboard
+  static constexpr uint32_t kInitSpiHz = 2000000; // 2 MHz ultra-estável p/ eliminar crosstalk no cabo flat 30cm
+  static constexpr uint32_t kDrawSpiHz = 2000000; // 2 MHz c/ ressincronização por linha (zero listras verdes)
 
   BreadboardILI9341(uint8_t cs, uint8_t dc, uint8_t rst, uint8_t mosi, uint8_t sck, uint8_t miso)
     : cs_(cs), dc_(dc), rst_(rst), mosi_(mosi), sck_(sck), miso_(miso) {}
@@ -273,24 +273,29 @@ public:
     if (y + h > height_) h = height_ - y;
     if (w <= 0 || h <= 0) return;
 
-    setAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
-                  static_cast<uint16_t>(x + w - 1), static_cast<uint16_t>(y + h - 1));
-
     const uint8_t hi = static_cast<uint8_t>(color >> 8);
     const uint8_t lo = static_cast<uint8_t>(color & 0xFF);
-    uint32_t total = static_cast<uint32_t>(w) * static_cast<uint32_t>(h);
 
-    SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
-    digitalWrite(dc_, HIGH);
-    digitalWrite(cs_, LOW);
-    delayMicroseconds(1);
-    while (total-- > 0) {
-      SPI.transfer(hi);
-      SPI.transfer(lo);
+    // Ressincroniza a janela de endereço (CASET/PASET/RAMWR) a cada linha horizontal:
+    // Se um mau contato no cabo flat deslocar 1 bit numa linha, a linha seguinte
+    // é imediatamente realinhada (eliminando as faixas verdes/azuis horizontais!).
+    for (int row = 0; row < h; ++row) {
+      const uint16_t py = static_cast<uint16_t>(y + row);
+      setAddrWindow(static_cast<uint16_t>(x), py,
+                    static_cast<uint16_t>(x + w - 1), py);
+
+      SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
+      digitalWrite(dc_, HIGH);
+      digitalWrite(cs_, LOW);
+      delayMicroseconds(1);
+      for (int col = 0; col < w; ++col) {
+        SPI.transfer(hi);
+        SPI.transfer(lo);
+      }
+      delayMicroseconds(1);
+      digitalWrite(cs_, HIGH);
+      SPI.endTransaction();
     }
-    delayMicroseconds(1);
-    digitalWrite(cs_, HIGH);
-    SPI.endTransaction();
   }
 
   void drawFastHLine(int x, int y, int w, uint16_t color) {
@@ -354,13 +359,17 @@ public:
     const uint8_t* glyph = kFont5x7[idx - 32];
     for (int col = 0; col < 5; ++col) {
       const uint8_t bits = glyph[col];
-      for (int row = 0; row < 7; ++row) {
+      int row = 0;
+      while (row < 7) {
         if (bits & (1u << row)) {
-          if (size == 1) {
-            drawPixel(x + col, y + row, color);
-          } else {
-            fillRect(x + col * size, y + row * size, size, size, color);
+          int run = 1;
+          while ((row + run) < 7 && (bits & (1u << (row + run)))) {
+            run++;
           }
+          fillRect(x + col * size, y + row * size, size, run * size, color);
+          row += run;
+        } else {
+          row++;
         }
       }
     }
@@ -916,25 +925,28 @@ void setup() {
   std::snprintf(statusBanner, sizeof(statusBanner), "BOOT TEST: C4-E4-G4");
   drawJupiterDashboard();
 
-  // 7. Arpejo de Confirmação de Boot (C4 -> E4 -> G4) no DAC PCM5102A
-  static const uint8_t kBootNotes[3] = {60, 64, 67};
-  for (int i = 0; i < 3; ++i) {
+  // 7. Arpejo de Confirmação de Boot em Volume 100% (C4 -> E4 -> G4 -> C5) no DAC PCM5102A
+  static const uint8_t kBootNotes[4] = {60, 64, 67, 72};
+  for (int i = 0; i < 4; ++i) {
     lastMidiNote = kBootNotes[i];
-    jp8Synth.noteOn(kBootNotes[i], 115);
-    delay(260);
+    jp8Synth.noteOn(kBootNotes[i], 127);
+    delay(280);
     jp8Synth.noteOff(kBootNotes[i]);
     delay(60);
   }
-  std::snprintf(statusBanner, sizeof(statusBanner), "READY · PLAY MIDI P2/USB");
+  std::snprintf(statusBanner, sizeof(statusBanner), "VOL 100%% · AUTO-TEST ON");
   drawJupiterDashboard();
 }
 
 elapsedMillis displayTimer;
 elapsedMillis tftHealTimer;
+elapsedMillis autoTestTimer;
 elapsedMillis panelPollTimer;
 elapsedMillis faderScanTimer;
 elapsedMillis tuneDebounceTimer;
 bool lastTuneBtnState = HIGH;
+uint8_t autoTestStep = 0;
+bool autoTestNoteGate = false;
 
 void loop() {
   // Prioridade #1: Leitura UART Hardware Serial1 (TRS 3.5mm P2 @ 31.250 bps)
@@ -963,16 +975,42 @@ void loop() {
   }
   lastTuneBtnState = tuneBtn;
 
-  // Auto-recuperação da tela a cada 2 segundos: se um jumper da tela der mau contato
-  // e você mexer no cabo, a tela acorda sozinha do branco e redesenha o painel!
-  if (tftHealTimer >= 2000) {
+  // Auto-Teste Sonoro Contínuo em Volume 100% (enquanto nenhum pacote MIDI externo chegar):
+  // Toca uma nota do acorde de Dó Maior (C3, C4, E4, G4, C5) a cada 1.2s para você testar
+  // o cabo P2 de áudio, fones/caixa de som e mau contato sem precisar reiniciar a Teensy!
+  // Assim que você tocar qualquer tecla via MIDI P2 ou USB, o auto-teste para na hora.
+  if (trsMidiPacketCount == 0) {
+    static const uint8_t kTestNotes[5] = {48, 60, 64, 67, 72};
+    if (!autoTestNoteGate && autoTestTimer >= 1200) {
+      autoTestTimer = 0;
+      autoTestNoteGate = true;
+      const uint8_t n = kTestNotes[autoTestStep % 5];
+      lastMidiNote = n;
+      jp8Synth.noteOn(n, 127);
+      std::snprintf(statusBanner, sizeof(statusBanner), "TEST 100%% NOTE %u", static_cast<unsigned>(n));
+      uiDirty = true;
+    } else if (autoTestNoteGate && autoTestTimer >= 550) {
+      autoTestTimer = 0;
+      autoTestNoteGate = false;
+      const uint8_t n = kTestNotes[autoTestStep % 5];
+      jp8Synth.noteOff(n);
+      autoTestStep++;
+      uiDirty = true;
+    }
+  } else if (autoTestNoteGate) {
+    autoTestNoteGate = false;
+    jp8Synth.allNotesOff();
+  }
+
+  // Auto-recuperação silenciosa dos registradores da tela a cada 3 segundos
+  // (envia apenas comandos curtos SLPOUT/DISPON sem apagar a tela inteira)
+  if (tftHealTimer >= 3000) {
     tftHealTimer = 0;
     tft.healController();
-    uiDirty = true;
   }
 
   // Tela Workstation ILI9341
-  if (displayTimer >= 50) {
+  if (displayTimer >= 60) {
     displayTimer = 0;
     if (uiDirty) {
       drawJupiterDashboard();

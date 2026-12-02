@@ -334,8 +334,8 @@ public:
 
 #if JP8_STEREO_PAN
         const float pan = (static_cast<float>(v) / std::max(1, MaxVoices - 1));
-        const float gainL = 0.85f * (1.0f - 0.35f * pan);
-        const float gainR = 0.85f * (0.65f + 0.35f * pan);
+        const float gainL = 1.00f * (1.0f - 0.30f * pan);
+        const float gainR = 1.00f * (0.70f + 0.30f * pan);
         stepL += sample * gainL;
         stepR += sample * gainR;
 #else
@@ -347,7 +347,8 @@ public:
       accumR += stepR;
     }
 
-    const float invOs = (1.0f / static_cast<float>(Oversample)) * 0.28f;
+    // Ganho Master 100% Full-Scale (0 dBFS no DAC PCM5102A com soft-clip analógico OTA)
+    const float invOs = (1.0f / static_cast<float>(Oversample)) * 1.15f;
     outLeft  = fastOtaTanh(accumL * invOs);
     outRight = fastOtaTanh(accumR * invOs);
 
@@ -560,6 +561,7 @@ private:
     const float G = g / (1.0f + g);
     const float kRes = (params_.vcfResonance / 10.0f) * 3.85f;
 
+    const float vcfMakeup = (1.0f + 0.55f * kRes) * 1.45f;
 #if JP8_USE_ZDF
     const float G2 = G * G;
     const float G3 = G2 * G;
@@ -571,14 +573,14 @@ private:
     const float v1 = G * fastOtaTanh(y0 - v.vcfState[1]);  const float y1 = v1 + v.vcfState[1]; v.vcfState[1] = y1 + v1;
     const float v2 = G * fastOtaTanh(y1 - v.vcfState[2]);  const float y2 = v2 + v.vcfState[2]; v.vcfState[2] = y2 + v2;
     const float v3 = G * fastOtaTanh(y2 - v.vcfState[3]);  const float y3 = v3 + v.vcfState[3]; v.vcfState[3] = y3 + v3;
-    const float vcfOut = (params_.vcfSlopeDb == 12) ? y1 : y3;
+    const float vcfOut = ((params_.vcfSlopeDb == 12) ? y1 : y3) * vcfMakeup;
 #else
     float stageIn = hpfOut - kRes * v.vcfState[3];
     for (int p = 0; p < 4; ++p) {
       v.vcfState[p] += G * (stageIn - v.vcfState[p]);
       stageIn = v.vcfState[p];
     }
-    const float vcfOut = (params_.vcfSlopeDb == 12) ? v.vcfState[1] : v.vcfState[3];
+    const float vcfOut = ((params_.vcfSlopeDb == 12) ? v.vcfState[1] : v.vcfState[3]) * vcfMakeup;
 #endif
 
     // 7. VCA BA662A (ENV-2 * VCA Level * Velocity)
