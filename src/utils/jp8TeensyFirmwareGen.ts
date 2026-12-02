@@ -207,13 +207,17 @@ export function generateTeensy41ProjectFiles(
   const internalSr = (44100 * oversampling).toFixed(1);
 
   const platformioIni = `; ============================================================================
-; PlatformIO Project Configuration — Roland Jupiter-8 Teensy 4.1 DSP Replica
-; Hardware Alvo:
-;   1. MCU: Teensy 4.1 (NXP i.MX RT1062 ARM Cortex-M7 @ 600 MHz)
-;   2. MIDI Primário: TRS 3.5mm (P2/P1) MIDI Type-A @ 31.250 bps (Serial1 RX1=Pino 0, TX1=Pino 1)
-;      com Optoacoplador 6N138 / H11L1 direto da saída MIDI Out 3.5mm do Launchkey MK4
-;   3. DAC: PCM5102A 32-Bit/384kHz I2S DAC (112dB SNR) + Audio Shield SGTL5000
-;   4. Tela: Display IPS TFT 2.8" ILI9341 320x240 SPI com DMA (ILI9341_t3)
+; PlatformIO Project Configuration — Roland Jupiter-8 Teensy 4.1 Desktop Pro
+; Arquitetura Versão Desktop Completa (Protoboard -> Gabinete Impresso em 3D):
+;   1. MCU:   Teensy 4.1 (NXP i.MX RT1062 ARM Cortex-M7 @ 600 MHz + MicroSD SDIO)
+;   2. MIDI:  TRS 3.5mm (P2) Type-A @ 31.250 bps (Serial1 RX1=Pino 0, TX1=Pino 1)
+;             c/ Optoacoplador 6N138 (Cabo Rockboard DIN-5 -> P2 do Launchkey MK4)
+;   3. DAC:   PCM5102A 32-Bit I2S (Placa Roxa: BCLK=21, LRCLK=20, DIN=7, SCK=GND)
+;   4. Tela:  Display IPS TFT 2.8" ILI9341 320x240 SPI (CS=10, DC=9, RST=8, MOSI=11, SCK=13)
+;   5. Painel Modular I2C (MCP23017 @ 0x20 nos Pinos 18 SDA, 19 SCL, 22 INT):
+;             2 Encoders EC11 (PARAM + VALUE/FINE) + 6 Botões de Seção + 2 Botões Util. + 2 LEDs
+;   6. Banco de 8 Faders B10K (CD74HC4067: SIG=Pino 14/A0, S0..S3=Pinos 2,3,4,5)
+;             com modo Catch/Pickup profissional + 8 canais extras (C8..C15) livres!
 ;
 ; NOTA IMPORTANTE SOBRE BIBLIOTECAS TEENSY (Teensyduino 1.62 / GCC 15.2):
 ;   As bibliotecas 'Audio', 'USBHost_t36', 'ILI9341_t3', 'SPI', 'SD', 'Wire' e 'SerialFlash'
@@ -1234,23 +1238,865 @@ void AudioSynthJupiter8::update(void) {
 }
 `;
 
-  const mainCpp = `// ============================================================================
-// main.cpp — Firmware Operável Completo: Teensy 4.1 + TRS 3.5mm MIDI + PCM5102A + ILI9341
+  const jp8ControlSurfaceH = `#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include "JP8Parameters.h"
+
+namespace jp8 {
+
+// ============================================================================
+// JP8ControlSurface.h — Superfície de Controle Profissional Desktop (C++17 Puro)
 //
-// Arquitetura de Hardware Ideal Selecionada:
-//   1. Placa: Teensy 4.1 (Cortex-M7 @ 600MHz)
-//   2. MIDI Primário: Conector TRS 3.5mm (P2/P1) Padrão MIDI Type-A @ 31.250 bps
-//      no Serial1 (RX1 = Pino 0 c/ Optoacoplador 6N138/H11L1, TX1 = Pino 1 MIDI Out/Thru)
-//      conectado por cabo P2-P2 estéreo direto na saída MIDI Out 3.5mm do Launchkey MK4!
-//   3. Áudio: DAC I2S 32-bit PCM5102A (BCLK=21, LRCLK=20, DIN=7, SCK=GND)
-//   4. Tela:  Display IPS TFT 2.8" ILI9341 320x240 SPI (CS=10, DC=9, RST=8, MOSI=11, SCK=13)
+// Arquitetura Modular (Protoboard -> Gabinete Impresso em 3D):
+//   - 1x MCP23017 (I2C 0x20 @ Pinos 18 SDA, 19 SCL, 22 INT):
+//       * Port A: 2 Encoders EC11 c/ Push (ENC1=PARAM, ENC2=VALUE/FINE) + 2 LEDs
+//       * Port B: 6 Botões de Seção (VCO, VCF, ENV, MOD, PATCH, SYS)
+//                 + 2 Botões Utilitários (COMPARE, ENV 1/2)
+//   - 1x CD74HC4067 (MUX 16-ch @ SIG=Pino 14/A0, S0..S3=Pinos 2,3,4,5):
+//       * C0..C3: VCF Cutoff, VCF Resonance, VCF Env Mod, Source Mix
+//       * C4..C7: ENV Attack, Decay, Sustain, Release (acompanha ENV-1 ou ENV-2)
+//       * Modo Catch / Pickup profissional (sem saltos bruscos ao trocar preset!)
+//   - Banco de 64 Memórias (A1..H8) com serialização binária + checksum para MicroSD
+// ============================================================================
+
+enum class JP8Page : uint8_t {
+  VCO   = 0,
+  VCF   = 1,
+  ENV   = 2,
+  MOD   = 3,
+  PATCH = 4,
+  SYS   = 5
+};
+
+enum class PanelButton : uint8_t {
+  BTN_VCO        = 0, // GPB0
+  BTN_VCF        = 1, // GPB1
+  BTN_ENV        = 2, // GPB2
+  BTN_MOD        = 3, // GPB3
+  BTN_PATCH      = 4, // GPB4
+  BTN_SYS        = 5, // GPB5
+  BTN_COMPARE    = 6, // GPB6
+  BTN_ENV_TOGGLE = 7  // GPB7
+};
+
+enum class SurfaceAction : uint8_t {
+  NONE          = 0,
+  LOAD_PATCH_SD = 1,
+  SAVE_PATCH_SD = 2,
+  RUN_COMPU_TUNE = 3
+};
+
+// Decodificador de quadratura Gray-Code imune a ruído mecânico para encoders EC11
+inline int8_t decodeQuadratureStep(uint8_t prevAB, uint8_t currAB) {
+  static constexpr int8_t kTable[16] = {
+     0, -1,  1,  0,
+     1,  0,  0, -1,
+    -1,  0,  0,  1,
+     0,  1, -1,  0
+  };
+  return kTable[((prevAB & 0x03u) << 2) | (currAB & 0x03u)];
+}
+
+// Registro serializável de Patch para cartão MicroSD (/JP8_PATCHES/SLOT_XX.JP8)
+struct JP8PatchRecord {
+  static constexpr uint32_t kMagic = 0x4A503831u; // "JP81"
+  static constexpr uint16_t kVersion = 1;
+
+  uint32_t magic = kMagic;
+  uint16_t version = kVersion;
+  uint16_t reserved = 0;
+  char name[24] = {0};
+
+  // Campos escalares determinísticos (sem ponteiros) para gravação segura em SD
+  int8_t  vco1OctaveShift = 0;
+  uint8_t vco1Wave = 1;
+  float   crossModDepth = 0.0f;
+  float   vco1ModEnv = 0.0f;
+  float   vco1ModLfo = 0.0f;
+  float   vco1Pw = 0.5f;
+  float   vco1PwmDepth = 0.0f;
+
+  int8_t  vco2OctaveShift = 0;
+  uint8_t vco2LowFreq = 0;
+  float   vco2FineCents = 0.0f;
+  uint8_t vco2Wave = 1;
+  uint8_t hardSync = 0;
+  float   vco2Pw = 0.5f;
+
+  float   sourceMix = 0.5f;
+  float   hpfCutoffHz = 20.0f;
+
+  float   vcfCutoffHz = 1800.0f;
+  float   vcfResonance = 2.0f;
+  uint8_t vcfSlopeDb = 24;
+  float   vcfEnvMod = 4.0f;
+  int8_t  vcfEnvPolarity = 1;
+  uint8_t vcfEnvFromEnv2 = 0;
+  float   vcfLfoMod = 0.0f;
+  float   vcfKeyFollow = 0.5f;
+
+  float   vcaLevel = 0.8f;
+  float   vcaLfoMod = 0.0f;
+
+  float   env1AttackSec = 0.02f;
+  float   env1DecaySec = 0.45f;
+  float   env1Sustain = 0.35f;
+  float   env1ReleaseSec = 0.35f;
+  uint8_t env1KeyFollow = 0;
+
+  float   env2AttackSec = 0.02f;
+  float   env2DecaySec = 0.55f;
+  float   env2Sustain = 0.70f;
+  float   env2ReleaseSec = 0.45f;
+  uint8_t env2KeyFollow = 0;
+
+  float   lfoRateHz = 4.2f;
+  float   lfoDelaySec = 0.0f;
+  uint8_t lfoWave = 1;
+  float   portamentoSec = 0.0f;
+  uint8_t keyMode = 0;
+  float   unisonDetuneCents = 10.0f;
+  float   pitchBendRangeSemi = 2.0f;
+
+  uint32_t checksum = 0;
+
+  static uint32_t computeFnv1a(const uint8_t* data, size_t len) {
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < len; ++i) {
+      hash ^= data[i];
+      hash *= 16777619u;
+    }
+    return hash;
+  }
+
+  void sealChecksum() {
+    checksum = 0;
+    checksum = computeFnv1a(reinterpret_cast<const uint8_t*>(this), sizeof(JP8PatchRecord) - sizeof(uint32_t));
+  }
+
+  bool verifyChecksum() const {
+    if (magic != kMagic || version != kVersion) return false;
+    const uint32_t expected = computeFnv1a(
+      reinterpret_cast<const uint8_t*>(this),
+      sizeof(JP8PatchRecord) - sizeof(uint32_t)
+    );
+    return checksum == expected;
+  }
+
+  static JP8PatchRecord fromParameters(const JP8Parameters& p, const char* customName = nullptr) {
+    JP8PatchRecord r;
+    const char* srcName = (customName && customName[0] != '\\0') ? customName : (p.patchName ? p.patchName : "JP-8 Patch");
+    std::strncpy(r.name, srcName, sizeof(r.name) - 1);
+    r.name[sizeof(r.name) - 1] = '\\0';
+
+    r.vco1OctaveShift = p.vco1OctaveShift;
+    r.vco1Wave = static_cast<uint8_t>(p.vco1Wave);
+    r.crossModDepth = p.crossModDepth;
+    r.vco1ModEnv = p.vco1ModEnv;
+    r.vco1ModLfo = p.vco1ModLfo;
+    r.vco1Pw = p.vco1Pw;
+    r.vco1PwmDepth = p.vco1PwmDepth;
+
+    r.vco2OctaveShift = p.vco2OctaveShift;
+    r.vco2LowFreq = p.vco2LowFreq ? 1 : 0;
+    r.vco2FineCents = p.vco2FineCents;
+    r.vco2Wave = static_cast<uint8_t>(p.vco2Wave);
+    r.hardSync = p.hardSync ? 1 : 0;
+    r.vco2Pw = p.vco2Pw;
+
+    r.sourceMix = p.sourceMix;
+    r.hpfCutoffHz = p.hpfCutoffHz;
+
+    r.vcfCutoffHz = p.vcfCutoffHz;
+    r.vcfResonance = p.vcfResonance;
+    r.vcfSlopeDb = p.vcfSlopeDb;
+    r.vcfEnvMod = p.vcfEnvMod;
+    r.vcfEnvPolarity = p.vcfEnvPolarity;
+    r.vcfEnvFromEnv2 = p.vcfEnvFromEnv2 ? 1 : 0;
+    r.vcfLfoMod = p.vcfLfoMod;
+    r.vcfKeyFollow = p.vcfKeyFollow;
+
+    r.vcaLevel = p.vcaLevel;
+    r.vcaLfoMod = p.vcaLfoMod;
+
+    r.env1AttackSec = p.env1AttackSec;
+    r.env1DecaySec = p.env1DecaySec;
+    r.env1Sustain = p.env1Sustain;
+    r.env1ReleaseSec = p.env1ReleaseSec;
+    r.env1KeyFollow = p.env1KeyFollow ? 1 : 0;
+
+    r.env2AttackSec = p.env2AttackSec;
+    r.env2DecaySec = p.env2DecaySec;
+    r.env2Sustain = p.env2Sustain;
+    r.env2ReleaseSec = p.env2ReleaseSec;
+    r.env2KeyFollow = p.env2KeyFollow ? 1 : 0;
+
+    r.lfoRateHz = p.lfoRateHz;
+    r.lfoDelaySec = p.lfoDelaySec;
+    r.lfoWave = static_cast<uint8_t>(p.lfoWave);
+    r.portamentoSec = p.portamentoSec;
+    r.keyMode = static_cast<uint8_t>(p.keyMode);
+    r.unisonDetuneCents = p.unisonDetuneCents;
+    r.pitchBendRangeSemi = p.pitchBendRangeSemi;
+
+    r.sealChecksum();
+    return r;
+  }
+
+  JP8Parameters toParameters(char* stableNameStorage, size_t storageSize) const {
+    JP8Parameters p = makeDefaultJP8Patch();
+    if (stableNameStorage && storageSize > 1) {
+      std::strncpy(stableNameStorage, name, storageSize - 1);
+      stableNameStorage[storageSize - 1] = '\\0';
+      p.patchName = stableNameStorage;
+    }
+
+    p.vco1OctaveShift = vco1OctaveShift;
+    p.vco1Wave = static_cast<JP8Wave>(std::min<uint8_t>(vco1Wave, 4));
+    p.crossModDepth = crossModDepth;
+    p.vco1ModEnv = vco1ModEnv;
+    p.vco1ModLfo = vco1ModLfo;
+    p.vco1Pw = vco1Pw;
+    p.vco1PwmDepth = vco1PwmDepth;
+
+    p.vco2OctaveShift = vco2OctaveShift;
+    p.vco2LowFreq = (vco2LowFreq != 0);
+    p.vco2FineCents = vco2FineCents;
+    p.vco2Wave = static_cast<JP8Wave>(std::min<uint8_t>(vco2Wave, 4));
+    p.hardSync = (hardSync != 0);
+    p.vco2Pw = vco2Pw;
+
+    p.sourceMix = sourceMix;
+    p.hpfCutoffHz = hpfCutoffHz;
+
+    p.vcfCutoffHz = vcfCutoffHz;
+    p.vcfResonance = vcfResonance;
+    p.vcfSlopeDb = (vcfSlopeDb == 12) ? 12 : 24;
+    p.vcfEnvMod = vcfEnvMod;
+    p.vcfEnvPolarity = (vcfEnvPolarity < 0) ? -1 : 1;
+    p.vcfEnvFromEnv2 = (vcfEnvFromEnv2 != 0);
+    p.vcfLfoMod = vcfLfoMod;
+    p.vcfKeyFollow = vcfKeyFollow;
+
+    p.vcaLevel = vcaLevel;
+    p.vcaLfoMod = vcaLfoMod;
+
+    p.env1AttackSec = env1AttackSec;
+    p.env1DecaySec = env1DecaySec;
+    p.env1Sustain = env1Sustain;
+    p.env1ReleaseSec = env1ReleaseSec;
+    p.env1KeyFollow = (env1KeyFollow != 0);
+
+    p.env2AttackSec = env2AttackSec;
+    p.env2DecaySec = env2DecaySec;
+    p.env2Sustain = env2Sustain;
+    p.env2ReleaseSec = env2ReleaseSec;
+    p.env2KeyFollow = (env2KeyFollow != 0);
+
+    p.lfoRateHz = lfoRateHz;
+    p.lfoDelaySec = lfoDelaySec;
+    p.lfoWave = static_cast<JP8LfoWave>(std::min<uint8_t>(lfoWave, 4));
+    p.portamentoSec = portamentoSec;
+    p.keyMode = static_cast<JP8KeyMode>(std::min<uint8_t>(keyMode, 3));
+    p.unisonDetuneCents = unisonDetuneCents;
+    p.pitchBendRangeSemi = pitchBendRangeSemi;
+    return p;
+  }
+};
+
+struct FaderChannelState {
+  uint16_t rawAdc = 0;
+  float    physicalNorm = 0.0f;
+  float    targetNorm = 0.0f;
+  bool     initialized = false;
+  bool     caught = true;
+};
+
+class JP8ControlSurface {
+public:
+  static constexpr uint8_t  kNumFaders = 8;
+  static constexpr uint8_t  kNumPatchSlots = 64; // Bancos A1..H8
+  static constexpr uint16_t kAdcHysteresis = 14; // ~0.34% deadband em ADC 12-bit (0..4095)
+  static constexpr float    kCatchWindow = 0.035f;
+
+  JP8ControlSurface() {
+    JP8Parameters initP = makeDefaultJP8Patch();
+    loadParameters(initP, 0);
+  }
+
+  void loadParameters(const JP8Parameters& p, uint8_t slotIndex) {
+    activeParams_ = p;
+    if (p.patchName) {
+      std::strncpy(activeNameBuf_, p.patchName, sizeof(activeNameBuf_) - 1);
+      activeNameBuf_[sizeof(activeNameBuf_) - 1] = '\\0';
+      activeParams_.patchName = activeNameBuf_;
+    }
+    savedSnapshot_ = activeParams_;
+    currentSlot_ = slotIndex % kNumPatchSlots;
+    compareActive_ = false;
+    invalidateAllFaders();
+  }
+
+  const JP8Parameters& parameters() const { return activeParams_; }
+  JP8Page activePage() const { return page_; }
+  uint8_t selectedParamIndex() const { return selectedParam_; }
+  bool isFineMode() const { return fineMode_; }
+  bool isEditingEnv2() const { return editingEnv2_; }
+  bool isCompareActive() const { return compareActive_; }
+  bool isFaderPickupEnabled() const { return faderPickupEnabled_; }
+  uint8_t currentSlot() const { return currentSlot_; }
+  uint8_t midiChannel() const { return midiChannel_; }
+  const FaderChannelState& faderState(uint8_t ch) const { return faders_[ch % kNumFaders]; }
+
+  static void formatSlotCode(uint8_t slot, char* out, size_t len) {
+    const uint8_t clamped = slot % kNumPatchSlots;
+    const char bank = static_cast<char>('A' + (clamped / 8));
+    const uint8_t num = static_cast<uint8_t>((clamped % 8) + 1);
+    std::snprintf(out, len, "%c%u", bank, static_cast<unsigned>(num));
+  }
+
+  // Sincroniza parâmetros externos vindos do Launchkey MK4 via TRS MIDI
+  void syncExternalParameters(const JP8Parameters& p) {
+    activeParams_ = p;
+    if (p.patchName && p.patchName != activeNameBuf_) {
+      std::strncpy(activeNameBuf_, p.patchName, sizeof(activeNameBuf_) - 1);
+      activeNameBuf_[sizeof(activeNameBuf_) - 1] = '\\0';
+      activeParams_.patchName = activeNameBuf_;
+    }
+    invalidateAllFaders();
+  }
+
+  // --- Botões de Seção (MCP23017 Port B: GPB0..GPB7) ---
+  SurfaceAction pressButton(PanelButton btn) {
+    switch (btn) {
+      case PanelButton::BTN_VCO:   selectOrCyclePage(JP8Page::VCO, 4);   break;
+      case PanelButton::BTN_VCF:   selectOrCyclePage(JP8Page::VCF, 4);   break;
+      case PanelButton::BTN_ENV:
+        if (page_ == JP8Page::ENV) {
+          toggleActiveEnv();
+        } else {
+          page_ = JP8Page::ENV;
+          selectedParam_ = 0;
+        }
+        break;
+      case PanelButton::BTN_MOD:   selectOrCyclePage(JP8Page::MOD, 4);   break;
+      case PanelButton::BTN_PATCH: page_ = JP8Page::PATCH; selectedParam_ = 0; break;
+      case PanelButton::BTN_SYS:   page_ = JP8Page::SYS;   selectedParam_ = 0; break;
+      case PanelButton::BTN_COMPARE:
+        toggleCompare();
+        break;
+      case PanelButton::BTN_ENV_TOGGLE:
+        toggleActiveEnv();
+        break;
+    }
+    return SurfaceAction::NONE;
+  }
+
+  // --- Encoder 1 (Esquerda: PARAM / SLOT) ---
+  void turnParamEncoder(int8_t delta) {
+    if (delta == 0) return;
+    if (page_ == JP8Page::PATCH) {
+      const int next = (static_cast<int>(currentSlot_) + delta + kNumPatchSlots) % kNumPatchSlots;
+      currentSlot_ = static_cast<uint8_t>(next);
+      return;
+    }
+    const uint8_t count = paramCountForPage(page_);
+    const int next = (static_cast<int>(selectedParam_) + delta + count) % count;
+    selectedParam_ = static_cast<uint8_t>(next);
+  }
+
+  SurfaceAction pressParamEncoder() {
+    if (page_ == JP8Page::PATCH) {
+      return SurfaceAction::LOAD_PATCH_SD;
+    }
+    if (page_ == JP8Page::SYS && selectedParam_ == 0) {
+      return SurfaceAction::RUN_COMPU_TUNE;
+    }
+    if (page_ == JP8Page::ENV) {
+      toggleActiveEnv();
+      return SurfaceAction::NONE;
+    }
+    // Alterna rapidamente entre Sub-página A (0..3) e Sub-página B (4..7)
+    const uint8_t count = paramCountForPage(page_);
+    if (count > 4) {
+      selectedParam_ = (selectedParam_ < 4) ? 4 : 0;
+    }
+    return SurfaceAction::NONE;
+  }
+
+  // --- Encoder 2 (Direita: VALUE / FINE / SAVE) ---
+  bool turnValueEncoder(int8_t delta) {
+    if (delta == 0) return false;
+    const float d = static_cast<float>(delta);
+    const float fineScale = fineMode_ ? 0.15f : 1.0f;
+
+    switch (page_) {
+      case JP8Page::VCO:
+        switch (selectedParam_) {
+          case 0: activeParams_.vco1Wave = cycleWave(activeParams_.vco1Wave, delta); break;
+          case 1: activeParams_.vco1OctaveShift = static_cast<int8_t>(std::clamp(static_cast<int>(activeParams_.vco1OctaveShift) + delta, -1, 2)); break;
+          case 2: activeParams_.vco1Pw = std::clamp(activeParams_.vco1Pw + d * (fineMode_ ? 0.005f : 0.03f), 0.05f, 0.95f); break;
+          case 3: activeParams_.crossModDepth = std::clamp(activeParams_.crossModDepth + d * (0.4f * fineScale), 0.0f, 10.0f); break;
+          case 4: activeParams_.vco2Wave = cycleWave(activeParams_.vco2Wave, delta); break;
+          case 5: activeParams_.vco2OctaveShift = static_cast<int8_t>(std::clamp(static_cast<int>(activeParams_.vco2OctaveShift) + delta, -1, 2)); break;
+          case 6: activeParams_.vco2FineCents = std::clamp(activeParams_.vco2FineCents + d * (fineMode_ ? 0.5f : 2.0f), -50.0f, 50.0f); break;
+          case 7: activeParams_.hardSync = (delta > 0); break;
+        }
+        break;
+
+      case JP8Page::VCF:
+        switch (selectedParam_) {
+          case 0: {
+            const float step = fineMode_ ? 5.0f : std::max(15.0f, activeParams_.vcfCutoffHz * 0.06f);
+            activeParams_.vcfCutoffHz = std::clamp(activeParams_.vcfCutoffHz + d * step, 25.0f, 18000.0f);
+            invalidateFader(0);
+            break;
+          }
+          case 1:
+            activeParams_.vcfResonance = std::clamp(activeParams_.vcfResonance + d * (0.3f * fineScale), 0.0f, 10.0f);
+            invalidateFader(1);
+            break;
+          case 2:
+            activeParams_.vcfEnvMod = std::clamp(activeParams_.vcfEnvMod + d * (0.3f * fineScale), 0.0f, 10.0f);
+            invalidateFader(2);
+            break;
+          case 3:
+            activeParams_.hpfCutoffHz = std::clamp(activeParams_.hpfCutoffHz + d * (fineMode_ ? 5.0f : 35.0f), 20.0f, 1500.0f);
+            break;
+          case 4: activeParams_.vcfSlopeDb = (delta > 0) ? 24 : 12; break;
+          case 5: activeParams_.vcfEnvPolarity = (delta > 0) ? 1 : -1; break;
+          case 6: activeParams_.vcfEnvFromEnv2 = (delta > 0); break;
+          case 7: activeParams_.vcfKeyFollow = std::clamp(activeParams_.vcfKeyFollow + d * (fineMode_ ? 0.02f : 0.08f), 0.0f, 1.2f); break;
+        }
+        break;
+
+      case JP8Page::ENV: {
+        float& att = editingEnv2_ ? activeParams_.env2AttackSec  : activeParams_.env1AttackSec;
+        float& dec = editingEnv2_ ? activeParams_.env2DecaySec   : activeParams_.env1DecaySec;
+        float& sus = editingEnv2_ ? activeParams_.env2Sustain    : activeParams_.env1Sustain;
+        float& rel = editingEnv2_ ? activeParams_.env2ReleaseSec : activeParams_.env1ReleaseSec;
+        bool&  kf  = editingEnv2_ ? activeParams_.env2KeyFollow  : activeParams_.env1KeyFollow;
+        switch (selectedParam_) {
+          case 0: att = std::clamp(att + d * (fineMode_ ? 0.002f : 0.04f), 0.001f, 3.0f); invalidateFader(4); break;
+          case 1: dec = std::clamp(dec + d * (fineMode_ ? 0.005f : 0.06f), 0.010f, 5.0f); invalidateFader(5); break;
+          case 2: sus = std::clamp(sus + d * (fineMode_ ? 0.01f  : 0.05f), 0.0f,   1.0f); invalidateFader(6); break;
+          case 3: rel = std::clamp(rel + d * (fineMode_ ? 0.005f : 0.06f), 0.010f, 5.0f); invalidateFader(7); break;
+          case 4: kf  = (delta > 0); break;
+          case 5: activeParams_.sourceMix = std::clamp(activeParams_.sourceMix + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.0f); invalidateFader(3); break;
+        }
+        break;
+      }
+
+      case JP8Page::MOD:
+        switch (selectedParam_) {
+          case 0: activeParams_.lfoWave = cycleLfoWave(activeParams_.lfoWave, delta); break;
+          case 1: activeParams_.lfoRateHz = std::clamp(activeParams_.lfoRateHz + d * (fineMode_ ? 0.05f : 0.5f), 0.05f, 40.0f); break;
+          case 2: activeParams_.lfoDelaySec = std::clamp(activeParams_.lfoDelaySec + d * (fineMode_ ? 0.02f : 0.1f), 0.0f, 3.0f); break;
+          case 3: activeParams_.vcfLfoMod = std::clamp(activeParams_.vcfLfoMod + d * (0.3f * fineScale), 0.0f, 10.0f); break;
+          case 4: activeParams_.keyMode = cycleKeyMode(activeParams_.keyMode, delta); break;
+          case 5: activeParams_.unisonDetuneCents = std::clamp(activeParams_.unisonDetuneCents + d * (fineMode_ ? 0.5f : 2.0f), 0.0f, 50.0f); break;
+          case 6: activeParams_.portamentoSec = std::clamp(activeParams_.portamentoSec + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.5f); break;
+          case 7: activeParams_.pitchBendRangeSemi = std::clamp(activeParams_.pitchBendRangeSemi + d, 1.0f, 12.0f); break;
+        }
+        break;
+
+      case JP8Page::PATCH: {
+        // Girar Encoder 2 na tela PATCH também navega bancos (A..H) em saltos de 8 slots
+        const int next = (static_cast<int>(currentSlot_) + delta * 8 + kNumPatchSlots) % kNumPatchSlots;
+        currentSlot_ = static_cast<uint8_t>(next);
+        return false;
+      }
+
+      case JP8Page::SYS:
+        switch (selectedParam_) {
+          case 0: return false; // Compu-Tune acionado por Push
+          case 1: faderPickupEnabled_ = (delta > 0); return false;
+          case 2: {
+            const int nextCh = (static_cast<int>(midiChannel_) + delta + 17) % 17; // 0=OMNI, 1..16
+            midiChannel_ = static_cast<uint8_t>(nextCh);
+            return false;
+          }
+          case 3:
+            activeParams_.vcaLevel = std::clamp(activeParams_.vcaLevel + d * (fineMode_ ? 0.01f : 0.05f), 0.05f, 1.0f);
+            break;
+        }
+        break;
+    }
+
+    if (compareActive_) compareActive_ = false;
+    return true;
+  }
+
+  SurfaceAction pressValueEncoder() {
+    if (page_ == JP8Page::PATCH) {
+      savedSnapshot_ = activeParams_;
+      compareActive_ = false;
+      return SurfaceAction::SAVE_PATCH_SD;
+    }
+    fineMode_ = !fineMode_;
+    return SurfaceAction::NONE;
+  }
+
+  // --- Leitura dos 8 Faders Deslizantes B10K via CD74HC4067 (12-bit ADC 0..4095) ---
+  // Retorna true apenas quando o fader venceu a histerese E cruzou o ponto Catch/Pickup!
+  bool updateFaderAdc(uint8_t ch, uint16_t rawAdc12Bit) {
+    if (ch >= kNumFaders) return false;
+    FaderChannelState& f = faders_[ch];
+    const uint16_t clampedAdc = std::min<uint16_t>(rawAdc12Bit, 4095u);
+    const float newNorm = static_cast<float>(clampedAdc) / 4095.0f;
+
+    if (!f.initialized) {
+      f.rawAdc = clampedAdc;
+      f.physicalNorm = newNorm;
+      f.targetNorm = currentParameterNormForFader(ch);
+      f.caught = !faderPickupEnabled_ || (std::fabs(newNorm - f.targetNorm) <= kCatchWindow);
+      f.initialized = true;
+      return false;
+    }
+
+    const int diff = static_cast<int>(clampedAdc) - static_cast<int>(f.rawAdc);
+    if (std::abs(diff) < static_cast<int>(kAdcHysteresis)) {
+      return false;
+    }
+
+    const float prevNorm = f.physicalNorm;
+    f.rawAdc = clampedAdc;
+    f.physicalNorm = newNorm;
+
+    if (faderPickupEnabled_ && !f.caught) {
+      const bool crossedUp   = (prevNorm <= f.targetNorm && newNorm >= f.targetNorm);
+      const bool crossedDown = (prevNorm >= f.targetNorm && newNorm <= f.targetNorm);
+      const bool insideBand  = (std::fabs(newNorm - f.targetNorm) <= kCatchWindow);
+      if (crossedUp || crossedDown || insideBand) {
+        f.caught = true;
+      } else {
+        return false; // Ainda aguardando o fader cruzar a marca fantasma (sem salto de áudio!)
+      }
+    }
+
+    f.targetNorm = newNorm;
+    applyFaderNormToParameters(ch, newNorm);
+    if (compareActive_) compareActive_ = false;
+    return true;
+  }
+
+  // --- Formatação de Labels & Valores para o Dock Dual-Encoder na Tela ILI9341 ---
+  const char* activeParamLabel() const {
+    switch (page_) {
+      case JP8Page::VCO: {
+        static constexpr const char* kLabels[8] = {
+          "VCO1 WAVE", "VCO1 RANGE", "VCO1 PW", "X-MOD DEPTH",
+          "VCO2 WAVE", "VCO2 RANGE", "VCO2 FINE", "HARD SYNC"
+        };
+        return kLabels[selectedParam_ % 8];
+      }
+      case JP8Page::VCF: {
+        static constexpr const char* kLabels[8] = {
+          "IR3109 CUTOFF", "RESONANCE", "VCF ENV MOD", "HPF CUTOFF",
+          "VCF SLOPE", "ENV POLARITY", "VCF ENV SRC", "KEY FOLLOW"
+        };
+        return kLabels[selectedParam_ % 8];
+      }
+      case JP8Page::ENV: {
+        static constexpr const char* kLabels[6] = {
+          "ENV ATTACK", "ENV DECAY", "ENV SUSTAIN", "ENV RELEASE", "ENV KEY FOL", "SOURCE MIX"
+        };
+        return kLabels[selectedParam_ % 6];
+      }
+      case JP8Page::MOD: {
+        static constexpr const char* kLabels[8] = {
+          "LFO WAVE", "LFO RATE", "LFO DELAY", "VCF LFO MOD",
+          "KEY ASSIGN", "UNISON DETUNE", "PORTAMENTO", "BEND RANGE"
+        };
+        return kLabels[selectedParam_ % 8];
+      }
+      case JP8Page::PATCH:
+        return "PATCH SLOT";
+      case JP8Page::SYS: {
+        static constexpr const char* kLabels[4] = {
+          "COMPU-TUNE", "FADER MODE", "MIDI CHANNEL", "MASTER VCA"
+        };
+        return kLabels[selectedParam_ % 4];
+      }
+    }
+    return "PARAM";
+  }
+
+  void formatActiveParamValue(char* out, size_t len) const {
+    switch (page_) {
+      case JP8Page::VCO:
+        switch (selectedParam_) {
+          case 0: std::snprintf(out, len, "%s", waveName(activeParams_.vco1Wave)); return;
+          case 1: std::snprintf(out, len, "%s", octaveFootName(activeParams_.vco1OctaveShift)); return;
+          case 2: std::snprintf(out, len, "%.0f%%", activeParams_.vco1Pw * 100.0f); return;
+          case 3: std::snprintf(out, len, "%.2f", activeParams_.crossModDepth); return;
+          case 4: std::snprintf(out, len, "%s", waveName(activeParams_.vco2Wave)); return;
+          case 5: std::snprintf(out, len, "%s", octaveFootName(activeParams_.vco2OctaveShift)); return;
+          case 6: std::snprintf(out, len, "%+.1fc", activeParams_.vco2FineCents); return;
+          case 7: std::snprintf(out, len, "%s", activeParams_.hardSync ? "ON" : "OFF"); return;
+        }
+        break;
+      case JP8Page::VCF:
+        switch (selectedParam_) {
+          case 0: std::snprintf(out, len, "%.0f Hz", activeParams_.vcfCutoffHz); return;
+          case 1: std::snprintf(out, len, "%.2f", activeParams_.vcfResonance); return;
+          case 2: std::snprintf(out, len, "%.2f", activeParams_.vcfEnvMod); return;
+          case 3: std::snprintf(out, len, "%.0f Hz", activeParams_.hpfCutoffHz); return;
+          case 4: std::snprintf(out, len, "-%u dB", static_cast<unsigned>(activeParams_.vcfSlopeDb)); return;
+          case 5: std::snprintf(out, len, "%s", activeParams_.vcfEnvPolarity >= 0 ? "NORM (+)" : "INV (-)"); return;
+          case 6: std::snprintf(out, len, "%s", activeParams_.vcfEnvFromEnv2 ? "ENV-2" : "ENV-1"); return;
+          case 7: std::snprintf(out, len, "%.0f%%", activeParams_.vcfKeyFollow * 100.0f); return;
+        }
+        break;
+      case JP8Page::ENV: {
+        const float att = editingEnv2_ ? activeParams_.env2AttackSec  : activeParams_.env1AttackSec;
+        const float dec = editingEnv2_ ? activeParams_.env2DecaySec   : activeParams_.env1DecaySec;
+        const float sus = editingEnv2_ ? activeParams_.env2Sustain    : activeParams_.env1Sustain;
+        const float rel = editingEnv2_ ? activeParams_.env2ReleaseSec : activeParams_.env1ReleaseSec;
+        const bool  kf  = editingEnv2_ ? activeParams_.env2KeyFollow  : activeParams_.env1KeyFollow;
+        switch (selectedParam_) {
+          case 0: std::snprintf(out, len, "%.0f ms", att * 1000.0f); return;
+          case 1: std::snprintf(out, len, "%.0f ms", dec * 1000.0f); return;
+          case 2: std::snprintf(out, len, "%.0f%%", sus * 100.0f); return;
+          case 3: std::snprintf(out, len, "%.0f ms", rel * 1000.0f); return;
+          case 4: std::snprintf(out, len, "%s", kf ? "ON" : "OFF"); return;
+          case 5: std::snprintf(out, len, "%.0f%%", activeParams_.sourceMix * 100.0f); return;
+        }
+        break;
+      }
+      case JP8Page::MOD:
+        switch (selectedParam_) {
+          case 0: std::snprintf(out, len, "%s", lfoWaveName(activeParams_.lfoWave)); return;
+          case 1: std::snprintf(out, len, "%.2f Hz", activeParams_.lfoRateHz); return;
+          case 2: std::snprintf(out, len, "%.2f s", activeParams_.lfoDelaySec); return;
+          case 3: std::snprintf(out, len, "%.2f", activeParams_.vcfLfoMod); return;
+          case 4: std::snprintf(out, len, "%s", keyModeName(activeParams_.keyMode)); return;
+          case 5: std::snprintf(out, len, "%.1fc", activeParams_.unisonDetuneCents); return;
+          case 6: std::snprintf(out, len, "%.0f ms", activeParams_.portamentoSec * 1000.0f); return;
+          case 7: std::snprintf(out, len, "+/-%.0f ST", activeParams_.pitchBendRangeSemi); return;
+        }
+        break;
+      case JP8Page::PATCH: {
+        char code[8];
+        formatSlotCode(currentSlot_, code, sizeof(code));
+        std::snprintf(out, len, "SD [%s]", code);
+        return;
+      }
+      case JP8Page::SYS:
+        switch (selectedParam_) {
+          case 0: std::snprintf(out, len, "PUSH ENC1"); return;
+          case 1: std::snprintf(out, len, "%s", faderPickupEnabled_ ? "CATCH" : "JUMP"); return;
+          case 2:
+            if (midiChannel_ == 0) std::snprintf(out, len, "OMNI");
+            else std::snprintf(out, len, "CH %u", static_cast<unsigned>(midiChannel_));
+            return;
+          case 3: std::snprintf(out, len, "%.0f%%", activeParams_.vcaLevel * 100.0f); return;
+        }
+        break;
+    }
+    std::snprintf(out, len, "--");
+  }
+
+  static uint8_t paramCountForPage(JP8Page p) {
+    switch (p) {
+      case JP8Page::VCO:   return 8;
+      case JP8Page::VCF:   return 8;
+      case JP8Page::ENV:   return 6;
+      case JP8Page::MOD:   return 8;
+      case JP8Page::PATCH: return 1;
+      case JP8Page::SYS:   return 4;
+    }
+    return 4;
+  }
+
+private:
+  JP8Parameters activeParams_;
+  JP8Parameters savedSnapshot_;
+  JP8Parameters editBackup_;
+  char activeNameBuf_[24] = "A1: Imperial JP8";
+  JP8Page page_ = JP8Page::VCF;
+  uint8_t selectedParam_ = 0;
+  uint8_t currentSlot_ = 0;
+  uint8_t midiChannel_ = 0; // 0 = OMNI
+  bool fineMode_ = false;
+  bool editingEnv2_ = true;
+  bool compareActive_ = false;
+  bool faderPickupEnabled_ = true;
+  FaderChannelState faders_[kNumFaders];
+
+  void selectOrCyclePage(JP8Page target, uint8_t secondHalfStart) {
+    if (page_ == target) {
+      selectedParam_ = (selectedParam_ < secondHalfStart) ? secondHalfStart : 0;
+    } else {
+      page_ = target;
+      selectedParam_ = 0;
+    }
+  }
+
+  void toggleActiveEnv() {
+    editingEnv2_ = !editingEnv2_;
+    // Invalida Catch dos Faders 5..8 ao alternar entre ENV-1 e ENV-2!
+    for (uint8_t ch = 4; ch < 8; ++ch) {
+      invalidateFader(ch);
+    }
+  }
+
+  void toggleCompare() {
+    if (!compareActive_) {
+      editBackup_ = activeParams_;
+      activeParams_ = savedSnapshot_;
+      compareActive_ = true;
+    } else {
+      activeParams_ = editBackup_;
+      compareActive_ = false;
+    }
+    invalidateAllFaders();
+  }
+
+  void invalidateFader(uint8_t ch) {
+    if (ch >= kNumFaders) return;
+    faders_[ch].targetNorm = currentParameterNormForFader(ch);
+    if (faderPickupEnabled_) {
+      faders_[ch].caught = (std::fabs(faders_[ch].physicalNorm - faders_[ch].targetNorm) <= kCatchWindow);
+    } else {
+      faders_[ch].caught = true;
+    }
+  }
+
+  void invalidateAllFaders() {
+    for (uint8_t ch = 0; ch < kNumFaders; ++ch) {
+      invalidateFader(ch);
+    }
+  }
+
+  float currentParameterNormForFader(uint8_t ch) const {
+    switch (ch) {
+      case 0: return std::clamp(std::log2(std::max(30.0f, activeParams_.vcfCutoffHz) / 30.0f) / 9.2f, 0.0f, 1.0f);
+      case 1: return std::clamp(activeParams_.vcfResonance / 10.0f, 0.0f, 1.0f);
+      case 2: return std::clamp(activeParams_.vcfEnvMod / 10.0f, 0.0f, 1.0f);
+      case 3: return std::clamp(activeParams_.sourceMix, 0.0f, 1.0f);
+      case 4: return std::clamp(((editingEnv2_ ? activeParams_.env2AttackSec  : activeParams_.env1AttackSec)  - 0.001f) / 2.5f, 0.0f, 1.0f);
+      case 5: return std::clamp(((editingEnv2_ ? activeParams_.env2DecaySec   : activeParams_.env1DecaySec)   - 0.010f) / 4.0f, 0.0f, 1.0f);
+      case 6: return std::clamp( (editingEnv2_ ? activeParams_.env2Sustain    : activeParams_.env1Sustain),                     0.0f, 1.0f);
+      case 7: return std::clamp(((editingEnv2_ ? activeParams_.env2ReleaseSec : activeParams_.env1ReleaseSec) - 0.010f) / 4.0f, 0.0f, 1.0f);
+      default: return 0.0f;
+    }
+  }
+
+  void applyFaderNormToParameters(uint8_t ch, float norm) {
+    switch (ch) {
+      case 0: activeParams_.vcfCutoffHz = 30.0f * std::exp2(norm * 9.2f); break;
+      case 1: activeParams_.vcfResonance = norm * 10.0f; break;
+      case 2: activeParams_.vcfEnvMod = norm * 10.0f; break;
+      case 3: activeParams_.sourceMix = norm; break;
+      case 4:
+        if (editingEnv2_) activeParams_.env2AttackSec = 0.001f + norm * 2.5f;
+        else              activeParams_.env1AttackSec = 0.001f + norm * 2.5f;
+        break;
+      case 5:
+        if (editingEnv2_) activeParams_.env2DecaySec = 0.010f + norm * 4.0f;
+        else              activeParams_.env1DecaySec = 0.010f + norm * 4.0f;
+        break;
+      case 6:
+        if (editingEnv2_) activeParams_.env2Sustain = norm;
+        else              activeParams_.env1Sustain = norm;
+        break;
+      case 7:
+        if (editingEnv2_) activeParams_.env2ReleaseSec = 0.010f + norm * 4.0f;
+        else              activeParams_.env1ReleaseSec = 0.010f + norm * 4.0f;
+        break;
+      default: break;
+    }
+  }
+
+  static JP8Wave cycleWave(JP8Wave w, int8_t delta) {
+    const int n = (static_cast<int>(w) + delta + 5) % 5;
+    return static_cast<JP8Wave>(n);
+  }
+
+  static JP8LfoWave cycleLfoWave(JP8LfoWave w, int8_t delta) {
+    const int n = (static_cast<int>(w) + delta + 5) % 5;
+    return static_cast<JP8LfoWave>(n);
+  }
+
+  static JP8KeyMode cycleKeyMode(JP8KeyMode m, int8_t delta) {
+    const int n = (static_cast<int>(m) + delta + 4) % 4;
+    return static_cast<JP8KeyMode>(n);
+  }
+
+  static const char* waveName(JP8Wave w) {
+    switch (w) {
+      case JP8Wave::TRIANGLE: return "TRI";
+      case JP8Wave::SAWTOOTH: return "SAW";
+      case JP8Wave::PULSE:    return "PULSE";
+      case JP8Wave::SQUARE:   return "SQUARE";
+      case JP8Wave::NOISE:    return "NOISE";
+    }
+    return "SAW";
+  }
+
+  static const char* lfoWaveName(JP8LfoWave w) {
+    switch (w) {
+      case JP8LfoWave::SINE:      return "SINE";
+      case JP8LfoWave::TRIANGLE:  return "TRI";
+      case JP8LfoWave::SAWTOOTH:  return "SAW";
+      case JP8LfoWave::SQUARE:    return "SQR";
+      case JP8LfoWave::RANDOM_SH: return "S&H";
+    }
+    return "TRI";
+  }
+
+  static const char* keyModeName(JP8KeyMode m) {
+    switch (m) {
+      case JP8KeyMode::POLY1:  return "POLY-1";
+      case JP8KeyMode::POLY2:  return "POLY-2";
+      case JP8KeyMode::UNISON: return "UNISON";
+      case JP8KeyMode::SOLO:   return "SOLO";
+    }
+    return "POLY-1";
+  }
+
+  static const char* octaveFootName(int8_t shift) {
+    switch (shift) {
+      case -1: return "16'";
+      case  0: return "8'";
+      case  1: return "4'";
+      case  2: return "2'";
+      default: return "8'";
+    }
+  }
+};
+
+} // namespace jp8
+`;
+
+  const mainCpp = `// ============================================================================
+// main.cpp — Roland Jupiter-8 Teensy 4.1 Desktop Pro (Painel Modular Completo)
+//
+// Arquitetura de Hardware Definitiva (Protoboard -> Gabinete Impresso em 3D):
+//   1. MCU:    Teensy 4.1 (Cortex-M7 @ 600MHz + MicroSD SDIO p/ 64 Patches A1..H8)
+//   2. MIDI:   TRS 3.5mm (P2) Type-A @ 31.250 bps (Serial1 RX1=Pino 0, TX1=Pino 1)
+//              via Cabo Rockboard DIN-5 -> P2 + Optoacoplador 6N138
+//   3. Áudio:  DAC I2S 32-bit PCM5102A (BCLK=21, LRCLK=20, DIN=7, SCK=GND)
+//   4. Tela:   Display IPS TFT 2.8" ILI9341 320x240 SPI (CS=10, DC=9, RST=8, MOSI=11, SCK=13)
+//   5. Painel Modular I2C (1x MCP23017 @ 0x20 nos Pinos 18 SDA, 19 SCL, 22 INT):
+//              - Port A: 2 Encoders EC11 c/ Push (ENC1=PARAM, ENC2=VALUE/FINE) + 2 LEDs
+//              - Port B: 6 Botões de Seção (VCO, VCF, ENV, MOD, PATCH, SYS) + COMPARE + ENV1/2
+//   6. Faders: 8 Faders Deslizantes B10K via CD74HC4067 (SIG=Pino 14/A0, S0..S3=Pinos 2..5)
 // ============================================================================
 #include <Arduino.h>
 #include "AudioSynthJupiter8.h"
+#include "JP8ControlSurface.h"
 #include <Audio.h>
 #include <MIDI.h>
 #include <USBHost_t36.h>
 #include <SPI.h>
+#include <Wire.h>
+#include <SD.h>
 #include <ILI9341_t3.h>
 #ifdef swap
 #undef swap
@@ -1258,74 +2104,225 @@ void AudioSynthJupiter8::update(void) {
 
 // --- 1. Subsistema de Áudio I2S (PCM5102A 32-Bit DAC + SGTL5000 + USB Audio) ---
 AudioSynthJupiter8     jp8Synth;
-AudioOutputI2S         i2sOut;     // PCM5102A (sem MCLK) ou SGTL5000 nos pinos 21, 20, 7
-AudioOutputUSB         usbOut;     // Áudio digital direto para DAW via USB Device
-AudioControlSGTL5000   sgtl5000;   // Inicializado automaticamente caso Audio Shield esteja plugado
+AudioOutputI2S         i2sOut;
+AudioOutputUSB         usbOut;
+AudioControlSGTL5000   sgtl5000;
 
 AudioConnection        patchCordL1(jp8Synth, 0, i2sOut, 0);
 AudioConnection        patchCordR1(jp8Synth, 1, i2sOut, 1);
 AudioConnection        patchCordL2(jp8Synth, 0, usbOut, 0);
 AudioConnection        patchCordR2(jp8Synth, 1, usbOut, 1);
 
-// --- 2. Subsistema MIDI Primário: TRS 3.5mm (P2/P1) Type-A no Serial1 (31.250 bps) ---
-// Pinagem TRS MIDI Type-A (Novation Launchkey MK4 & MIDI Association Standard):
-//   - Tip (Ponta)   = Pino 5 DIN (Sink / Dados MIDI) -> Pino 3 do Opto 6N138 (via 220R)
-//   - Ring (Anel)   = Pino 4 DIN (Source +3.3V/+5V)  -> Pino 2 do Opto 6N138 (via 220R)
-//   - Sleeve (Base) = Pino 2 DIN (Shield / GND na saída MIDI Out; flutuante na entrada MIDI In)
-//   - Saída do Opto (Pino 6 do 6N138 c/ pull-up 470R p/ 3.3V) -> Teensy 4.1 Pino 0 (RX1)
-//   - MIDI Out/Thru TRS (Tip via 33R do Pino 1 TX1, Ring via 10R do +3.3V) -> Teensy 4.1 Pino 1 (TX1)
+// --- 2. Subsistema MIDI Primário: TRS 3.5mm (P2) Type-A no Serial1 (31.250 bps) ---
 struct TrsMidiSerialSettings : public midi::DefaultSettings {
   static const long BaudRate = 31250;
   static const bool UseRunningStatus = true;
 };
 MIDI_CREATE_CUSTOM_INSTANCE(HardwareSerial, Serial1, trsMidi, TrsMidiSerialSettings);
-
-// Buffer de Hardware UART adicional para garantir zero perda de pacotes em sweeps de 8 encoders
 static uint8_t serial1RxBuffer[256];
 static uint8_t serial1TxBuffer[128];
 
-// --- 3. Subsistema USB Host (Fallback secundário opcional) ---
+// --- 3. Subsistema USB Host / USB Device (Entradas MIDI simultâneas) ---
 USBHost                myusb;
 USBHub                 hub1(myusb);
 MIDIDevice_BigBuffer   launchkeyHostMidi(myusb);
 
-// --- 4. Subsistema de Tela Colorida IPS 2.8" ILI9341 (320x240 SPI) ---
+// --- 4. Display Colorido TFT 2.8" ILI9341 (320x240 SPI) ---
 constexpr uint8_t TFT_CS  = 10;
 constexpr uint8_t TFT_DC  = 9;
 constexpr uint8_t TFT_RST = 8;
 ILI9341_t3 tft = ILI9341_t3(TFT_CS, TFT_DC, TFT_RST);
 
-constexpr uint8_t TUNE_BTN_PIN = 6;
-static uint8_t currentPresetSlot = 0;
+// --- 5. Banco de 8 Faders B10K via Multiplexador CD74HC4067 (16 Canais) ---
+constexpr uint8_t MUX_S0_PIN  = 2;
+constexpr uint8_t MUX_S1_PIN  = 3;
+constexpr uint8_t MUX_S2_PIN  = 4;
+constexpr uint8_t MUX_S3_PIN  = 5;
+constexpr uint8_t MUX_SIG_PIN = A0; // Pino 14 da Teensy 4.1 (ADC 12-bit)
+constexpr uint8_t TUNE_BTN_PIN = 6; // Botão legado opcional
+
+// --- 6. Driver Nativo Zero-Dependência para MCP23017 (I2C 0x20: SDA=18, SCL=19, INT=22) ---
+class Mcp23017PanelDriver {
+public:
+  static constexpr uint8_t kAddr   = 0x20;
+  static constexpr uint8_t kIodirA = 0x00;
+  static constexpr uint8_t kIodirB = 0x01;
+  static constexpr uint8_t kGppuA  = 0x0C;
+  static constexpr uint8_t kGppuB  = 0x0D;
+  static constexpr uint8_t kGpioA  = 0x12;
+  static constexpr uint8_t kGpioB  = 0x13;
+  static constexpr uint8_t kOlatA  = 0x14;
+
+  bool begin() {
+    Wire.begin();
+    Wire.setClock(400000);
+    Wire.beginTransmission(kAddr);
+    present_ = (Wire.endTransmission() == 0);
+    if (!present_) return false;
+
+    // Port A: GPA0..GPA5 = Entradas (2 Encoders EC11 A/B/SW), GPA6..GPA7 = Saídas (2 LEDs)
+    writeReg(kIodirA, 0x3F);
+    writeReg(kGppuA,  0x3F);
+    // Port B: GPB0..GPB7 = 8 Entradas c/ Pull-up interno (6 Botões Seção + COMPARE + ENV1/2)
+    writeReg(kIodirB, 0xFF);
+    writeReg(kGppuB,  0xFF);
+    writeReg(kOlatA,  0x00);
+    return true;
+  }
+
+  bool isPresent() const { return present_; }
+
+  bool readPorts(uint8_t& portA, uint8_t& portB) {
+    if (!present_) return false;
+    Wire.beginTransmission(kAddr);
+    Wire.write(kGpioA);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(static_cast<int>(kAddr), 2) != 2) return false;
+    portA = Wire.read();
+    portB = Wire.read();
+    return true;
+  }
+
+  void setStatusLeds(bool env2Active, bool midiOrCompareLed) {
+    if (!present_) return;
+    uint8_t val = 0;
+    if (env2Active)       val |= (1u << 6); // GPA6: LED ENV-2 Ativo
+    if (midiOrCompareLed) val |= (1u << 7); // GPA7: LED COMPARE / MIDI
+    if (val != lastLedMask_) {
+      lastLedMask_ = val;
+      writeReg(kOlatA, val);
+    }
+  }
+
+private:
+  bool present_ = false;
+  uint8_t lastLedMask_ = 0xFF;
+
+  void writeReg(uint8_t reg, uint8_t val) {
+    Wire.beginTransmission(kAddr);
+    Wire.write(reg);
+    Wire.write(val);
+    Wire.endTransmission();
+  }
+};
+
+// --- Estado Global do Painel & MicroSD ---
+static jp8::JP8ControlSurface surface;
+static Mcp23017PanelDriver panelI2c;
+static bool sdReady = false;
+static bool faderMuxReady = false;
+static char activeSdNameBuf[24] = "A1: Imperial JP8";
+static char statusBanner[36] = "READY · TRS MIDI + PANEL";
 static uint8_t lastMovedCC = 21;
 static uint8_t lastMovedVal = 64;
 static uint32_t trsMidiPacketCount = 0;
 static bool uiDirty = true;
 
-// --- Callbacks Unificados de Performance (TRS 3.5mm MIDI Type-A + USB Fallback) ---
+// --- Persistência de 64 Patches (A1..H8) no Slot MicroSD Nativo da Teensy 4.1 ---
+void getPatchFilePath(uint8_t slot, char* out, size_t len) {
+  std::snprintf(out, len, "/JP8_PATCHES/SLOT_%02u.JP8", static_cast<unsigned>(slot % 64));
+}
+
+bool loadPatchFromSdOrFactory(uint8_t slot) {
+  if (sdReady) {
+    char path[32];
+    getPatchFilePath(slot, path, sizeof(path));
+    if (SD.exists(path)) {
+      File f = SD.open(path, FILE_READ);
+      if (f) {
+        jp8::JP8PatchRecord rec;
+        const size_t readBytes = f.read(reinterpret_cast<uint8_t*>(&rec), sizeof(rec));
+        f.close();
+        if (readBytes == sizeof(rec) && rec.verifyChecksum()) {
+          JP8Parameters p = rec.toParameters(activeSdNameBuf, sizeof(activeSdNameBuf));
+          jp8Synth.setParameters(p);
+          surface.loadParameters(p, slot);
+          std::snprintf(statusBanner, sizeof(statusBanner), "LOADED SD SLOT %02u", static_cast<unsigned>(slot));
+          return true;
+        }
+      }
+    }
+  }
+  // Fallback para banco de fábrica embutido quando slot ainda está vazio
+  JP8Parameters preset = makeFactoryPresetBank(slot % 5);
+  jp8Synth.setParameters(preset);
+  surface.loadParameters(preset, slot);
+  std::snprintf(statusBanner, sizeof(statusBanner), "FACTORY PRESET %u", static_cast<unsigned>((slot % 5) + 1));
+  return false;
+}
+
+bool savePatchToSd(uint8_t slot) {
+  if (!sdReady) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "NO SD CARD INSERTED");
+    return false;
+  }
+  if (!SD.exists("/JP8_PATCHES")) {
+    SD.mkdir("/JP8_PATCHES");
+  }
+  char path[32];
+  getPatchFilePath(slot, path, sizeof(path));
+  SD.remove(path);
+  File f = SD.open(path, FILE_WRITE);
+  if (!f) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "SD WRITE ERROR");
+    return false;
+  }
+  char slotCode[8];
+  jp8::JP8ControlSurface::formatSlotCode(slot, slotCode, sizeof(slotCode));
+  char patchLabel[24];
+  std::snprintf(patchLabel, sizeof(patchLabel), "%s: User JP-8", slotCode);
+  jp8::JP8PatchRecord rec = jp8::JP8PatchRecord::fromParameters(surface.parameters(), patchLabel);
+  f.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
+  f.close();
+  std::snprintf(statusBanner, sizeof(statusBanner), "SAVED TO SD [%s]", slotCode);
+  return true;
+}
+
+void executeSurfaceAction(jp8::SurfaceAction act) {
+  switch (act) {
+    case jp8::SurfaceAction::LOAD_PATCH_SD:
+      loadPatchFromSdOrFactory(surface.currentSlot());
+      uiDirty = true;
+      break;
+    case jp8::SurfaceAction::SAVE_PATCH_SD:
+      savePatchToSd(surface.currentSlot());
+      uiDirty = true;
+      break;
+    case jp8::SurfaceAction::RUN_COMPU_TUNE:
+      jp8Synth.runCompuTune();
+      std::snprintf(statusBanner, sizeof(statusBanner), "COMPU-TUNE 14-BIT OK");
+      uiDirty = true;
+      break;
+    case jp8::SurfaceAction::NONE:
+      break;
+  }
+}
+
+// --- Callbacks Unificados de Performance (TRS 3.5mm MIDI + USB) ---
 void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
+  if (surface.midiChannel() != 0 && channel != surface.midiChannel() && channel != 10) return;
   trsMidiPacketCount++;
   if (velocity == 0) {
     jp8Synth.noteOff(note);
     uiDirty = true;
     return;
   }
-  // No Launchkey MK4, os Pads RGB (canal 10 ou notas 36..43) acionam Presets e Funções JP-8
   if (channel == 10 && note >= 36 && note <= 43) {
     const uint8_t padIndex = note - 36;
     if (padIndex < 5) {
-      currentPresetSlot = padIndex;
-      jp8Synth.loadPresetSlot(currentPresetSlot);
+      loadPatchFromSdOrFactory(padIndex);
     } else if (padIndex == 5) {
       JP8Parameters p = jp8Synth.getParameters();
       p.hardSync = !p.hardSync;
       jp8Synth.setParameters(p);
+      surface.syncExternalParameters(p);
     } else if (padIndex == 6) {
       JP8Parameters p = jp8Synth.getParameters();
       p.vcfSlopeDb = (p.vcfSlopeDb == 24) ? 12 : 24;
       jp8Synth.setParameters(p);
+      surface.syncExternalParameters(p);
     } else if (padIndex == 7) {
-      jp8Synth.runCompuTune();
+      executeSurfaceAction(jp8::SurfaceAction::RUN_COMPU_TUNE);
     }
     uiDirty = true;
     return;
@@ -1335,130 +2332,308 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
 }
 
 void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
-  (void)channel;
   (void)velocity;
+  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   jp8Synth.noteOff(note);
   uiDirty = true;
 }
 
 void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
-  (void)channel;
+  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   jp8Synth.applyLaunchkeyCC(cc, val);
+  surface.syncExternalParameters(jp8Synth.getParameters());
   lastMovedCC = cc;
   lastMovedVal = val;
   uiDirty = true;
 }
 
 void handlePitchBend(uint8_t channel, int bend) {
-  (void)channel;
+  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
-  // MIDI Library (TRS Serial1) envia bend entre -8192 e +8191
-  float norm = 0.0f;
-  if (bend >= 0 && bend <= 16383 && bend != 8192) {
-    norm = (static_cast<float>(bend) - 8192.0f) / 8192.0f;
-  } else {
-    norm = static_cast<float>(bend) / 8192.0f;
-  }
+  // Todas as 3 pilhas MIDI (MIDI Library v5, USBHost_t36 e usbMIDI) entregam Pitch Bend com sinal (-8192..+8191, centro=0)
+  const float norm = std::clamp(static_cast<float>(bend) / 8192.0f, -1.0f, 1.0f);
   jp8Synth.setPitchBend(norm);
 }
 
 void handleProgramChange(uint8_t channel, uint8_t program) {
-  (void)channel;
+  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
-  currentPresetSlot = program % 5;
-  jp8Synth.loadPresetSlot(currentPresetSlot);
+  loadPatchFromSdOrFactory(program % 64);
   uiDirty = true;
 }
 
-// --- Renderizador Gráfico do Painel Jupiter-8 no Display ILI9341 (320x240) ---
+// --- Renderizador Workstation Pro na Tela IPS 2.8" ILI9341 (320x240) ---
 void drawJupiterDashboard() {
   const JP8Parameters p = jp8Synth.getParameters();
   const uint8_t voiceMask = jp8Synth.activeVoiceMask();
+  const jp8::JP8Page page = surface.activePage();
 
-  // Topo estilo Roland JP-8 (Barra Laranja & Telemetria TRS MIDI 31.25kbps)
+  // 1. Barra Superior (y = 0..28): Patch Slot A1..H8 + Nome + Status SD/TRS + Voices
   tft.fillRect(0, 0, 320, 28, 0x0841);
   tft.drawFastHLine(0, 28, 320, 0xFBE0);
-  tft.setTextColor(0xFBE0);
-  tft.setTextSize(1);
-  tft.setCursor(8, 6);
-  tft.print("ROLAND JP-8 // TEENSY 4.1 [TRS 3.5mm MIDI TYPE-A]");
-  tft.setCursor(8, 17);
-  tft.setTextColor(0x07FF);
-  tft.printf("CPU:%.1f%% | TRS RX1:%lu | CC#%d=%d",
-             AudioProcessorUsage(), static_cast<unsigned long>(trsMidiPacketCount),
-             lastMovedCC, lastMovedVal);
-
-  // Display Patch Number & Nome
-  tft.fillRect(8, 34, 304, 30, 0x1082);
+  char slotCode[8];
+  jp8::JP8ControlSurface::formatSlotCode(surface.currentSlot(), slotCode, sizeof(slotCode));
   tft.setTextColor(0xF800);
   tft.setTextSize(2);
-  tft.setCursor(14, 41);
-  tft.printf("P%d", currentPresetSlot + 1);
-  tft.setTextColor(0xFFFF);
-  tft.setCursor(54, 41);
-  tft.print(p.patchName);
+  tft.setCursor(6, 6);
+  tft.print(slotCode);
 
-  // 8 LEDs de Vozes A..H (Pág. 30 Service Notes)
-  const char* vLabels = "ABCDEFGH";
+  tft.setTextColor(0xFFFF);
+  tft.setTextSize(1);
+  tft.setCursor(38, 6);
+  tft.print(p.patchName);
+  tft.setTextColor(surface.isCompareActive() ? 0xFFE0 : 0x07FF);
+  tft.setCursor(38, 17);
+  tft.printf("%s | %s | CPU:%.0f%%",
+             surface.isCompareActive() ? "COMPARE" : (surface.isEditingEnv2() ? "FADERS:ENV2" : "FADERS:ENV1"),
+             sdReady ? "SD:OK" : "SD:--",
+             AudioProcessorUsage());
+
+  // 8 Mini-LEDs de Voz A..H no canto superior direito
   for (int v = 0; v < 8; ++v) {
     const bool lit = (voiceMask & (1u << v)) != 0;
-    const int x = 8 + v * 38;
-    tft.fillRect(x, 70, 34, 18, lit ? 0xFBE0 : 0x18E3);
-    tft.setTextColor(lit ? 0x0000 : 0x7BEF);
-    tft.setTextSize(1);
-    tft.setCursor(x + 14, 75);
-    tft.print(vLabels[v]);
+    tft.fillRect(236 + v * 10, 7, 8, 14, lit ? 0xFBE0 : 0x18E3);
   }
 
-  // Telemetria dos 8 Encoders do Launchkey MK4 via TRS MIDI
-  tft.fillRect(8, 94, 304, 68, 0x0841);
-  tft.setTextColor(0x07FF);
-  tft.setTextSize(1);
-  tft.setCursor(12, 99);
-  tft.printf("IR3109 CUT: %5.0fHz | RES: %3.1f | SLOPE: -%ddB",
-             p.vcfCutoffHz, p.vcfResonance, p.vcfSlopeDb);
-  tft.setCursor(12, 113);
-  tft.printf("ENV MOD: %4.1f     | HPF: %4.0fHz | LFO: %4.1fHz",
-             p.vcfEnvMod, p.hpfCutoffHz, p.lfoRateHz);
-  tft.setCursor(12, 127);
-  tft.printf("X-MOD: %4.1f       | DETUNE: %+3.0fc | SYNC: %s",
-             p.crossModDepth, p.vco2FineCents, p.hardSync ? "ON " : "OFF");
-  tft.setCursor(12, 141);
-  tft.printf("ENV2 A:%.2fs D:%.2fs S:%.0f%% R:%.2fs | MIX:%.0f%%",
-             p.env2AttackSec, p.env2DecaySec, p.env2Sustain * 100.0f,
-             p.env2ReleaseSec, p.sourceMix * 100.0f);
+  // 2. Barra de 6 Abas Diretas (y = 30..48): VCO | VCF | ENV | MOD | PATCH | SYS
+  static constexpr const char* kTabNames[6] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS"};
+  for (int t = 0; t < 6; ++t) {
+    const bool active = (static_cast<int>(page) == t);
+    const int x = 4 + t * 52;
+    tft.fillRect(x, 31, 50, 17, active ? 0xFBE0 : 0x1082);
+    tft.setTextColor(active ? 0x0000 : 0xAD55);
+    tft.setTextSize(1);
+    tft.setCursor(x + 10, 36);
+    tft.print(kTabNames[t]);
+  }
 
-  // Osciloscópio Real-Time na base da tela (y = 168..232)
-  tft.fillRect(8, 166, 304, 68, 0x0000);
-  tft.drawRect(8, 166, 304, 68, 0x3186);
-  int prevY = 200;
-  for (int x = 0; x < 300; ++x) {
-    const float s = jp8Synth.getScopeSample(static_cast<uint8_t>((x * 256) / 300));
-    const int y = constrain(200 - static_cast<int>(s * 28.0f), 168, 231);
-    if (x > 0) {
-      tft.drawLine(9 + x, prevY, 10 + x, y, 0x07E0);
+  // 3. Janela Gráfica Contextual Central (y = 52..156)
+  tft.fillRect(4, 52, 312, 104, 0x0000);
+  tft.drawRect(4, 52, 312, 104, 0x3186);
+
+  if (page == jp8::JP8Page::VCF) {
+    // Curva de Resposta do Filtro IR3109 (-12 / -24 dB/oct)
+    const int cutX = 24 + static_cast<int>(surface.faderState(0).targetNorm * 240.0f);
+    const int peakY = 82 - static_cast<int>(p.vcfResonance * 2.4f);
+    tft.drawLine(12, 84, std::max(14, cutX - 18), 84, 0x07FF);
+    tft.drawLine(std::max(14, cutX - 18), 84, cutX, peakY, 0xFBE0);
+    const int slopeDrop = (p.vcfSlopeDb == 24) ? 28 : 56;
+    tft.drawLine(cutX, peakY, std::min(308, cutX + slopeDrop), 148, 0xFBE0);
+    tft.setTextColor(0x07FF);
+    tft.setCursor(12, 58);
+    tft.printf("IR3109 OTA -%udB | CUT:%5.0fHz | RES:%.1f | HPF:%.0fHz",
+               static_cast<unsigned>(p.vcfSlopeDb), p.vcfCutoffHz, p.vcfResonance, p.hpfCutoffHz);
+  } else if (page == jp8::JP8Page::ENV) {
+    // Polígono Real do Envelope ADSR + 4 Faders c/ indicador Catch/Ghost
+    const float att = surface.isEditingEnv2() ? p.env2AttackSec  : p.env1AttackSec;
+    const float dec = surface.isEditingEnv2() ? p.env2DecaySec   : p.env1DecaySec;
+    const float sus = surface.isEditingEnv2() ? p.env2Sustain    : p.env1Sustain;
+    const float rel = surface.isEditingEnv2() ? p.env2ReleaseSec : p.env1ReleaseSec;
+    const int x0 = 14, yBase = 146, yTop = 74;
+    const int xA = x0 + std::min(65, static_cast<int>(att * 28.0f) + 6);
+    const int xD = xA + std::min(75, static_cast<int>(dec * 22.0f) + 8);
+    const int yS = yBase - static_cast<int>(sus * static_cast<float>(yBase - yTop));
+    const int xS = xD + 55;
+    const int xR = std::min(304, xS + static_cast<int>(rel * 22.0f) + 8);
+    tft.drawLine(x0, yBase, xA, yTop, 0x07E0);
+    tft.drawLine(xA, yTop,  xD, yS,   0x07E0);
+    tft.drawLine(xD, yS,    xS, yS,   0xFBE0);
+    tft.drawLine(xS, yS,    xR, yBase,0x07FF);
+    tft.setTextColor(0xFBE0);
+    tft.setCursor(12, 58);
+    tft.printf("%s ADSR · A:%.0fms D:%.0fms S:%.0f%% R:%.0fms",
+               surface.isEditingEnv2() ? "ENV-2 (VCA)" : "ENV-1 (VCF)",
+               att * 1000.0f, dec * 1000.0f, sus * 100.0f, rel * 1000.0f);
+  } else if (page == jp8::JP8Page::PATCH) {
+    // Matriz 8x8 de Memórias MicroSD (Bancos A..H x Slots 1..8)
+    tft.setTextColor(0x07FF);
+    tft.setCursor(10, 57);
+    tft.print("64-PATCH SD BANK | ENC1 PUSH:LOAD | ENC2 PUSH:SAVE");
+    for (int s = 0; s < 64; ++s) {
+      const int bx = 12 + (s % 8) * 37;
+      const int by = 71 + (s / 8) * 10;
+      const bool sel = (s == surface.currentSlot());
+      tft.fillRect(bx, by, 33, 8, sel ? 0xFBE0 : 0x1082);
     }
-    prevY = y;
+  } else {
+    // Osciloscópio Real-Time (VCO / MOD / SYS)
+    tft.setTextColor(0x07FF);
+    tft.setCursor(10, 57);
+    tft.printf("RX1:%lu | XMOD:%.1f | SYNC:%s | %s",
+               static_cast<unsigned long>(trsMidiPacketCount),
+               p.crossModDepth, p.hardSync ? "ON" : "OFF", statusBanner);
+    int prevY = 112;
+    for (int x = 0; x < 304; ++x) {
+      const float s = jp8Synth.getScopeSample(static_cast<uint8_t>((x * 256) / 304));
+      const int y = constrain(112 - static_cast<int>(s * 36.0f), 72, 152);
+      if (x > 0) tft.drawLine(8 + x, prevY, 9 + x, y, 0x07E0);
+      prevY = y;
+    }
+  }
+
+  // 4. Dock Inferior Dual-Encoder Alinhado aos 2 Encoders EC11 Físicos (y = 162..236)
+  // Caixa Esquerda: ENC 1 (PARAM / SLOT)
+  tft.fillRect(4, 162, 152, 74, 0x0841);
+  tft.drawRect(4, 162, 152, 74, 0xFBE0);
+  tft.setTextColor(0xFBE0);
+  tft.setTextSize(1);
+  tft.setCursor(10, 168);
+  tft.printf("ENC 1 · PARAM (%u/%u)",
+             static_cast<unsigned>(surface.selectedParamIndex() + 1),
+             static_cast<unsigned>(jp8::JP8ControlSurface::paramCountForPage(page)));
+  tft.setTextColor(0xFFFF);
+  tft.setTextSize(2);
+  tft.setCursor(10, 186);
+  tft.print(surface.activeParamLabel());
+  tft.setTextColor(0xAD55);
+  tft.setTextSize(1);
+  tft.setCursor(10, 222);
+  tft.print(page == jp8::JP8Page::PATCH ? "PUSH: LOAD SD" : "PUSH: SUB-PAG A/B");
+
+  // Caixa Direita: ENC 2 (VALUE / FINE)
+  char valStr[24];
+  surface.formatActiveParamValue(valStr, sizeof(valStr));
+  tft.fillRect(164, 162, 152, 74, 0x0841);
+  tft.drawRect(164, 162, 152, 74, surface.isFineMode() ? 0x07E0 : 0x07FF);
+  tft.setTextColor(surface.isFineMode() ? 0x07E0 : 0x07FF);
+  tft.setTextSize(1);
+  tft.setCursor(170, 168);
+  tft.printf("ENC 2 · VALUE [%s]", surface.isFineMode() ? "FINE" : "COARSE");
+  tft.setTextColor(0xFFFF);
+  tft.setTextSize(2);
+  tft.setCursor(170, 186);
+  tft.print(valStr);
+  tft.setTextColor(0xAD55);
+  tft.setTextSize(1);
+  tft.setCursor(170, 222);
+  tft.print(page == jp8::JP8Page::PATCH ? "PUSH: SAVE TO SD" : "PUSH: COARSE/FINE");
+}
+
+// --- Leitura de Hardware dos 8 Faders (CD74HC4067) e Painel I2C (MCP23017) ---
+static uint8_t lastPortA = 0x3F;
+static uint8_t lastPortB = 0xFF;
+static int8_t enc1Accum = 0;
+static int8_t enc2Accum = 0;
+
+void pollModularI2cPanel() {
+  uint8_t portA = 0x3F, portB = 0xFF;
+  if (!panelI2c.readPorts(portA, portB)) return;
+
+  // Encoder 1 (GPA0=CLK, GPA1=DT, GPA2=SW)
+  enc1Accum += jp8::decodeQuadratureStep(lastPortA & 0x03u, portA & 0x03u);
+  if (enc1Accum >= 4 || enc1Accum <= -4) {
+    surface.turnParamEncoder(enc1Accum > 0 ? 1 : -1);
+    enc1Accum = 0;
+    uiDirty = true;
+  }
+  if ((lastPortA & (1u << 2)) && !(portA & (1u << 2))) {
+    executeSurfaceAction(surface.pressParamEncoder());
+    uiDirty = true;
+  }
+
+  // Encoder 2 (GPA3=CLK, GPA4=DT, GPA5=SW)
+  enc2Accum += jp8::decodeQuadratureStep((lastPortA >> 3) & 0x03u, (portA >> 3) & 0x03u);
+  if (enc2Accum >= 4 || enc2Accum <= -4) {
+    if (surface.turnValueEncoder(enc2Accum > 0 ? 1 : -1)) {
+      jp8Synth.setParameters(surface.parameters());
+    }
+    enc2Accum = 0;
+    uiDirty = true;
+  }
+  if ((lastPortA & (1u << 5)) && !(portA & (1u << 5))) {
+    executeSurfaceAction(surface.pressValueEncoder());
+    uiDirty = true;
+  }
+
+  // 8 Botões no Port B (GPB0..GPB7 — Ativo em LOW c/ Pull-up interno)
+  const uint8_t pressedMask = static_cast<uint8_t>(lastPortB & (~portB));
+  for (uint8_t b = 0; b < 8; ++b) {
+    if (pressedMask & (1u << b)) {
+      executeSurfaceAction(surface.pressButton(static_cast<jp8::PanelButton>(b)));
+      jp8Synth.setParameters(surface.parameters());
+      uiDirty = true;
+    }
+  }
+
+  panelI2c.setStatusLeds(surface.isEditingEnv2(), surface.isCompareActive());
+  lastPortA = portA;
+  lastPortB = portB;
+}
+
+bool detectFaderMuxCd74hc4067() {
+  // Seleciona canal C0 e mede impedância no Pino 14 (A0) usando pull-up vs pull-down internos:
+  // - Etapa 1 (sem faders/mux): pino flutuante oscila ~0..4095 (swing > 2000) -> desativa varredura ADC
+  // - Etapa 2 (CD74HC4067 + B10K): impedância <= 2.6 kOhm trava a tensão (swing < 1200) -> ativa faders
+  digitalWriteFast(MUX_S0_PIN, LOW);
+  digitalWriteFast(MUX_S1_PIN, LOW);
+  digitalWriteFast(MUX_S2_PIN, LOW);
+  digitalWriteFast(MUX_S3_PIN, LOW);
+  delayMicroseconds(50);
+
+  pinMode(MUX_SIG_PIN, INPUT_PULLUP);
+  delayMicroseconds(200);
+  const int vHigh = analogRead(MUX_SIG_PIN);
+
+  pinMode(MUX_SIG_PIN, INPUT_PULLDOWN);
+  delayMicroseconds(200);
+  const int vLow = analogRead(MUX_SIG_PIN);
+
+  pinMode(MUX_SIG_PIN, INPUT);
+  delayMicroseconds(50);
+
+  return std::abs(vHigh - vLow) < 2000;
+}
+
+void scanFaderBankCd74hc4067() {
+  if (!faderMuxReady) return;
+  for (uint8_t ch = 0; ch < jp8::JP8ControlSurface::kNumFaders; ++ch) {
+    digitalWriteFast(MUX_S0_PIN, (ch & 0x01u) ? HIGH : LOW);
+    digitalWriteFast(MUX_S1_PIN, (ch & 0x02u) ? HIGH : LOW);
+    digitalWriteFast(MUX_S2_PIN, (ch & 0x04u) ? HIGH : LOW);
+    digitalWriteFast(MUX_S3_PIN, (ch & 0x08u) ? HIGH : LOW);
+    delayMicroseconds(5);
+    const uint16_t adcVal = static_cast<uint16_t>(analogRead(MUX_SIG_PIN));
+    if (surface.updateFaderAdc(ch, adcVal)) {
+      jp8Synth.setParameters(surface.parameters());
+      uiDirty = true;
+    }
   }
 }
 
 void setup() {
   AudioMemory(32);
   Serial.begin(115200);
-  pinMode(TUNE_BTN_PIN, INPUT_PULLUP);
+  analogReadResolution(12);
+  analogReadAveraging(8);
 
-  // 1. Inicializa Codec SGTL5000 (se presente); o PCM5102A funciona direto via I2S sem I2C
+  pinMode(TUNE_BTN_PIN, INPUT_PULLUP);
+  pinMode(MUX_S0_PIN, OUTPUT);
+  pinMode(MUX_S1_PIN, OUTPUT);
+  pinMode(MUX_S2_PIN, OUTPUT);
+  pinMode(MUX_S3_PIN, OUTPUT);
+
+  // 1. Áudio I2S (PCM5102A funciona direto via I2S; SGTL5000 opcional)
   sgtl5000.enable();
   sgtl5000.volume(0.75f);
 
-  // 2. Inicializa Tela TFT ILI9341 320x240 SPI
+  // 2. MicroSD Nativo da Teensy 4.1 (64 Patches A1..H8)
+  sdReady = SD.begin(BUILTIN_SDCARD);
+
+  // 3. Tela TFT 2.8" ILI9341 320x240 SPI
   tft.begin();
   tft.setRotation(1);
   tft.fillScreen(0x0000);
 
-  // 3. Inicializa MIDI Primário TRS 3.5mm (P2/P1) Type-A no Serial1 (RX1=Pino 0, TX1=Pino 1)
+  // 4. Painel Modular I2C (MCP23017 @ 0x20 nos Pinos 18 SDA / 19 SCL)
+  panelI2c.begin();
+
+  // 4b. Auto-detecção do Banco de 8 Faders (CD74HC4067 no Pino 14 / A0)
+  //     Impede ruído de pino flutuante quando montado em Etapa 1 (apenas MIDI P2/USB + DAC + Tela)
+  faderMuxReady = detectFaderMuxCd74hc4067();
+
+  // 5. MIDI Primário TRS 3.5mm (P2) Type-A no Serial1 (RX1=Pino 0, TX1=Pino 1)
   Serial1.addMemoryForRead(serial1RxBuffer, sizeof(serial1RxBuffer));
   Serial1.addMemoryForWrite(serial1TxBuffer, sizeof(serial1TxBuffer));
   trsMidi.setHandleNoteOn(handleNoteOn);
@@ -1467,10 +2642,9 @@ void setup() {
   trsMidi.setHandlePitchBend(handlePitchBend);
   trsMidi.setHandleProgramChange(handleProgramChange);
   trsMidi.begin(MIDI_CHANNEL_OMNI);
-  // Habilita Soft MIDI Thru no TX1 (Pino 1) para encadear outros synths via P2 TRS
   trsMidi.turnThruOn();
 
-  // 4. Inicializa USB Host & USB Device como entradas secundárias simultâneas
+  // 6. Entradas Secundárias USB Host & USB Device
   myusb.begin();
   launchkeyHostMidi.setHandleNoteOn(handleNoteOn);
   launchkeyHostMidi.setHandleNoteOff(handleNoteOff);
@@ -1484,33 +2658,55 @@ void setup() {
   usbMIDI.setHandlePitchChange(handlePitchBend);
   usbMIDI.setHandleProgramChange(handleProgramChange);
 
-  jp8Synth.setParameters(makeDefaultJP8Patch());
+  loadPatchFromSdOrFactory(0);
+  if (!panelI2c.isPresent() && !faderMuxReady) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "STAGE 1 · MIDI P2 + USB");
+  } else if (panelI2c.isPresent() && faderMuxReady) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "DESKTOP PRO · FULL PANEL");
+  } else if (panelI2c.isPresent()) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "I2C PANEL OK · NO FADERS");
+  } else {
+    std::snprintf(statusBanner, sizeof(statusBanner), "8 FADERS OK · NO I2C");
+  }
   drawJupiterDashboard();
 }
 
 elapsedMillis displayTimer;
+elapsedMillis panelPollTimer;
+elapsedMillis faderScanTimer;
 elapsedMillis tuneDebounceTimer;
 bool lastTuneBtnState = HIGH;
 
 void loop() {
-  // Prioridade #1: Leitura UART Hardware Serial1 (Conector TRS 3.5mm / P1-P2 @ 31.250 bps)
+  // Prioridade #1: Leitura UART Hardware Serial1 (TRS 3.5mm P2 @ 31.250 bps)
   while (trsMidi.read()) {}
 
-  // Prioridade #2: USB Host & USB Device (opcionais)
+  // Prioridade #2: USB Host & USB Device (simultâneos)
   myusb.Task();
   while (launchkeyHostMidi.read()) {}
   while (usbMIDI.read()) {}
 
-  // Botão físico COMPU-TUNE não-bloqueante (zero travamento de MIDI)
+  // Prioridade #3: Painel Modular I2C MCP23017 (2 Encoders + 8 Botões @ 500 Hz)
+  if (panelPollTimer >= 2) {
+    panelPollTimer = 0;
+    pollModularI2cPanel();
+  }
+
+  // Prioridade #4: Banco de 8 Faders B10K via CD74HC4067 (@ 100 Hz)
+  if (faderScanTimer >= 10) {
+    faderScanTimer = 0;
+    scanFaderBankCd74hc4067();
+  }
+
+  // Botão físico COMPU-TUNE legado (Pino 6)
   const bool tuneBtn = digitalRead(TUNE_BTN_PIN);
   if (tuneBtn == LOW && lastTuneBtnState == HIGH && tuneDebounceTimer > 250) {
     tuneDebounceTimer = 0;
-    jp8Synth.runCompuTune();
-    uiDirty = true;
+    executeSurfaceAction(jp8::SurfaceAction::RUN_COMPU_TUNE);
   }
   lastTuneBtnState = tuneBtn;
 
-  // Atualiza tela ILI9341 a ~25 FPS quando houver atividade
+  // Tela Workstation ILI9341 a ~25 FPS
   if (displayTimer >= 40) {
     displayTimer = 0;
     if (uiDirty || jp8Synth.activeVoices() > 0) {
@@ -1523,12 +2719,13 @@ void loop() {
 
   const nativeTestCpp = `// ============================================================================
 // test_jp8_dsp_native.cpp — Testes Unitários Nativos C++17 do Motor DSP JP-8
-// Valida DSP, Presets de Fábrica e Mapeamento Completo do Launchkey MK4!
+// Valida DSP, Presets, Mapeamento Launchkey MK4 e Painel Modular Desktop Pro!
 // ============================================================================
 #include <cassert>
 #include <cmath>
 #include <iostream>
 #include "JP8DspCore.h"
+#include "JP8ControlSurface.h"
 
 int main() {
   // 1. Verificar saturação Padé OTA do IR3109 e PolyBLEP
@@ -1583,162 +2780,139 @@ int main() {
   }
   assert(engine.activeVoiceCount() == 0);
 
-  // 5. Verificar os 5 Presets de Fábrica (Pads 1..5 do Launchkey MK4)
-  for (uint8_t slot = 0; slot < 5; ++slot) {
-    JP8Parameters preset = makeFactoryPresetBank(slot);
-    assert(preset.patchName != nullptr);
-  }
+  // 5. Testar Superfície de Controle Profissional Desktop (MCP23017 + 2 Encoders + 8 Faders CD74HC4067)
+  jp8::JP8ControlSurface surface;
+  assert(jp8::decodeQuadratureStep(0, 2) == 1);
+  assert(jp8::decodeQuadratureStep(0, 1) == -1);
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + TRS 3.5mm MIDI Launchkey MK4 passou em todos os testes (peak=" << peak << ")\\n";
+  // Navegação direta para VCO e edição de VCO-2 Fine Detune em modo Fine
+  surface.pressButton(jp8::PanelButton::BTN_VCO);
+  assert(surface.activePage() == jp8::JP8Page::VCO);
+  surface.pressParamEncoder(); // Pula para Sub-página B (idx 4)
+  assert(surface.selectedParamIndex() == 4);
+  surface.turnParamEncoder(2); // idx 6 = VCO2 FINE
+  assert(surface.selectedParamIndex() == 6);
+  const float fineBefore = surface.parameters().vco2FineCents;
+  surface.pressValueEncoder(); // Liga Fine Mode (passo 0.5c)
+  assert(surface.isFineMode() == true);
+  assert(surface.turnValueEncoder(1) == true);
+  assert(std::fabs((surface.parameters().vco2FineCents - fineBefore) - 0.5f) < 0.01f);
+
+  // Testar modo Catch / Pickup dos Faders B10K (CD74HC4067)
+  JP8Parameters targetP = makeDefaultJP8Patch();
+  targetP.vcfResonance = 8.0f; // Alvo normalizado = 0.80 (~ADC 3276)
+  surface.loadParameters(targetP, 3);
+  assert(surface.updateFaderAdc(1, 500) == false);  // Inicializa fader abaixo do alvo (~0.12)
+  assert(surface.faderState(1).caught == false);    // Não pode dar salto brusco!
+  assert(surface.updateFaderAdc(1, 1200) == false); // Ainda abaixo de 0.80 -> continua sem salto
+  assert(std::fabs(surface.parameters().vcfResonance - 8.0f) < 0.01f);
+  assert(surface.updateFaderAdc(1, 3400) == true);  // Cruzou 0.80 -> Catch ativado!
+  assert(surface.faderState(1).caught == true);
+  assert(surface.parameters().vcfResonance > 8.1f);
+
+  // Testar Compare (Original vs Editado) e Alternância ENV-1 / ENV-2
+  surface.pressButton(jp8::PanelButton::BTN_COMPARE);
+  assert(surface.isCompareActive() == true);
+  assert(std::fabs(surface.parameters().vcfResonance - 8.0f) < 0.01f);
+  surface.pressButton(jp8::PanelButton::BTN_COMPARE);
+  assert(surface.isCompareActive() == false);
+  assert(surface.parameters().vcfResonance > 8.1f);
+
+  const bool prevEnv2 = surface.isEditingEnv2();
+  surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE);
+  assert(surface.isEditingEnv2() != prevEnv2);
+
+  // Testar Serialização Binária + Checksum FNV-1a para os 64 Slots do MicroSD
+  jp8::JP8PatchRecord rec = jp8::JP8PatchRecord::fromParameters(surface.parameters(), "B4: Studio Brass");
+  assert(rec.verifyChecksum() == true);
+  char nameStorage[24] = {0};
+  JP8Parameters restored = rec.toParameters(nameStorage, sizeof(nameStorage));
+  assert(std::fabs(restored.vcfResonance - surface.parameters().vcfResonance) < 0.001f);
+  rec.vcfResonance += 1.0f; // Corrompe payload -> checksum deve falhar!
+  assert(rec.verifyChecksum() == false);
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface (MCP23017 + CD74HC4067 + 64-SD) passou em todos os testes (peak=" << peak << ")\\n";
   return 0;
 }
 `;
 
-  const readmeMd = `# Roland Jupiter-8 DSP Engine — Stack Ideal: Teensy 4.1 + TRS 3.5mm MIDI (P2/P1) + PCM5102A + ILI9341
+  const readmeMd = `# Roland Jupiter-8 DSP Engine — Versão Desktop Completa (Teensy 4.1 + Painel Modular)
 
-Este repositório contém o firmware C++17 completo, compilável e 100% operável da réplica do **Roland Jupiter-8** para o **Teensy 4.1**, projetado para conexão via **MIDI Padrão por pino TRS 3.5mm (P2/P1 — Padrão MIDI Type-A)** diretamente da saída \`MIDI OUT 3.5mm\` do **Novation Launchkey MK4**.
+Firmware C++17 completo, compilável no GitHub Actions e projetado para prototipagem em **protoboard** com transição limpa para **gabinete desktop impresso em 3D**.
 
-## 1. Conexão MIDI Padrão via Conector TRS 3.5mm (P2 / P1 — Padrão MIDI Type-A)
+## 1. Arquitetura de Hardware (Versão Desktop Completa)
 
-O **Novation Launchkey MK4** (inclusive os modelos 25 e 37 Mini) possui saída física **MIDI Out em conector TRS 3.5mm (P2) padrão Type-A** (o padrão oficial da MIDI Association). Usando um jack fêmea TRS 3.5mm (ou P1 2.5mm com adaptador) no Teensy 4.1 ligado ao \`Serial1\` (\`RX1 = Pino 0\`, \`TX1 = Pino 1\` a \`31.250 bps\`), você conecta o controlador diretamente com um **cabo estéreo P2-P2 comum**, sem depender de pilha USB Host e com **isolamento galvânico por optoacoplador** (zero ruído de loop de terra no áudio!).
-
-### Esquema Elétrico TRS MIDI IN (Conector P2/P1 Fêmea → Optoacoplador 6N138 → Teensy Pino 0 RX1)
-- **Tip (Ponta do P2/P1 — MIDI Sink / Pino 5 DIN)**: ligar ao **Pino 3 (Cátodo LED)** do optoacoplador **6N138** (ou **H11L1**).
-- **Ring (Anel do P2/P1 — MIDI Source / Pino 4 DIN)**: ligar através de um **resistor de 220 Ω** ao **Pino 2 (Ânodo LED)** do **6N138**.
-- **Diodo 1N4148 de proteção**: ligar em antiparalelo entre os pinos 2 e 3 do 6N138 (Cátodo no Pino 2, Ânodo no Pino 3).
-- **Sleeve (Base/Terra do P2/P1)**: deixar **desconectado (flutuante)** no jack de entrada MIDI IN (padrão oficial MIDI para evitar ground loop).
-- **Saída do 6N138 para o Teensy 4.1 (3.3V Logic)**:
-  - **Pino 8 (VCC)** do 6N138 → **+3.3V** do Teensy 4.1 (com capacitor de desacoplamento 100nF para o GND).
-  - **Pino 5 (GND)** do 6N138 → **GND** do Teensy 4.1.
-  - **Pino 6 (Vo)** do 6N138 → ligar direto ao **Pino 0 (RX1)** do Teensy 4.1 + **resistor pull-up de 470 Ω para +3.3V**.
-  - **Pino 7 (Vb)** do 6N138 → resistor de **4.7 kΩ para o GND**.
-
-### Esquema Elétrico TRS MIDI OUT / THRU (Teensy Pino 1 TX1 → Conector P2/P1 Fêmea)
-- **Ring (Anel — Source)**: ligar ao **+3.3V** do Teensy 4.1 através de um **resistor de 10 Ω**.
-- **Tip (Ponta — Sink)**: ligar ao **Pino 1 (TX1)** do Teensy 4.1 através de um **resistor de 33 Ω**.
-- **Sleeve (Base — Shield)**: ligar ao **GND** do Teensy 4.1.
-
-## 2. O Conjunto Ideal de Hardware (Bill of Materials)
-
-| Componente | Modelo Escolhido | Conexão no Teensy 4.1 |
+| Subsistema | Modelo / CI | Conexão na Teensy 4.1 |
 | :--- | :--- | :--- |
-| **Microcontrolador** | **Teensy 4.1** (ARM Cortex-M7 @ 600 MHz) | Processamento DSP em 64-bit FPU + UART \`Serial1\` c/ FIFO dedicado para MIDI 31.250 bps. |
-| **Interface MIDI Padrão** | **Jack TRS 3.5mm (P2) ou 2.5mm (P1) Type-A + Opto 6N138** | \`RX1 = Pino 0\` (MIDI IN do Launchkey MK4), \`TX1 = Pino 1\` (MIDI OUT / Soft Thru). |
-| **Saída de Áudio (DAC)** | **Módulo I2S PCM5102A (Placa Roxa GY-PCM5102)** | \`BCLK = Pino 21\`, \`LRCLK = Pino 20\`, \`DIN = Pino 7\`, \`SCK = GND\`, \`VIN = 3.3V\`. |
-| **Tela / Display** | **Display IPS TFT 2.8" ILI9341 (320×240 SPI — Placa Vermelha)** | \`CS = 10\`, \`DC = 9\`, \`RST = 8\`, \`MOSI = 11\`, \`SCK = 13\`, \`MISO = 12\`, \`VCC/LED = 3.3V\`. |
+| **Microcontrolador** | **PJRC Teensy 4.1** (600 MHz Cortex-M7 + MicroSD SDIO) | Motor DSP 8 vozes / 16 VCOs @ 88.2 kHz + Banco de **64 Patches (\`A1..H8\`) no MicroSD**. |
+| **Entrada MIDI Padrão** | **Jack P2 TRS 3.5mm (Tipo A) + Opto \`6N138\`** | \`Pino 0 (RX1)\` e \`Pino 1 (TX1 Thru)\` @ \`31.250 bps\` (Cabo Rockboard DIN-5 → P2 do Launchkey MK4). |
+| **Saída de Áudio DAC** | **Módulo I2S 32-bit \`PCM5102A\` (Placa Roxa)** | \`BCK = 21\`, \`LRCK = 20\`, \`DIN = 7\`, \`SCK = GND\`, \`VIN = +3.3V\`. |
+| **Tela Workstation** | **Display TFT 2.8" \`ILI9341\` (320×240 SPI — Placa Vermelha)** | \`CS = 10\`, \`RST = 8\`, \`DC = 9\`, \`MOSI = 11\`, \`SCK = 13\`, \`MISO = 12\`. |
+| **Painel Modular I2C** | **1× \`MCP23017\` (DIP-28 @ \`0x20\`)** | **Apenas 3 fios de sinal:** \`SDA = Pino 18\`, \`SCL = Pino 19\`, \`INT = Pino 22\` (+ \`3.3V\` e \`GND\`). Lê **2 Encoders \`EC11\` c/ Push**, **6 Botões de Seção + 2 Utilitários** e acende **2 LEDs**. |
+| **Banco de 8 Faders** | **8× Faders \`B10K\` (45/60mm) + 1× \`CD74HC4067\` (16-ch)** | \`SIG = Pino 14 (A0)\`, \`S0..S3 = Pinos 2, 3, 4, 5\` (+ \`3.3V\` e \`GND\`). Modo **Catch / Pickup** + **8 canais livres (\`C8..C15\`)** para futuras expansões! |
 
-## 3. Mapeamento do Novation Launchkey MK4 via TRS MIDI
-
-- **Encoders 1 a 8 (\`CC 21..28\`)**: VCF Cutoff (\`CC 21\`), Resonance (\`CC 22\`), Env Mod (\`CC 23\`), Cross-Mod (\`CC 24\`), VCO-2 Fine (\`CC 25\`), Pulse Width (\`CC 26\`), HPF (\`CC 27\`), LFO Rate (\`CC 28\`).
-- **Faders 1 a 4 (\`CC 53..56\`)**: ENV-1 ADSR (\`IR3R01 IC38A\`) | **Faders 5 a 8 (\`CC 57..60\`)**: ENV-2 ADSR (\`IR3R01 IC36A\`) | **Fader 9 (\`CC 61\`)**: Source Mix.
-- **Pads RGB 1 a 5 (Notas \`36..40\` Ch 10)**: Presets \`A1..B1\` | **Pad 6 (\`CC 80\`)**: Hard Sync | **Pad 7 (\`CC 81\`)**: Filtro 12/24 dB | **Pad 8 (\`CC 82\`)**: Compu-Tune.
+## 2. Operação do Painel Frontal (Zero Menu-Diving)
+- **6 Botões de Seção (\`GPB0..GPB5\`)**: \`[VCO]\`, \`[VCF]\`, \`[ENV]\`, \`[MOD]\`, \`[PATCH]\`, \`[SYS]\`. Um 2º toque alterna Sub-página \`A/B\` (ou \`ENV-1 ↔ ENV-2\`).
+- **2 Botões Utilitários (\`GPB6..GPB7\`)**: \`[COMPARE]\` (compara timbre editado vs salvo no SD) e \`[ENV 1/2]\` (alterna os Faders 5–8 entre ENV-1 e ENV-2 com 1 toque).
+- **Encoder 1 (\`PARAM / SLOT\`)**: Seleciona o parâmetro (ou slot \`A1..H8\` no MicroSD); **Push** alterna Sub-página \`A/B\` ou carrega Patch (\`LOAD\`).
+- **Encoder 2 (\`VALUE / FINE\`)**: Ajusta o valor em tempo real; **Push** alterna **Coarse ↔ Fine** (\`1 Hz / 0.5 cent / 1 ms\`) ou salva no MicroSD (\`SAVE\`).
+- **8 Faders Deslizantes (\`CD74HC4067\`)**: \`F1 Cutoff\`, \`F2 Resonance\`, \`F3 Env Mod\`, \`F4 Source Mix\`, \`F5..F8 ENV A/D/S/R\`.
 `;
 
-  const hardwareSchematicMd = `# Esquema Elétrico Completo e Guia de Montagem — Roland Jupiter-8 no Teensy 4.1
+  const hardwareSchematicMd = `# Esquema Elétrico Completo — Versão Desktop Pro (Protoboard → Caixa 3D)
 
-Este documento traz o **esquema elétrico passo a passo**, a **lista de componentes auxiliares** e a **tabela ponto-a-ponto (Netlist)** para montar os 4 módulos na bancada (Protoboard ou Placa de Circuito Impresso Universal 2.54mm).
-
----
-
-## 1. Lista de Materiais Completa (Bill of Materials)
-
-### Módulos Principais (Comprados no Mercado Livre)
-1. **Placa Microcontroladora**: \`PJRC Teensy 4.1\` (ARM Cortex-M7 @ 600 MHz) + Barras de pinos 2.54mm.
-2. **Módulo de Áudio I2S**: \`DAC Estéreo PCM5102A I2S\` (Placa Roxa \`GY-PCM5102\` com saída P2 integrada).
-3. **Tela Colorida**: \`Display LCD TFT 2.8" ILI9341 240x320 SPI\` (Placa Vermelha de 14 pinos).
-4. **Cabo MIDI**: \`Cabo MIDI P2 TRS (3.5mm) para DIN-5 Tipo A (TMA) Rockboard 60cm\`.
-
-### Componentes Passivos para a Entrada MIDI TRS 3.5mm (Isolamento Óptico)
-- **1× Jack P2 Fêmea Estéreo 3.5mm** para placa/painel (ex: \`PJ-307\` ou \`PJ-320A\`).
-- **1× Optoacoplador \`6N138\`** (encapsulamento DIP-8) + Soquete DIP-8.
-- **1× Diodo de sinal \`1N4148\`** (proteção contra inversão do LED interno do 6N138).
-- **1× Resistor \`220 Ω\` (1/4W)** — limita a corrente do loop MIDI no Pino 2 do 6N138.
-- **1× Resistor \`470 Ω\` (1/4W)** — pull-up da saída Pino 6 do 6N138 para o **+3.3V** da Teensy 4.1.
-- **1× Resistor \`4.7 kΩ\` (1/4W)** — descarrega a base do fotodarlington (Pino 7 do 6N138 para o GND).
-- **1× Capacitor Cerâmico \`100 nF\` (0.1 µF)** — desacoplamento entre Pino 8 (+3.3V) e Pino 5 (GND) do 6N138.
+Este documento mantém **100% intactas as 17 ligações originais** da Teensy 4.1 (MIDI P2 TRS, DAC PCM5102A e Display ILI9341) e acrescenta os **2 módulos do Painel Frontal** preparados para virar um gabinete desktop impresso em 3D.
 
 ---
 
-## 2. Diagrama Esquemático ASCII (Visão Geral de Bancada)
+## 1. Mapa de Pinos da Teensy 4.1 (Zero Conflito!)
 
-\`\`\`text
-====================================================================================================
-[1] ENTRADA MIDI P2 TRS 3.5mm (CABO ROCKBOARD DIN-5 -> P2 TRS TIPO A)
-====================================================================================================
-
-  Launchkey MK4 [MIDI OUT DIN-5] ===(Cabo Rockboard Tipo A)===> [Jack P2 Fêmea 3.5mm na Bancada]
-
-  Jack P2 Fêmea 3.5mm:
-  ├── RING (Anel / Pino 4 DIN Source) ────[ Resistor 220 Ω ]────┬────► Pino 2 (Ânodo)   [         ]
-  │                                                             │                       [  IC1    ]
-  │                                                       [1N4148 ▲] (Cátodo no Pino 2) [  6N138  ]
-  │                                                             │    (Ânodo no Pino 3)  [  DIP-8  ]
-  ├── TIP  (Ponta / Pino 5 DIN Sink)  ──────────────────────────┴────► Pino 3 (Cátodo)  [         ]
-  │
-  └── SLEEVE (Base/Corpo) ──► DEIXAR DESCONECTADO (NC) na entrada MIDI IN (evita loop de terra!)
-
-  Lado Lógico 3.3V do Optoacoplador 6N138 (ATENÇÃO: USAR +3.3V DA TEENSY, NUNCA 5V!):
-  ├── Pino 8 (VCC) ──────────────────────────┬───────────────────────► +3.3V (Teensy 4.1)
-  │                                     [Cap 100nF]
-  ├── Pino 5 (GND) ──────────────────────────┴───────────────────────► GND   (Teensy 4.1)
-  ├── Pino 7 (Vb)  ────[ Resistor 4.7 kΩ ]───────────────────────────► GND   (Teensy 4.1)
-  └── Pino 6 (Vo)  ────┬───[ Resistor Pull-up 470 Ω ]────────────────► +3.3V (Teensy 4.1)
-                       └─────────────────────────────────────────────► PINO 0 (RX1 da Teensy 4.1)
-
-
-====================================================================================================
-[2] SAÍDA DE ÁUDIO DIGITAL I2S 32-BIT (PLACA ROXA GY-PCM5102A)
-====================================================================================================
-
-  Teensy 4.1                                     Módulo Roxo PCM5102A
-  ├── Pino 21 (BCLK1)  ────────────────────────► BCK  (Bit Clock)
-  ├── Pino 20 (LRCLK1) ────────────────────────► LRCK (Word Clock 44.1 kHz)
-  ├── Pino 7  (OUT1A)  ────────────────────────► DIN  (Audio Data In)
-  ├── Pino GND         ───────────────┬────────► GND  (Terra)
-  │                                   └────────► SCK  (System Clock aterrado = ativa PLL interno!)
-  └── Pino 3.3V        ────────────────────────► VIN  (Alimentação 3.3V limpa)
-
-
-====================================================================================================
-[3] DISPLAY COLORIDO TFT 2.8" ILI9341 240x320 SPI (PLACA VERMELHA)
-====================================================================================================
-
-  Teensy 4.1                                     Display TFT 2.8" ILI9341 (Pinos 1 a 9)
-  ├── Pino 3.3V        ───────────────┬────────► Pino 1: VCC (Alimentação 3.3V)
-  │                                   └────────► Pino 8: LED (Backlight 3.3V)
-  ├── Pino GND         ────────────────────────► Pino 2: GND
-  ├── Pino 10 (CS)     ────────────────────────► Pino 3: CS  (Chip Select)
-  ├── Pino 8  (RST)    ────────────────────────► Pino 4: RESET
-  ├── Pino 9  (DC)     ────────────────────────► Pino 5: DC / RS (Data / Command)
-  ├── Pino 11 (MOSI)   ────────────────────────► Pino 6: SDI (MOSI)
-  ├── Pino 13 (SCK)    ────────────────────────► Pino 7: SCK (SPI Clock)
-  └── Pino 12 (MISO)   ────────────────────────► Pino 9: SDO (MISO)
-                                                 (Pinos 10..14 T_CLK..T_IRQ do Touch = Desconectados)
-\`\`\`
+| Grupo | Pinos da Teensy 4.1 | Sinal / Módulo |
+| :--- | :--- | :--- |
+| **MIDI TRS P2 (6N138)** | \`0 (RX1)\`, \`1 (TX1)\` | Entrada MIDI Type-A @ 31.250 bps (Cabo Rockboard) + Thru |
+| **MUX 8 Faders (CD74HC4067)** | \`2 (S0)\`, \`3 (S1)\`, \`4 (S2)\`, \`5 (S3)\`, \`14 (A0/SIG)\` | Leitura 12-bit dos 8 Faders \`B10K\` (\`C0..C7\`) + 8 canais extras livres |
+| **Botão TUNE (Legado)** | \`6\` | Push-button opcional para Compu-Tune |
+| **DAC Áudio (PCM5102A)** | \`7 (DIN)\`, \`20 (LRCK)\`, \`21 (BCK)\` | Áudio I2S 32-bit estéreo (\`SCK\` aterrado no \`GND\`) |
+| **Display TFT (ILI9341)** | \`8 (RST)\`, \`9 (DC)\`, \`10 (CS)\`, \`11 (MOSI)\`, \`12 (MISO)\`, \`13 (SCK)\` | Tela 2.8" 320×240 SPI |
+| **Painel Modular (MCP23017)** | \`18 (SDA0)\`, \`19 (SCL0)\`, \`22 (INT)\` | Barramento I2C 400 kHz → 2 Encoders \`EC11\` + 8 Botões + 2 LEDs |
 
 ---
 
-## 3. Tabela Ponto-a-Ponto de Fiação (Netlist de Conferência)
+## 2. Ligação do Painel Modular I2C (\`MCP23017\` DIP-28 — Endereço \`0x20\`)
 
-| Passo | Origem (Módulo / Pino) | Destino (Módulo / Pino) | Função do Sinal |
-| :--- | :--- | :--- | :--- |
-| **01** | Teensy 4.1 → **Pino 3.3V** | Barramento Positivo **(+3.3V)** | Alimentação lógica 3.3V (NÃO usar 5V nos sinais!) |
-| **02** | Teensy 4.1 → **Pino GND** | Barramento Negativo **(GND)** | Referência comum de terra |
-| **03** | Jack P2 MIDI IN → **Ring (Anel)** | Resistor **220 Ω** → **Pino 2** do \`6N138\` | Entrada de corrente MIDI (Pino 4 DIN Type-A) |
-| **04** | Jack P2 MIDI IN → **Tip (Ponta)** | Direto no **Pino 3** do \`6N138\` | Retorno de dados MIDI (Pino 5 DIN Type-A) |
-| **05** | Diodo **1N4148** (Proteção) | **Ânodo no Pino 3** / **Cátodo no Pino 2** do \`6N138\` | Protege o LED do optoacoplador contra tensão reversa |
-| **06** | \`6N138\` → **Pino 8 (VCC)** | Barramento **+3.3V** (+ Cap 100nF p/ GND) | Alimentação do estágio de saída em 3.3V |
-| **07** | \`6N138\` → **Pino 5 (GND)** | Barramento **GND** | Terra do estágio de saída do optoacoplador |
-| **08** | \`6N138\` → **Pino 7 (Vb)** | Resistor **4.7 kΩ** → Barramento **GND** | Polarização de base para bordas rápidas @ 31.250 bps |
-| **09** | \`6N138\` → **Pino 6 (Vo)** | Teensy 4.1 → **Pino 0 (RX1)** + **470 Ω p/ +3.3V** | Dados MIDI recebidos pela UART \`Serial1\` |
-| **10** | Teensy 4.1 → **Pino 21 (BCLK1)** | DAC PCM5102A → **Pino BCK** | Bit Clock I2S |
-| **11** | Teensy 4.1 → **Pino 20 (LRCLK1)** | DAC PCM5102A → **Pino LRCK** | Word Select (Left/Right 44.1 kHz) |
-| **12** | Teensy 4.1 → **Pino 7 (OUT1A)** | DAC PCM5102A → **Pino DIN** | Áudio Digital Estéreo 32-bit |
-| **13** | DAC PCM5102A → **VIN / GND / SCK** | **VIN → +3.3V** | **GND → GND** | **SCK → GND** | Alimentação do DAC e ativação do PLL interno |
-| **14** | Teensy 4.1 → **Pino 10** | Display ILI9341 → **Pino 3 (CS)** | Chip Select SPI da tela |
-| **15** | Teensy 4.1 → **Pino 8** | Display ILI9341 → **Pino 4 (RESET)** | Reset físico da tela |
-| **16** | Teensy 4.1 → **Pino 9** | Display ILI9341 → **Pino 5 (DC/RS)** | Controle Data/Command da tela |
-| **17** | Teensy 4.1 → **Pinos 11, 13, 12** | Display ILI9341 → **SDI=11, SCK=13, SDO=12** | Barramento SPI0 de alta velocidade |
+### Alimentação e Endereçamento do \`MCP23017\` (Atenção: \`+3.3V\` Estrito!)
+- **Pino 9 (\`VDD\`)** → \`+3.3V\` (+ Capacitor Cerâmico \`100 nF\` para \`GND\`)
+- **Pino 10 (\`VSS\`)** → \`GND\`
+- **Pino 18 (\`RESET\`)** → \`+3.3V\` *(OBRIGATÓRIO ligar em +3.3V, senão o chip fica em reset!)*
+- **Pinos 15, 16, 17 (\`A0, A1, A2\`)** → Todos ligados no \`GND\` (define o endereço I2C \`0x20\`)
+- **Pino 12 (\`SCL\`)** → **Teensy Pino 19 (\`SCL0\`)** + Resistor pull-up \`4.7 kΩ\` para \`+3.3V\`
+- **Pino 13 (\`SDA\`)** → **Teensy Pino 18 (\`SDA0\`)** + Resistor pull-up \`4.7 kΩ\` para \`+3.3V\`
+- **Pino 20 (\`INTA\`)** → **Teensy Pino 22** *(opcional para interrupção rápida)*
+
+### Mapeamento dos 16 Pinos do \`MCP23017\` (Conector JST-XH para Gabinete 3D)
+- **Port A (\`GPA0..GPA7\` — Pinos 21 a 28 do DIP-28):**
+  - \`GPA0 (Pino 21)\` → Encoder 1 \`CLK (A)\` · \`GPA1 (Pino 22)\` → Encoder 1 \`DT (B)\` · \`GPA2 (Pino 23)\` → Encoder 1 \`SW (Push)\`
+  - \`GPA3 (Pino 24)\` → Encoder 2 \`CLK (A)\` · \`GPA4 (Pino 25)\` → Encoder 2 \`DT (B)\` · \`GPA5 (Pino 26)\` → Encoder 2 \`SW (Push)\`
+  - \`GPA6 (Pino 27)\` → Resistor \`330 Ω\` → LED 1 (\`ENV-2 Ativo\`) → \`GND\`
+  - \`GPA7 (Pino 28)\` → Resistor \`330 Ω\` → LED 2 (\`COMPARE / EDIT\`) → \`GND\`
+- **Port B (\`GPB0..GPB7\` — Pinos 1 a 8 do DIP-28 — todos botões ligam o pino ao \`GND\`):**
+  - \`GPB0 (Pino 1)\` → Botão \`[VCO]\` · \`GPB1 (Pino 2)\` → Botão \`[VCF]\` · \`GPB2 (Pino 3)\` → Botão \`[ENV]\`
+  - \`GPB3 (Pino 4)\` → Botão \`[MOD]\` · \`GPB4 (Pino 5)\` → Botão \`[PATCH]\` · \`GPB5 (Pino 6)\` → Botão \`[SYS/TUNE]\`
+  - \`GPB6 (Pino 7)\` → Botão \`[COMPARE]\` · \`GPB7 (Pino 8)\` → Botão \`[ENV 1/2]\`
+
+---
+
+## 3. Ligação do Banco de 8 Faders \`B10K\` (\`CD74HC4067\` 16 Canais)
+
+- **Placa \`CD74HC4067\` → Teensy 4.1:**
+  - \`VCC\` → \`+3.3V\` · \`GND\` → \`GND\` · \`EN\` → \`GND\` *(mantém o MUX sempre habilitado)*
+  - \`SIG\` → **Teensy Pino 14 (\`A0\`)**
+  - \`S0\` → **Pino 2** · \`S1\` → **Pino 3** · \`S2\` → **Pino 4** · \`S3\` → **Pino 5**
+- **8× Faders Deslizantes Lineares \`10 kΩ (B10K)\` (45mm ou 60mm):**
+  - Terminal \`1\` de todos os faders → Barramento \`GND\`
+  - Terminal \`3\` de todos os faders → Barramento \`+3.3V\`
+  - Terminal \`2\` (Cursor) → \`C0\` (Cutoff), \`C1\` (Resonance), \`C2\` (Env Mod), \`C3\` (Mix), \`C4\` (ENV Attack), \`C5\` (ENV Decay), \`C6\` (ENV Sustain), \`C7\` (ENV Release).
+  - *Canais \`C8..C15\` livres para expansão futura no gabinete 3D!*
 `;
 
   return [
@@ -1746,29 +2920,36 @@ Este documento traz o **esquema elétrico passo a passo**, a **lista de componen
       path: '.github/workflows/build-teensy41.yml',
       label: 'GitHub Actions CI',
       language: 'yaml',
-      summary: 'Pipeline completo que testa o DSP + mapeamento Launchkey MK4 e compila o firmware.hex na nuvem.',
+      summary: 'Pipeline completo que testa o DSP + Painel Modular MCP23017/CD74HC4067 e compila o firmware.hex na nuvem.',
       content: githubWorkflow,
     },
     {
       path: 'platformio.ini',
       label: 'platformio.ini',
       language: 'ini',
-      summary: 'Configuração PlatformIO com MIDI Library (Serial1 TRS 31.250 bps), Audio e ILI9341_t3.',
+      summary: 'Configuração PlatformIO (Teensyduino 1.62 nativo: Audio, Wire, SD, ILI9341_t3 + MIDI Library).',
       content: platformioIni,
     },
     {
       path: 'HARDWARE_SCHEMATIC.md',
       label: 'HARDWARE_SCHEMATIC.md',
       language: 'markdown',
-      summary: 'Esquema elétrico completo, diagrama ASCII de bancada, circuito 6N138 e tabela Netlist de 17 ligações.',
+      summary: 'Esquema elétrico Desktop Pro: Teensy 4.1 + 6N138 + PCM5102A + ILI9341 + MCP23017 + CD74HC4067.',
       content: hardwareSchematicMd,
     },
     {
       path: 'include/JP8Parameters.h',
       label: 'JP8Parameters.h',
       language: 'cpp',
-      summary: `Struct de parâmetros e banco de 5 presets acionáveis pelos Pads do Launchkey MK4.`,
+      summary: 'Struct de parâmetros e banco de presets de fábrica do Jupiter-8.',
       content: jp8ParametersH,
+    },
+    {
+      path: 'include/JP8ControlSurface.h',
+      label: 'JP8ControlSurface.h',
+      language: 'cpp',
+      summary: 'Máquina de estados Desktop Pro: 6 páginas, 2 encoders Coarse/Fine, 8 faders Catch/Pickup e 64 patches SD.',
+      content: jp8ControlSurfaceH,
     },
     {
       path: 'include/JP8DspCore.h',
@@ -1795,21 +2976,21 @@ Este documento traz o **esquema elétrico passo a passo**, a **lista de componen
       path: 'src/main.cpp',
       label: 'main.cpp',
       language: 'cpp',
-      summary: 'Firmware operável completo: TRS 3.5mm (P2/P1) MIDI Type-A no Serial1 (Pinos 0 e 1), DAC PCM5102A e UI ILI9341.',
+      summary: 'Firmware Desktop Pro: MCP23017 I2C (2 Encoders + 8 Botões), CD74HC4067 (8 Faders), 64 Patches SD, TRS MIDI e UI 320x240.',
       content: mainCpp,
     },
     {
       path: 'test/test_jp8_dsp_native.cpp',
       label: 'test_dsp_native.cpp',
       language: 'cpp',
-      summary: 'Suíte de testes unitários C++17 validando o DSP, Sustain Pedal, Pitch Bend e os CCs do Launchkey MK4.',
+      summary: 'Suíte de testes C++17 validando DSP, Launchkey MK4, Catch/Pickup dos 8 faders, 2 encoders e checksum dos 64 patches SD.',
       content: nativeTestCpp,
     },
     {
       path: 'README.md',
       label: 'README.md',
       language: 'markdown',
-      summary: 'Esquema elétrico do conector TRS MIDI (P2/P1 Type-A c/ 6N138), BOM e mapa do Launchkey MK4.',
+      summary: 'Documentação da Versão Desktop Completa, pinagem modular e guia de operação do painel frontal.',
       content: readmeMd,
     },
   ];

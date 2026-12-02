@@ -41,10 +41,12 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
   assert.ok(paths.includes('platformio.ini'));
   assert.ok(paths.includes('include/JP8Parameters.h'));
   assert.ok(paths.includes('include/JP8DspCore.h'));
+  assert.ok(paths.includes('include/JP8ControlSurface.h'));
   assert.ok(paths.includes('include/AudioSynthJupiter8.h'));
   assert.ok(paths.includes('src/AudioSynthJupiter8.cpp'));
   assert.ok(paths.includes('src/main.cpp'));
   assert.ok(paths.includes('test/test_jp8_dsp_native.cpp'));
+  assert.ok(paths.includes('HARDWARE_SCHEMATIC.md'));
 
   // Materialize in a temp dir and compile + execute with g++ -std=c++17 -Wall -Wextra -Werror
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jp8-dsp-verify-'));
@@ -76,6 +78,7 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
 
     const runOutput = execFileSync(outBin, [], { encoding: 'utf8' });
     assert.ok(runOutput.includes('[OK] JP-8 C++17 DSP Engine'));
+    assert.ok(runOutput.includes('Desktop Pro Control Surface'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

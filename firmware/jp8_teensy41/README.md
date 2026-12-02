@@ -1,38 +1,21 @@
-# Roland Jupiter-8 DSP Engine — Stack Ideal: Teensy 4.1 + TRS 3.5mm MIDI (P2/P1) + PCM5102A + ILI9341
+# Roland Jupiter-8 DSP Engine — Versão Desktop Completa (Teensy 4.1 + Painel Modular)
 
-Este repositório contém o firmware C++17 completo, compilável e 100% operável da réplica do **Roland Jupiter-8** para o **Teensy 4.1**, projetado para conexão via **MIDI Padrão por pino TRS 3.5mm (P2/P1 — Padrão MIDI Type-A)** diretamente da saída `MIDI OUT 3.5mm` do **Novation Launchkey MK4**.
+Firmware C++17 completo, compilável no GitHub Actions e projetado para prototipagem em **protoboard** com transição limpa para **gabinete desktop impresso em 3D**.
 
-## 1. Conexão MIDI Padrão via Conector TRS 3.5mm (P2 / P1 — Padrão MIDI Type-A)
+## 1. Arquitetura de Hardware (Versão Desktop Completa)
 
-O **Novation Launchkey MK4** (inclusive os modelos 25 e 37 Mini) possui saída física **MIDI Out em conector TRS 3.5mm (P2) padrão Type-A** (o padrão oficial da MIDI Association). Usando um jack fêmea TRS 3.5mm (ou P1 2.5mm com adaptador) no Teensy 4.1 ligado ao `Serial1` (`RX1 = Pino 0`, `TX1 = Pino 1` a `31.250 bps`), você conecta o controlador diretamente com um **cabo estéreo P2-P2 comum**, sem depender de pilha USB Host e com **isolamento galvânico por optoacoplador** (zero ruído de loop de terra no áudio!).
-
-### Esquema Elétrico TRS MIDI IN (Conector P2/P1 Fêmea → Optoacoplador 6N138 → Teensy Pino 0 RX1)
-- **Tip (Ponta do P2/P1 — MIDI Sink / Pino 5 DIN)**: ligar ao **Pino 3 (Cátodo LED)** do optoacoplador **6N138** (ou **H11L1**).
-- **Ring (Anel do P2/P1 — MIDI Source / Pino 4 DIN)**: ligar através de um **resistor de 220 Ω** ao **Pino 2 (Ânodo LED)** do **6N138**.
-- **Diodo 1N4148 de proteção**: ligar em antiparalelo entre os pinos 2 e 3 do 6N138 (Cátodo no Pino 2, Ânodo no Pino 3).
-- **Sleeve (Base/Terra do P2/P1)**: deixar **desconectado (flutuante)** no jack de entrada MIDI IN (padrão oficial MIDI para evitar ground loop).
-- **Saída do 6N138 para o Teensy 4.1 (3.3V Logic)**:
-  - **Pino 8 (VCC)** do 6N138 → **+3.3V** do Teensy 4.1 (com capacitor de desacoplamento 100nF para o GND).
-  - **Pino 5 (GND)** do 6N138 → **GND** do Teensy 4.1.
-  - **Pino 6 (Vo)** do 6N138 → ligar direto ao **Pino 0 (RX1)** do Teensy 4.1 + **resistor pull-up de 470 Ω para +3.3V**.
-  - **Pino 7 (Vb)** do 6N138 → resistor de **4.7 kΩ para o GND**.
-
-### Esquema Elétrico TRS MIDI OUT / THRU (Teensy Pino 1 TX1 → Conector P2/P1 Fêmea)
-- **Ring (Anel — Source)**: ligar ao **+3.3V** do Teensy 4.1 através de um **resistor de 10 Ω**.
-- **Tip (Ponta — Sink)**: ligar ao **Pino 1 (TX1)** do Teensy 4.1 através de um **resistor de 33 Ω**.
-- **Sleeve (Base — Shield)**: ligar ao **GND** do Teensy 4.1.
-
-## 2. O Conjunto Ideal de Hardware (Bill of Materials)
-
-| Componente | Modelo Escolhido | Conexão no Teensy 4.1 |
+| Subsistema | Modelo / CI | Conexão na Teensy 4.1 |
 | :--- | :--- | :--- |
-| **Microcontrolador** | **Teensy 4.1** (ARM Cortex-M7 @ 600 MHz) | Processamento DSP em 64-bit FPU + UART `Serial1` c/ FIFO dedicado para MIDI 31.250 bps. |
-| **Interface MIDI Padrão** | **Jack TRS 3.5mm (P2) ou 2.5mm (P1) Type-A + Opto 6N138** | `RX1 = Pino 0` (MIDI IN do Launchkey MK4), `TX1 = Pino 1` (MIDI OUT / Soft Thru). |
-| **Saída de Áudio (DAC)** | **Módulo I2S PCM5102A (Placa Roxa GY-PCM5102)** | `BCLK = Pino 21`, `LRCLK = Pino 20`, `DIN = Pino 7`, `SCK = GND`, `VIN = 3.3V`. |
-| **Tela / Display** | **Display IPS TFT 2.8" ILI9341 (320×240 SPI — Placa Vermelha)** | `CS = 10`, `DC = 9`, `RST = 8`, `MOSI = 11`, `SCK = 13`, `MISO = 12`, `VCC/LED = 3.3V`. |
+| **Microcontrolador** | **PJRC Teensy 4.1** (600 MHz Cortex-M7 + MicroSD SDIO) | Motor DSP 8 vozes / 16 VCOs @ 88.2 kHz + Banco de **64 Patches (`A1..H8`) no MicroSD**. |
+| **Entrada MIDI Padrão** | **Jack P2 TRS 3.5mm (Tipo A) + Opto `6N138`** | `Pino 0 (RX1)` e `Pino 1 (TX1 Thru)` @ `31.250 bps` (Cabo Rockboard DIN-5 → P2 do Launchkey MK4). |
+| **Saída de Áudio DAC** | **Módulo I2S 32-bit `PCM5102A` (Placa Roxa)** | `BCK = 21`, `LRCK = 20`, `DIN = 7`, `SCK = GND`, `VIN = +3.3V`. |
+| **Tela Workstation** | **Display TFT 2.8" `ILI9341` (320×240 SPI — Placa Vermelha)** | `CS = 10`, `RST = 8`, `DC = 9`, `MOSI = 11`, `SCK = 13`, `MISO = 12`. |
+| **Painel Modular I2C** | **1× `MCP23017` (DIP-28 @ `0x20`)** | **Apenas 3 fios de sinal:** `SDA = Pino 18`, `SCL = Pino 19`, `INT = Pino 22` (+ `3.3V` e `GND`). Lê **2 Encoders `EC11` c/ Push**, **6 Botões de Seção + 2 Utilitários** e acende **2 LEDs**. |
+| **Banco de 8 Faders** | **8× Faders `B10K` (45/60mm) + 1× `CD74HC4067` (16-ch)** | `SIG = Pino 14 (A0)`, `S0..S3 = Pinos 2, 3, 4, 5` (+ `3.3V` e `GND`). Modo **Catch / Pickup** + **8 canais livres (`C8..C15`)** para futuras expansões! |
 
-## 3. Mapeamento do Novation Launchkey MK4 via TRS MIDI
-
-- **Encoders 1 a 8 (`CC 21..28`)**: VCF Cutoff (`CC 21`), Resonance (`CC 22`), Env Mod (`CC 23`), Cross-Mod (`CC 24`), VCO-2 Fine (`CC 25`), Pulse Width (`CC 26`), HPF (`CC 27`), LFO Rate (`CC 28`).
-- **Faders 1 a 4 (`CC 53..56`)**: ENV-1 ADSR (`IR3R01 IC38A`) | **Faders 5 a 8 (`CC 57..60`)**: ENV-2 ADSR (`IR3R01 IC36A`) | **Fader 9 (`CC 61`)**: Source Mix.
-- **Pads RGB 1 a 5 (Notas `36..40` Ch 10)**: Presets `A1..B1` | **Pad 6 (`CC 80`)**: Hard Sync | **Pad 7 (`CC 81`)**: Filtro 12/24 dB | **Pad 8 (`CC 82`)**: Compu-Tune.
+## 2. Operação do Painel Frontal (Zero Menu-Diving)
+- **6 Botões de Seção (`GPB0..GPB5`)**: `[VCO]`, `[VCF]`, `[ENV]`, `[MOD]`, `[PATCH]`, `[SYS]`. Um 2º toque alterna Sub-página `A/B` (ou `ENV-1 ↔ ENV-2`).
+- **2 Botões Utilitários (`GPB6..GPB7`)**: `[COMPARE]` (compara timbre editado vs salvo no SD) e `[ENV 1/2]` (alterna os Faders 5–8 entre ENV-1 e ENV-2 com 1 toque).
+- **Encoder 1 (`PARAM / SLOT`)**: Seleciona o parâmetro (ou slot `A1..H8` no MicroSD); **Push** alterna Sub-página `A/B` ou carrega Patch (`LOAD`).
+- **Encoder 2 (`VALUE / FINE`)**: Ajusta o valor em tempo real; **Push** alterna **Coarse ↔ Fine** (`1 Hz / 0.5 cent / 1 ms`) ou salva no MicroSD (`SAVE`).
+- **8 Faders Deslizantes (`CD74HC4067`)**: `F1 Cutoff`, `F2 Resonance`, `F3 Env Mod`, `F4 Source Mix`, `F5..F8 ENV A/D/S/R`.

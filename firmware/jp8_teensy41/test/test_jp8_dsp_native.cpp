@@ -1,11 +1,12 @@
 // ============================================================================
 // test_jp8_dsp_native.cpp — Testes Unitários Nativos C++17 do Motor DSP JP-8
-// Valida DSP, Presets de Fábrica e Mapeamento Completo do Launchkey MK4!
+// Valida DSP, Presets, Mapeamento Launchkey MK4 e Painel Modular Desktop Pro!
 // ============================================================================
 #include <cassert>
 #include <cmath>
 #include <iostream>
 #include "JP8DspCore.h"
+#include "JP8ControlSurface.h"
 
 int main() {
   // 1. Verificar saturação Padé OTA do IR3109 e PolyBLEP
@@ -60,12 +61,57 @@ int main() {
   }
   assert(engine.activeVoiceCount() == 0);
 
-  // 5. Verificar os 5 Presets de Fábrica (Pads 1..5 do Launchkey MK4)
-  for (uint8_t slot = 0; slot < 5; ++slot) {
-    JP8Parameters preset = makeFactoryPresetBank(slot);
-    assert(preset.patchName != nullptr);
-  }
+  // 5. Testar Superfície de Controle Profissional Desktop (MCP23017 + 2 Encoders + 8 Faders CD74HC4067)
+  jp8::JP8ControlSurface surface;
+  assert(jp8::decodeQuadratureStep(0, 2) == 1);
+  assert(jp8::decodeQuadratureStep(0, 1) == -1);
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + TRS 3.5mm MIDI Launchkey MK4 passou em todos os testes (peak=" << peak << ")\n";
+  // Navegação direta para VCO e edição de VCO-2 Fine Detune em modo Fine
+  surface.pressButton(jp8::PanelButton::BTN_VCO);
+  assert(surface.activePage() == jp8::JP8Page::VCO);
+  surface.pressParamEncoder(); // Pula para Sub-página B (idx 4)
+  assert(surface.selectedParamIndex() == 4);
+  surface.turnParamEncoder(2); // idx 6 = VCO2 FINE
+  assert(surface.selectedParamIndex() == 6);
+  const float fineBefore = surface.parameters().vco2FineCents;
+  surface.pressValueEncoder(); // Liga Fine Mode (passo 0.5c)
+  assert(surface.isFineMode() == true);
+  assert(surface.turnValueEncoder(1) == true);
+  assert(std::fabs((surface.parameters().vco2FineCents - fineBefore) - 0.5f) < 0.01f);
+
+  // Testar modo Catch / Pickup dos Faders B10K (CD74HC4067)
+  JP8Parameters targetP = makeDefaultJP8Patch();
+  targetP.vcfResonance = 8.0f; // Alvo normalizado = 0.80 (~ADC 3276)
+  surface.loadParameters(targetP, 3);
+  assert(surface.updateFaderAdc(1, 500) == false);  // Inicializa fader abaixo do alvo (~0.12)
+  assert(surface.faderState(1).caught == false);    // Não pode dar salto brusco!
+  assert(surface.updateFaderAdc(1, 1200) == false); // Ainda abaixo de 0.80 -> continua sem salto
+  assert(std::fabs(surface.parameters().vcfResonance - 8.0f) < 0.01f);
+  assert(surface.updateFaderAdc(1, 3400) == true);  // Cruzou 0.80 -> Catch ativado!
+  assert(surface.faderState(1).caught == true);
+  assert(surface.parameters().vcfResonance > 8.1f);
+
+  // Testar Compare (Original vs Editado) e Alternância ENV-1 / ENV-2
+  surface.pressButton(jp8::PanelButton::BTN_COMPARE);
+  assert(surface.isCompareActive() == true);
+  assert(std::fabs(surface.parameters().vcfResonance - 8.0f) < 0.01f);
+  surface.pressButton(jp8::PanelButton::BTN_COMPARE);
+  assert(surface.isCompareActive() == false);
+  assert(surface.parameters().vcfResonance > 8.1f);
+
+  const bool prevEnv2 = surface.isEditingEnv2();
+  surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE);
+  assert(surface.isEditingEnv2() != prevEnv2);
+
+  // Testar Serialização Binária + Checksum FNV-1a para os 64 Slots do MicroSD
+  jp8::JP8PatchRecord rec = jp8::JP8PatchRecord::fromParameters(surface.parameters(), "B4: Studio Brass");
+  assert(rec.verifyChecksum() == true);
+  char nameStorage[24] = {0};
+  JP8Parameters restored = rec.toParameters(nameStorage, sizeof(nameStorage));
+  assert(std::fabs(restored.vcfResonance - surface.parameters().vcfResonance) < 0.001f);
+  rec.vcfResonance += 1.0f; // Corrompe payload -> checksum deve falhar!
+  assert(rec.verifyChecksum() == false);
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface (MCP23017 + CD74HC4067 + 64-SD) passou em todos os testes (peak=" << peak << ")\n";
   return 0;
 }

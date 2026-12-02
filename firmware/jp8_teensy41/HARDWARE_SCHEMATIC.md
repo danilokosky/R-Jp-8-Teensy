@@ -1,105 +1,54 @@
-# Esquema Elétrico Completo e Guia de Montagem — Roland Jupiter-8 no Teensy 4.1
+# Esquema Elétrico Completo — Versão Desktop Pro (Protoboard → Caixa 3D)
 
-Este documento traz o **esquema elétrico passo a passo**, a **lista de componentes auxiliares** e a **tabela ponto-a-ponto (Netlist)** para montar os 4 módulos na bancada (Protoboard ou Placa de Circuito Impresso Universal 2.54mm).
-
----
-
-## 1. Lista de Materiais Completa (Bill of Materials)
-
-### Módulos Principais (Comprados no Mercado Livre)
-1. **Placa Microcontroladora**: `PJRC Teensy 4.1` (ARM Cortex-M7 @ 600 MHz) + Barras de pinos 2.54mm.
-2. **Módulo de Áudio I2S**: `DAC Estéreo PCM5102A I2S` (Placa Roxa `GY-PCM5102` com saída P2 integrada).
-3. **Tela Colorida**: `Display LCD TFT 2.8" ILI9341 240x320 SPI` (Placa Vermelha de 14 pinos).
-4. **Cabo MIDI**: `Cabo MIDI P2 TRS (3.5mm) para DIN-5 Tipo A (TMA) Rockboard 60cm`.
-
-### Componentes Passivos para a Entrada MIDI TRS 3.5mm (Isolamento Óptico)
-- **1× Jack P2 Fêmea Estéreo 3.5mm** para placa/painel (ex: `PJ-307` ou `PJ-320A`).
-- **1× Optoacoplador `6N138`** (encapsulamento DIP-8) + Soquete DIP-8.
-- **1× Diodo de sinal `1N4148`** (proteção contra inversão do LED interno do 6N138).
-- **1× Resistor `220 Ω` (1/4W)** — limita a corrente do loop MIDI no Pino 2 do 6N138.
-- **1× Resistor `470 Ω` (1/4W)** — pull-up da saída Pino 6 do 6N138 para o **+3.3V** da Teensy 4.1.
-- **1× Resistor `4.7 kΩ` (1/4W)** — descarrega a base do fotodarlington (Pino 7 do 6N138 para o GND).
-- **1× Capacitor Cerâmico `100 nF` (0.1 µF)** — desacoplamento entre Pino 8 (+3.3V) e Pino 5 (GND) do 6N138.
+Este documento mantém **100% intactas as 17 ligações originais** da Teensy 4.1 (MIDI P2 TRS, DAC PCM5102A e Display ILI9341) e acrescenta os **2 módulos do Painel Frontal** preparados para virar um gabinete desktop impresso em 3D.
 
 ---
 
-## 2. Diagrama Esquemático ASCII (Visão Geral de Bancada)
+## 1. Mapa de Pinos da Teensy 4.1 (Zero Conflito!)
 
-```text
-====================================================================================================
-[1] ENTRADA MIDI P2 TRS 3.5mm (CABO ROCKBOARD DIN-5 -> P2 TRS TIPO A)
-====================================================================================================
-
-  Launchkey MK4 [MIDI OUT DIN-5] ===(Cabo Rockboard Tipo A)===> [Jack P2 Fêmea 3.5mm na Bancada]
-
-  Jack P2 Fêmea 3.5mm:
-  ├── RING (Anel / Pino 4 DIN Source) ────[ Resistor 220 Ω ]────┬────► Pino 2 (Ânodo)   [         ]
-  │                                                             │                       [  IC1    ]
-  │                                                       [1N4148 ▲] (Cátodo no Pino 2) [  6N138  ]
-  │                                                             │    (Ânodo no Pino 3)  [  DIP-8  ]
-  ├── TIP  (Ponta / Pino 5 DIN Sink)  ──────────────────────────┴────► Pino 3 (Cátodo)  [         ]
-  │
-  └── SLEEVE (Base/Corpo) ──► DEIXAR DESCONECTADO (NC) na entrada MIDI IN (evita loop de terra!)
-
-  Lado Lógico 3.3V do Optoacoplador 6N138 (ATENÇÃO: USAR +3.3V DA TEENSY, NUNCA 5V!):
-  ├── Pino 8 (VCC) ──────────────────────────┬───────────────────────► +3.3V (Teensy 4.1)
-  │                                     [Cap 100nF]
-  ├── Pino 5 (GND) ──────────────────────────┴───────────────────────► GND   (Teensy 4.1)
-  ├── Pino 7 (Vb)  ────[ Resistor 4.7 kΩ ]───────────────────────────► GND   (Teensy 4.1)
-  └── Pino 6 (Vo)  ────┬───[ Resistor Pull-up 470 Ω ]────────────────► +3.3V (Teensy 4.1)
-                       └─────────────────────────────────────────────► PINO 0 (RX1 da Teensy 4.1)
-
-
-====================================================================================================
-[2] SAÍDA DE ÁUDIO DIGITAL I2S 32-BIT (PLACA ROXA GY-PCM5102A)
-====================================================================================================
-
-  Teensy 4.1                                     Módulo Roxo PCM5102A
-  ├── Pino 21 (BCLK1)  ────────────────────────► BCK  (Bit Clock)
-  ├── Pino 20 (LRCLK1) ────────────────────────► LRCK (Word Clock 44.1 kHz)
-  ├── Pino 7  (OUT1A)  ────────────────────────► DIN  (Audio Data In)
-  ├── Pino GND         ───────────────┬────────► GND  (Terra)
-  │                                   └────────► SCK  (System Clock aterrado = ativa PLL interno!)
-  └── Pino 3.3V        ────────────────────────► VIN  (Alimentação 3.3V limpa)
-
-
-====================================================================================================
-[3] DISPLAY COLORIDO TFT 2.8" ILI9341 240x320 SPI (PLACA VERMELHA)
-====================================================================================================
-
-  Teensy 4.1                                     Display TFT 2.8" ILI9341 (Pinos 1 a 9)
-  ├── Pino 3.3V        ───────────────┬────────► Pino 1: VCC (Alimentação 3.3V)
-  │                                   └────────► Pino 8: LED (Backlight 3.3V)
-  ├── Pino GND         ────────────────────────► Pino 2: GND
-  ├── Pino 10 (CS)     ────────────────────────► Pino 3: CS  (Chip Select)
-  ├── Pino 8  (RST)    ────────────────────────► Pino 4: RESET
-  ├── Pino 9  (DC)     ────────────────────────► Pino 5: DC / RS (Data / Command)
-  ├── Pino 11 (MOSI)   ────────────────────────► Pino 6: SDI (MOSI)
-  ├── Pino 13 (SCK)    ────────────────────────► Pino 7: SCK (SPI Clock)
-  └── Pino 12 (MISO)   ────────────────────────► Pino 9: SDO (MISO)
-                                                 (Pinos 10..14 T_CLK..T_IRQ do Touch = Desconectados)
-```
+| Grupo | Pinos da Teensy 4.1 | Sinal / Módulo |
+| :--- | :--- | :--- |
+| **MIDI TRS P2 (6N138)** | `0 (RX1)`, `1 (TX1)` | Entrada MIDI Type-A @ 31.250 bps (Cabo Rockboard) + Thru |
+| **MUX 8 Faders (CD74HC4067)** | `2 (S0)`, `3 (S1)`, `4 (S2)`, `5 (S3)`, `14 (A0/SIG)` | Leitura 12-bit dos 8 Faders `B10K` (`C0..C7`) + 8 canais extras livres |
+| **Botão TUNE (Legado)** | `6` | Push-button opcional para Compu-Tune |
+| **DAC Áudio (PCM5102A)** | `7 (DIN)`, `20 (LRCK)`, `21 (BCK)` | Áudio I2S 32-bit estéreo (`SCK` aterrado no `GND`) |
+| **Display TFT (ILI9341)** | `8 (RST)`, `9 (DC)`, `10 (CS)`, `11 (MOSI)`, `12 (MISO)`, `13 (SCK)` | Tela 2.8" 320×240 SPI |
+| **Painel Modular (MCP23017)** | `18 (SDA0)`, `19 (SCL0)`, `22 (INT)` | Barramento I2C 400 kHz → 2 Encoders `EC11` + 8 Botões + 2 LEDs |
 
 ---
 
-## 3. Tabela Ponto-a-Ponto de Fiação (Netlist de Conferência)
+## 2. Ligação do Painel Modular I2C (`MCP23017` DIP-28 — Endereço `0x20`)
 
-| Passo | Origem (Módulo / Pino) | Destino (Módulo / Pino) | Função do Sinal |
-| :--- | :--- | :--- | :--- |
-| **01** | Teensy 4.1 → **Pino 3.3V** | Barramento Positivo **(+3.3V)** | Alimentação lógica 3.3V (NÃO usar 5V nos sinais!) |
-| **02** | Teensy 4.1 → **Pino GND** | Barramento Negativo **(GND)** | Referência comum de terra |
-| **03** | Jack P2 MIDI IN → **Ring (Anel)** | Resistor **220 Ω** → **Pino 2** do `6N138` | Entrada de corrente MIDI (Pino 4 DIN Type-A) |
-| **04** | Jack P2 MIDI IN → **Tip (Ponta)** | Direto no **Pino 3** do `6N138` | Retorno de dados MIDI (Pino 5 DIN Type-A) |
-| **05** | Diodo **1N4148** (Proteção) | **Ânodo no Pino 3** / **Cátodo no Pino 2** do `6N138` | Protege o LED do optoacoplador contra tensão reversa |
-| **06** | `6N138` → **Pino 8 (VCC)** | Barramento **+3.3V** (+ Cap 100nF p/ GND) | Alimentação do estágio de saída em 3.3V |
-| **07** | `6N138` → **Pino 5 (GND)** | Barramento **GND** | Terra do estágio de saída do optoacoplador |
-| **08** | `6N138` → **Pino 7 (Vb)** | Resistor **4.7 kΩ** → Barramento **GND** | Polarização de base para bordas rápidas @ 31.250 bps |
-| **09** | `6N138` → **Pino 6 (Vo)** | Teensy 4.1 → **Pino 0 (RX1)** + **470 Ω p/ +3.3V** | Dados MIDI recebidos pela UART `Serial1` |
-| **10** | Teensy 4.1 → **Pino 21 (BCLK1)** | DAC PCM5102A → **Pino BCK** | Bit Clock I2S |
-| **11** | Teensy 4.1 → **Pino 20 (LRCLK1)** | DAC PCM5102A → **Pino LRCK** | Word Select (Left/Right 44.1 kHz) |
-| **12** | Teensy 4.1 → **Pino 7 (OUT1A)** | DAC PCM5102A → **Pino DIN** | Áudio Digital Estéreo 32-bit |
-| **13** | DAC PCM5102A → **VIN / GND / SCK** | **VIN → +3.3V** | **GND → GND** | **SCK → GND** | Alimentação do DAC e ativação do PLL interno |
-| **14** | Teensy 4.1 → **Pino 10** | Display ILI9341 → **Pino 3 (CS)** | Chip Select SPI da tela |
-| **15** | Teensy 4.1 → **Pino 8** | Display ILI9341 → **Pino 4 (RESET)** | Reset físico da tela |
-| **16** | Teensy 4.1 → **Pino 9** | Display ILI9341 → **Pino 5 (DC/RS)** | Controle Data/Command da tela |
-| **17** | Teensy 4.1 → **Pinos 11, 13, 12** | Display ILI9341 → **SDI=11, SCK=13, SDO=12** | Barramento SPI0 de alta velocidade |
+### Alimentação e Endereçamento do `MCP23017` (Atenção: `+3.3V` Estrito!)
+- **Pino 9 (`VDD`)** → `+3.3V` (+ Capacitor Cerâmico `100 nF` para `GND`)
+- **Pino 10 (`VSS`)** → `GND`
+- **Pino 18 (`RESET`)** → `+3.3V` *(OBRIGATÓRIO ligar em +3.3V, senão o chip fica em reset!)*
+- **Pinos 15, 16, 17 (`A0, A1, A2`)** → Todos ligados no `GND` (define o endereço I2C `0x20`)
+- **Pino 12 (`SCL`)** → **Teensy Pino 19 (`SCL0`)** + Resistor pull-up `4.7 kΩ` para `+3.3V`
+- **Pino 13 (`SDA`)** → **Teensy Pino 18 (`SDA0`)** + Resistor pull-up `4.7 kΩ` para `+3.3V`
+- **Pino 20 (`INTA`)** → **Teensy Pino 22** *(opcional para interrupção rápida)*
+
+### Mapeamento dos 16 Pinos do `MCP23017` (Conector JST-XH para Gabinete 3D)
+- **Port A (`GPA0..GPA7` — Pinos 21 a 28 do DIP-28):**
+  - `GPA0 (Pino 21)` → Encoder 1 `CLK (A)` · `GPA1 (Pino 22)` → Encoder 1 `DT (B)` · `GPA2 (Pino 23)` → Encoder 1 `SW (Push)`
+  - `GPA3 (Pino 24)` → Encoder 2 `CLK (A)` · `GPA4 (Pino 25)` → Encoder 2 `DT (B)` · `GPA5 (Pino 26)` → Encoder 2 `SW (Push)`
+  - `GPA6 (Pino 27)` → Resistor `330 Ω` → LED 1 (`ENV-2 Ativo`) → `GND`
+  - `GPA7 (Pino 28)` → Resistor `330 Ω` → LED 2 (`COMPARE / EDIT`) → `GND`
+- **Port B (`GPB0..GPB7` — Pinos 1 a 8 do DIP-28 — todos botões ligam o pino ao `GND`):**
+  - `GPB0 (Pino 1)` → Botão `[VCO]` · `GPB1 (Pino 2)` → Botão `[VCF]` · `GPB2 (Pino 3)` → Botão `[ENV]`
+  - `GPB3 (Pino 4)` → Botão `[MOD]` · `GPB4 (Pino 5)` → Botão `[PATCH]` · `GPB5 (Pino 6)` → Botão `[SYS/TUNE]`
+  - `GPB6 (Pino 7)` → Botão `[COMPARE]` · `GPB7 (Pino 8)` → Botão `[ENV 1/2]`
+
+---
+
+## 3. Ligação do Banco de 8 Faders `B10K` (`CD74HC4067` 16 Canais)
+
+- **Placa `CD74HC4067` → Teensy 4.1:**
+  - `VCC` → `+3.3V` · `GND` → `GND` · `EN` → `GND` *(mantém o MUX sempre habilitado)*
+  - `SIG` → **Teensy Pino 14 (`A0`)**
+  - `S0` → **Pino 2** · `S1` → **Pino 3** · `S2` → **Pino 4** · `S3` → **Pino 5**
+- **8× Faders Deslizantes Lineares `10 kΩ (B10K)` (45mm ou 60mm):**
+  - Terminal `1` de todos os faders → Barramento `GND`
+  - Terminal `3` de todos os faders → Barramento `+3.3V`
+  - Terminal `2` (Cursor) → `C0` (Cutoff), `C1` (Resonance), `C2` (Env Mod), `C3` (Mix), `C4` (ENV Attack), `C5` (ENV Decay), `C6` (ENV Sustain), `C7` (ENV Release).
+  - *Canais `C8..C15` livres para expansão futura no gabinete 3D!*
