@@ -2102,11 +2102,10 @@ private:
 #undef swap
 #endif
 
-// --- 1. Subsistema de Áudio I2S (PCM5102A 32-Bit DAC + SGTL5000 + USB Audio) ---
+// --- 1. Subsistema de Áudio I2S (PCM5102A 32-Bit DAC + USB Audio) ---
 AudioSynthJupiter8     jp8Synth;
 AudioOutputI2S         i2sOut;
 AudioOutputUSB         usbOut;
-AudioControlSGTL5000   sgtl5000;
 
 AudioConnection        patchCordL1(jp8Synth, 0, i2sOut, 0);
 AudioConnection        patchCordR1(jp8Synth, 1, i2sOut, 1);
@@ -2154,6 +2153,15 @@ public:
   static constexpr uint8_t kOlatA  = 0x14;
 
   bool begin() {
+    // Ativa pull-ups internos nos pinos 18 (SDA) e 19 (SCL) antes de verificar
+    // evita travamento do barramento I2C quando o MCP23017 ainda não está espetado na protoboard
+    pinMode(18, INPUT_PULLUP);
+    pinMode(19, INPUT_PULLUP);
+    delayMicroseconds(100);
+    if (digitalRead(18) == LOW || digitalRead(19) == LOW) {
+      present_ = false;
+      return false;
+    }
     Wire.begin();
     Wire.setClock(400000);
     Wire.beginTransmission(kAddr);
@@ -2603,6 +2611,11 @@ void scanFaderBankCd74hc4067() {
 }
 
 void setup() {
+  // 1. Tela TFT 2.8" ILI9341 320x240 SPI (Inicializa PRIMEIRO para feedback visual imediato)
+  tft.begin();
+  tft.setRotation(1);
+  tft.fillScreen(0x0000);
+
   AudioMemory(32);
   Serial.begin(115200);
   analogReadResolution(12);
@@ -2614,23 +2627,14 @@ void setup() {
   pinMode(MUX_S2_PIN, OUTPUT);
   pinMode(MUX_S3_PIN, OUTPUT);
 
-  // 1. Áudio I2S (PCM5102A funciona direto via I2S; SGTL5000 opcional)
-  sgtl5000.enable();
-  sgtl5000.volume(0.75f);
-
   // 2. MicroSD Nativo da Teensy 4.1 (64 Patches A1..H8)
   sdReady = SD.begin(BUILTIN_SDCARD);
 
-  // 3. Tela TFT 2.8" ILI9341 320x240 SPI
-  tft.begin();
-  tft.setRotation(1);
-  tft.fillScreen(0x0000);
-
-  // 4. Painel Modular I2C (MCP23017 @ 0x20 nos Pinos 18 SDA / 19 SCL)
+  // 3. Painel Modular I2C (MCP23017 @ 0x20 nos Pinos 18 SDA / 19 SCL)
   panelI2c.begin();
 
-  // 4b. Auto-detecção do Banco de 8 Faders (CD74HC4067 no Pino 14 / A0)
-  //     Impede ruído de pino flutuante quando montado em Etapa 1 (apenas MIDI P2/USB + DAC + Tela)
+  // 4. Auto-detecção do Banco de 8 Faders (CD74HC4067 no Pino 14 / A0)
+  //    Impede ruído de pino flutuante quando montado em Etapa 1 (apenas MIDI P2/USB + DAC + Tela)
   faderMuxReady = detectFaderMuxCd74hc4067();
 
   // 5. MIDI Primário TRS 3.5mm (P2) Type-A no Serial1 (RX1=Pino 0, TX1=Pino 1)
