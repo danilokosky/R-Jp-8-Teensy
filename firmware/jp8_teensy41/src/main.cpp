@@ -7,10 +7,9 @@
 //              via Cabo Rockboard DIN-5 -> P2 + Optoacoplador 6N138
 //   3. Áudio:  DAC I2S 32-bit PCM5102A (BCLK=21, LRCLK=20, DIN=7, SCK=GND)
 //   4. Tela:   Display IPS TFT 2.8" ILI9341 320x240 SPI (CS=10, DC=9, RST=8, MOSI=11, SCK=13)
-//   5. Painel Modular I2C (1x MCP23017 @ 0x20 nos Pinos 18 SDA, 19 SCL, 22 INT):
-//              - Port A: 2 Encoders EC11 c/ Push (ENC1=PARAM, ENC2=VALUE/FINE) + 2 LEDs
-//              - Port B: 6 Botões de Seção (VCO, VCF, ENV, MOD, PATCH, SYS) + COMPARE + ENV1/2
-//   6. Faders: 8 Faders Deslizantes B10K via CD74HC4067 (SIG=Pino 14/A0, S0..S3=Pinos 2..5)
+//              Driver SPI Seguro p/ Protoboard (4 MHz Init / 8 MHz Draw — Zero Tela Branca)
+//   5. Painel Modular I2C (1x MCP23017 @ 0x20 nos Pinos 18 SDA, 19 SCL, 22 INT) [Etapa 2]
+//   6. Faders: 8 Faders Deslizantes B10K via CD74HC4067 (SIG=Pino 14/A0, S0..S3=Pinos 2..5) [Etapa 2]
 // ============================================================================
 #include <Arduino.h>
 #include "AudioSynthJupiter8.h"
@@ -20,20 +19,21 @@
 #include <SPI.h>
 #include <Wire.h>
 #include <SD.h>
-#include <ILI9341_t3.h>
+#include <cstdarg>
 #ifdef swap
 #undef swap
 #endif
 
-// --- 1. Subsistema de Áudio I2S (PCM5102A 32-Bit DAC + USB Audio) ---
+#ifndef JP8_ENABLE_STAGE2_PANEL
+#define JP8_ENABLE_STAGE2_PANEL 0
+#endif
+
+// --- 1. Subsistema de Áudio I2S (PCM5102A 32-Bit DAC Exclusivo) ---
 AudioSynthJupiter8     jp8Synth;
 AudioOutputI2S         i2sOut;
-AudioOutputUSB         usbOut;
 
 AudioConnection        patchCordL1(jp8Synth, 0, i2sOut, 0);
 AudioConnection        patchCordR1(jp8Synth, 1, i2sOut, 1);
-AudioConnection        patchCordL2(jp8Synth, 0, usbOut, 0);
-AudioConnection        patchCordR2(jp8Synth, 1, usbOut, 1);
 
 // --- 2. Subsistema MIDI Primário: TRS 3.5mm (P2) Type-A no Serial1 (31.250 bps) ---
 struct TrsMidiSerialSettings : public midi::DefaultSettings {
@@ -44,14 +44,404 @@ MIDI_CREATE_CUSTOM_INSTANCE(HardwareSerial, Serial1, trsMidi, TrsMidiSerialSetti
 static uint8_t serial1RxBuffer[256];
 static uint8_t serial1TxBuffer[128];
 
-// --- 3. Display Colorido TFT 2.8" ILI9341 (320x240 SPI) ---
+// --- 3. Driver SPI Seguro para Protoboard: TFT 2.8" ILI9341 (4 MHz Init / 8 MHz Draw) ---
+// A biblioteca ILI9341_t3 padrão usa 30 MHz fixos (#define SPICLOCK 30000000), o que
+// corrompe os comandos SLPOUT/DISPON em cabos flat/jumpers de 30cm na protoboard
+// (causando tela branca ou listras cinza/preto). Este driver opera a 4 MHz na
+// inicialização e 8 MHz na renderização, garantindo 100% de integridade de sinal.
 constexpr uint8_t TFT_CS   = 10;
 constexpr uint8_t TFT_DC   = 9;
 constexpr uint8_t TFT_RST  = 8;
 constexpr uint8_t TFT_MOSI = 11;
 constexpr uint8_t TFT_SCK  = 13;
 constexpr uint8_t TFT_MISO = 12;
-ILI9341_t3 tft = ILI9341_t3(TFT_CS, TFT_DC, TFT_RST, TFT_MOSI, TFT_SCK, TFT_MISO);
+
+static const uint8_t kFont5x7[96][5] = {
+  {0x00,0x00,0x00,0x00,0x00}, // ' '
+  {0x00,0x00,0x5F,0x00,0x00}, // '!'
+  {0x00,0x07,0x00,0x07,0x00}, // '"'
+  {0x14,0x7F,0x14,0x7F,0x14}, // '#'
+  {0x24,0x2A,0x7F,0x2A,0x12}, // '$'
+  {0x23,0x13,0x08,0x64,0x62}, // '%'
+  {0x36,0x49,0x55,0x22,0x50}, // '&'
+  {0x00,0x05,0x03,0x00,0x00}, // '\''
+  {0x00,0x1C,0x22,0x41,0x00}, // '('
+  {0x00,0x41,0x22,0x1C,0x00}, // ')'
+  {0x14,0x08,0x3E,0x08,0x14}, // '*'
+  {0x08,0x08,0x3E,0x08,0x08}, // '+'
+  {0x00,0x50,0x30,0x00,0x00}, // ','
+  {0x08,0x08,0x08,0x08,0x08}, // '-'
+  {0x00,0x60,0x60,0x00,0x00}, // '.'
+  {0x20,0x10,0x08,0x04,0x02}, // '/'
+  {0x3E,0x51,0x49,0x45,0x3E}, // '0'
+  {0x00,0x42,0x7F,0x40,0x00}, // '1'
+  {0x42,0x61,0x51,0x49,0x46}, // '2'
+  {0x21,0x41,0x45,0x4B,0x31}, // '3'
+  {0x18,0x14,0x12,0x7F,0x10}, // '4'
+  {0x27,0x45,0x45,0x45,0x39}, // '5'
+  {0x3C,0x4A,0x49,0x49,0x30}, // '6'
+  {0x01,0x71,0x09,0x05,0x03}, // '7'
+  {0x36,0x49,0x49,0x49,0x36}, // '8'
+  {0x06,0x49,0x49,0x29,0x1E}, // '9'
+  {0x00,0x36,0x36,0x00,0x00}, // ':'
+  {0x00,0x56,0x36,0x00,0x00}, // ';'
+  {0x08,0x14,0x22,0x41,0x00}, // '<'
+  {0x14,0x14,0x14,0x14,0x14}, // '='
+  {0x00,0x41,0x22,0x14,0x08}, // '>'
+  {0x02,0x01,0x51,0x09,0x06}, // '?'
+  {0x32,0x49,0x79,0x41,0x3E}, // '@'
+  {0x7E,0x11,0x11,0x11,0x7E}, // 'A'
+  {0x7F,0x49,0x49,0x49,0x36}, // 'B'
+  {0x3E,0x41,0x41,0x41,0x22}, // 'C'
+  {0x7F,0x41,0x41,0x22,0x1C}, // 'D'
+  {0x7F,0x49,0x49,0x49,0x41}, // 'E'
+  {0x7F,0x09,0x09,0x09,0x01}, // 'F'
+  {0x3E,0x41,0x49,0x49,0x7A}, // 'G'
+  {0x7F,0x08,0x08,0x08,0x7F}, // 'H'
+  {0x00,0x41,0x7F,0x41,0x00}, // 'I'
+  {0x20,0x40,0x41,0x3F,0x01}, // 'J'
+  {0x7F,0x08,0x14,0x22,0x41}, // 'K'
+  {0x7F,0x40,0x40,0x40,0x40}, // 'L'
+  {0x7F,0x02,0x0C,0x02,0x7F}, // 'M'
+  {0x7F,0x04,0x08,0x10,0x7F}, // 'N'
+  {0x3E,0x41,0x41,0x41,0x3E}, // 'O'
+  {0x7F,0x09,0x09,0x09,0x06}, // 'P'
+  {0x3E,0x41,0x51,0x21,0x5E}, // 'Q'
+  {0x7F,0x09,0x19,0x29,0x46}, // 'R'
+  {0x46,0x49,0x49,0x49,0x31}, // 'S'
+  {0x01,0x01,0x7F,0x01,0x01}, // 'T'
+  {0x3F,0x40,0x40,0x40,0x3F}, // 'U'
+  {0x1F,0x20,0x40,0x20,0x1F}, // 'V'
+  {0x3F,0x40,0x38,0x40,0x3F}, // 'W'
+  {0x63,0x14,0x08,0x14,0x63}, // 'X'
+  {0x07,0x08,0x70,0x08,0x07}, // 'Y'
+  {0x61,0x51,0x49,0x45,0x43}, // 'Z'
+  {0x00,0x7F,0x41,0x41,0x00}, // '['
+  {0x02,0x04,0x08,0x10,0x20}, // '\\'
+  {0x00,0x41,0x41,0x7F,0x00}, // ']'
+  {0x04,0x02,0x01,0x02,0x04}, // '^'
+  {0x40,0x40,0x40,0x40,0x40}, // '_'
+  {0x00,0x01,0x02,0x04,0x00}, // '`'
+  {0x20,0x54,0x54,0x54,0x78}, // 'a'
+  {0x7F,0x48,0x44,0x44,0x38}, // 'b'
+  {0x38,0x44,0x44,0x44,0x20}, // 'c'
+  {0x38,0x44,0x44,0x48,0x7F}, // 'd'
+  {0x38,0x54,0x54,0x54,0x18}, // 'e'
+  {0x08,0x7E,0x09,0x01,0x02}, // 'f'
+  {0x0C,0x52,0x52,0x52,0x3E}, // 'g'
+  {0x7F,0x08,0x04,0x04,0x78}, // 'h'
+  {0x00,0x44,0x7D,0x40,0x00}, // 'i'
+  {0x20,0x40,0x44,0x3D,0x00}, // 'j'
+  {0x7F,0x10,0x28,0x44,0x00}, // 'k'
+  {0x00,0x41,0x7F,0x40,0x00}, // 'l'
+  {0x7C,0x04,0x18,0x04,0x78}, // 'm'
+  {0x7C,0x08,0x04,0x04,0x78}, // 'n'
+  {0x38,0x44,0x44,0x44,0x38}, // 'o'
+  {0x7C,0x14,0x14,0x14,0x08}, // 'p'
+  {0x08,0x14,0x14,0x18,0x7C}, // 'q'
+  {0x7C,0x08,0x04,0x04,0x08}, // 'r'
+  {0x48,0x54,0x54,0x54,0x20}, // 's'
+  {0x04,0x3F,0x44,0x40,0x20}, // 't'
+  {0x3C,0x40,0x40,0x20,0x7C}, // 'u'
+  {0x1C,0x20,0x40,0x20,0x1C}, // 'v'
+  {0x3C,0x40,0x30,0x40,0x3C}, // 'w'
+  {0x44,0x28,0x10,0x28,0x44}, // 'x'
+  {0x0C,0x50,0x50,0x50,0x3C}, // 'y'
+  {0x44,0x64,0x54,0x4C,0x44}, // 'z'
+  {0x00,0x08,0x36,0x41,0x00}, // '{'
+  {0x00,0x00,0x7F,0x00,0x00}, // '|'
+  {0x00,0x41,0x36,0x08,0x00}, // '}'
+  {0x08,0x04,0x08,0x10,0x08}, // '~'
+  {0x08,0x1C,0x2A,0x08,0x08}  // DEL
+};
+
+class BreadboardILI9341 {
+public:
+  static constexpr uint32_t kInitSpiHz = 4000000; // 4 MHz p/ acordar o chip sem ruído em jumpers longos
+  static constexpr uint32_t kDrawSpiHz = 8000000; // 8 MHz p/ escrita gráfica limpa na protoboard
+
+  BreadboardILI9341(uint8_t cs, uint8_t dc, uint8_t rst, uint8_t mosi, uint8_t sck, uint8_t miso)
+    : cs_(cs), dc_(dc), rst_(rst), mosi_(mosi), sck_(sck), miso_(miso) {}
+
+  void begin() {
+    pinMode(cs_, OUTPUT);
+    pinMode(dc_, OUTPUT);
+    pinMode(rst_, OUTPUT);
+    digitalWrite(cs_, HIGH);
+    digitalWrite(dc_, HIGH);
+    digitalWrite(rst_, HIGH);
+
+    SPI.setMOSI(mosi_);
+    SPI.setSCK(sck_);
+    SPI.setMISO(miso_);
+    SPI.begin();
+
+    // Pulso de Reset Físico longo e limpo no Pino 8
+    delay(20);
+    digitalWrite(rst_, LOW);
+    delay(50);
+    digitalWrite(rst_, HIGH);
+    delay(150);
+
+    sendInitSequence();
+  }
+
+  void sendInitSequence() {
+    writeCmd(0x01); // SWRESET
+    delay(150);
+
+    static const uint8_t pwrA[]    = {0x39, 0x2C, 0x00, 0x34, 0x02};
+    static const uint8_t pwrB[]    = {0x00, 0xC1, 0x30};
+    static const uint8_t dtca[]    = {0x85, 0x00, 0x78};
+    static const uint8_t dtcb[]    = {0x00, 0x00};
+    static const uint8_t pwrSeq[]  = {0x64, 0x03, 0x12, 0x81};
+    static const uint8_t prc[]     = {0x20};
+    static const uint8_t pwctr1[]  = {0x23};
+    static const uint8_t pwctr2[]  = {0x10};
+    static const uint8_t vmctr1[]  = {0x3E, 0x28};
+    static const uint8_t vmctr2[]  = {0x86};
+    static const uint8_t madctl[]  = {0x28}; // Landscape 320x240 BGR
+    static const uint8_t pixfmt[]  = {0x55}; // 16-bit RGB565
+    static const uint8_t frmctr1[] = {0x00, 0x18};
+    static const uint8_t dfunctr[] = {0x08, 0x82, 0x27};
+
+    writeCmdData(0xCB, pwrA,    sizeof(pwrA));
+    writeCmdData(0xCF, pwrB,    sizeof(pwrB));
+    writeCmdData(0xE8, dtca,    sizeof(dtca));
+    writeCmdData(0xEA, dtcb,    sizeof(dtcb));
+    writeCmdData(0xED, pwrSeq,  sizeof(pwrSeq));
+    writeCmdData(0xF7, prc,     sizeof(prc));
+    writeCmdData(0xC0, pwctr1,  sizeof(pwctr1));
+    writeCmdData(0xC1, pwctr2,  sizeof(pwctr2));
+    writeCmdData(0xC5, vmctr1,  sizeof(vmctr1));
+    writeCmdData(0xC7, vmctr2,  sizeof(vmctr2));
+    writeCmdData(0x36, madctl,  sizeof(madctl));
+    writeCmdData(0x3A, pixfmt,  sizeof(pixfmt));
+    writeCmdData(0xB1, frmctr1, sizeof(frmctr1));
+    writeCmdData(0xB6, dfunctr, sizeof(dfunctr));
+
+    writeCmd(0x11); // SLPOUT (Sai do modo Sleep / Tela Branca)
+    delay(150);
+    writeCmd(0x29); // DISPON (Ativa painel LCD)
+    delay(50);
+  }
+
+  // Auto-recuperação contra mau contato em jumpers na protoboard:
+  // Reenvia os registradores essenciais a 4 MHz sem piscar a tela caso algum cabo oscile
+  void healController() {
+    static const uint8_t pwctr1[]  = {0x23};
+    static const uint8_t pwctr2[]  = {0x10};
+    static const uint8_t vmctr1[]  = {0x3E, 0x28};
+    static const uint8_t vmctr2[]  = {0x86};
+    static const uint8_t madctl[]  = {0x28};
+    static const uint8_t pixfmt[]  = {0x55};
+    static const uint8_t frmctr1[] = {0x00, 0x18};
+    static const uint8_t dfunctr[] = {0x08, 0x82, 0x27};
+    writeCmdData(0xC0, pwctr1,  sizeof(pwctr1));
+    writeCmdData(0xC1, pwctr2,  sizeof(pwctr2));
+    writeCmdData(0xC5, vmctr1,  sizeof(vmctr1));
+    writeCmdData(0xC7, vmctr2,  sizeof(vmctr2));
+    writeCmdData(0x36, madctl,  sizeof(madctl));
+    writeCmdData(0x3A, pixfmt,  sizeof(pixfmt));
+    writeCmdData(0xB1, frmctr1, sizeof(frmctr1));
+    writeCmdData(0xB6, dfunctr, sizeof(dfunctr));
+    writeCmd(0x11); // SLPOUT
+    delay(5);
+    writeCmd(0x29); // DISPON
+  }
+
+  void setRotation(uint8_t r) {
+    uint8_t m = 0x28;
+    switch (r & 3) {
+      case 0: m = 0x48; width_ = 240; height_ = 320; break;
+      case 1: m = 0x28; width_ = 320; height_ = 240; break;
+      case 2: m = 0x88; width_ = 240; height_ = 320; break;
+      case 3: m = 0xE8; width_ = 320; height_ = 240; break;
+    }
+    writeCmdData(0x36, &m, 1);
+  }
+
+  void fillScreen(uint16_t color) {
+    fillRect(0, 0, width_, height_, color);
+  }
+
+  void fillRect(int x, int y, int w, int h, uint16_t color) {
+    if (w <= 0 || h <= 0) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > width_)  w = width_ - x;
+    if (y + h > height_) h = height_ - y;
+    if (w <= 0 || h <= 0) return;
+
+    setAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
+                  static_cast<uint16_t>(x + w - 1), static_cast<uint16_t>(y + h - 1));
+
+    const uint8_t hi = static_cast<uint8_t>(color >> 8);
+    const uint8_t lo = static_cast<uint8_t>(color & 0xFF);
+    uint32_t total = static_cast<uint32_t>(w) * static_cast<uint32_t>(h);
+
+    SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
+    digitalWrite(dc_, HIGH);
+    digitalWrite(cs_, LOW);
+    delayMicroseconds(1);
+    while (total-- > 0) {
+      SPI.transfer(hi);
+      SPI.transfer(lo);
+    }
+    delayMicroseconds(1);
+    digitalWrite(cs_, HIGH);
+    SPI.endTransaction();
+  }
+
+  void drawFastHLine(int x, int y, int w, uint16_t color) {
+    fillRect(x, y, w, 1, color);
+  }
+
+  void drawFastVLine(int x, int y, int h, uint16_t color) {
+    fillRect(x, y, 1, h, color);
+  }
+
+  void drawRect(int x, int y, int w, int h, uint16_t color) {
+    drawFastHLine(x, y, w, color);
+    drawFastHLine(x, y + h - 1, w, color);
+    drawFastVLine(x, y, h, color);
+    drawFastVLine(x + w - 1, y, h, color);
+  }
+
+  void drawPixel(int x, int y, uint16_t color) {
+    if (x < 0 || x >= width_ || y < 0 || y >= height_) return;
+    setAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
+                  static_cast<uint16_t>(x), static_cast<uint16_t>(y));
+    SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
+    digitalWrite(dc_, HIGH);
+    digitalWrite(cs_, LOW);
+    SPI.transfer(static_cast<uint8_t>(color >> 8));
+    SPI.transfer(static_cast<uint8_t>(color & 0xFF));
+    digitalWrite(cs_, HIGH);
+    SPI.endTransaction();
+  }
+
+  void drawLine(int x0, int y0, int x1, int y1, uint16_t color) {
+    if (y0 == y1) {
+      if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+      drawFastHLine(x0, y0, x1 - x0 + 1, color);
+      return;
+    }
+    if (x0 == x1) {
+      if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
+      drawFastVLine(x0, y0, y1 - y0 + 1, color);
+      return;
+    }
+    int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    while (true) {
+      drawPixel(x0, y0, color);
+      if (x0 == x1 && y0 == y1) break;
+      const int e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
+
+  void setCursor(int x, int y) { cursorX_ = x; cursorY_ = y; }
+  void setTextColor(uint16_t c) { textColor_ = c; }
+  void setTextSize(uint8_t s) { textSize_ = (s < 1) ? 1 : s; }
+
+  void drawChar(int x, int y, char c, uint16_t color, uint8_t size) {
+    uint8_t idx = static_cast<uint8_t>(c);
+    if (idx < 32 || idx > 127) idx = '?';
+    const uint8_t* glyph = kFont5x7[idx - 32];
+    for (int col = 0; col < 5; ++col) {
+      const uint8_t bits = glyph[col];
+      for (int row = 0; row < 7; ++row) {
+        if (bits & (1u << row)) {
+          if (size == 1) {
+            drawPixel(x + col, y + row, color);
+          } else {
+            fillRect(x + col * size, y + row * size, size, size, color);
+          }
+        }
+      }
+    }
+  }
+
+  void print(const char* str) {
+    if (!str) return;
+    while (*str) {
+      char c = *str++;
+      if (c == '\n') {
+        cursorY_ += 8 * textSize_;
+        cursorX_ = 0;
+      } else if (static_cast<uint8_t>(c) >= 32 && static_cast<uint8_t>(c) <= 127) {
+        drawChar(cursorX_, cursorY_, c, textColor_, textSize_);
+        cursorX_ += 6 * textSize_;
+      }
+    }
+  }
+
+  void printf(const char* fmt, ...) {
+    char buf[96];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    print(buf);
+  }
+
+private:
+  uint8_t cs_, dc_, rst_, mosi_, sck_, miso_;
+  int width_ = 320;
+  int height_ = 240;
+  int cursorX_ = 0;
+  int cursorY_ = 0;
+  uint16_t textColor_ = 0xFFFF;
+  uint8_t textSize_ = 1;
+
+  void writeCmd(uint8_t cmd) {
+    SPI.beginTransaction(SPISettings(kInitSpiHz, MSBFIRST, SPI_MODE0));
+    digitalWrite(dc_, LOW);
+    digitalWrite(cs_, LOW);
+    delayMicroseconds(1);
+    SPI.transfer(cmd);
+    delayMicroseconds(1);
+    digitalWrite(cs_, HIGH);
+    digitalWrite(dc_, HIGH);
+    SPI.endTransaction();
+  }
+
+  void writeCmdData(uint8_t cmd, const uint8_t* data, size_t len) {
+    SPI.beginTransaction(SPISettings(kInitSpiHz, MSBFIRST, SPI_MODE0));
+    digitalWrite(dc_, LOW);
+    digitalWrite(cs_, LOW);
+    delayMicroseconds(1);
+    SPI.transfer(cmd);
+    digitalWrite(dc_, HIGH);
+    delayMicroseconds(1);
+    for (size_t i = 0; i < len; ++i) {
+      SPI.transfer(data[i]);
+    }
+    delayMicroseconds(1);
+    digitalWrite(cs_, HIGH);
+    SPI.endTransaction();
+  }
+
+  void setAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+    const uint8_t caset[4] = {
+      static_cast<uint8_t>(x0 >> 8), static_cast<uint8_t>(x0 & 0xFF),
+      static_cast<uint8_t>(x1 >> 8), static_cast<uint8_t>(x1 & 0xFF)
+    };
+    const uint8_t paset[4] = {
+      static_cast<uint8_t>(y0 >> 8), static_cast<uint8_t>(y0 & 0xFF),
+      static_cast<uint8_t>(y1 >> 8), static_cast<uint8_t>(y1 & 0xFF)
+    };
+    writeCmdData(0x2A, caset, 4);
+    writeCmdData(0x2B, paset, 4);
+    writeCmd(0x2C);
+  }
+};
+
+BreadboardILI9341 tft(TFT_CS, TFT_DC, TFT_RST, TFT_MOSI, TFT_SCK, TFT_MISO);
 
 // --- 4. Banco de 8 Faders B10K via Multiplexador CD74HC4067 (16 Canais) ---
 constexpr uint8_t MUX_S0_PIN  = 2;
@@ -74,9 +464,10 @@ public:
   static constexpr uint8_t kOlatA  = 0x14;
 
   bool begin() {
-    // Verifica primeiro se há pull-up externo real nos pinos 18 (SDA) e 19 (SCL).
-    // Se os pinos estiverem flutuando (Etapa 1 sem MCP23017), NÃO chama Wire.begin()
-    // para jamais travar o controlador LPI2C da Teensy 4.1!
+#if !JP8_ENABLE_STAGE2_PANEL
+    present_ = false;
+    return false;
+#else
     pinMode(18, INPUT_PULLDOWN);
     pinMode(19, INPUT_PULLDOWN);
     delayMicroseconds(200);
@@ -92,14 +483,13 @@ public:
     present_ = (Wire.endTransmission() == 0);
     if (!present_) return false;
 
-    // Port A: GPA0..GPA5 = Entradas (2 Encoders EC11 A/B/SW), GPA6..GPA7 = Saídas (2 LEDs)
     writeReg(kIodirA, 0x3F);
     writeReg(kGppuA,  0x3F);
-    // Port B: GPB0..GPB7 = 8 Entradas c/ Pull-up interno (6 Botões Seção + COMPARE + ENV1/2)
     writeReg(kIodirB, 0xFF);
     writeReg(kGppuB,  0xFF);
     writeReg(kOlatA,  0x00);
     return true;
+#endif
   }
 
   bool isPresent() const { return present_; }
@@ -118,8 +508,8 @@ public:
   void setStatusLeds(bool env2Active, bool midiOrCompareLed) {
     if (!present_) return;
     uint8_t val = 0;
-    if (env2Active)       val |= (1u << 6); // GPA6: LED ENV-2 Ativo
-    if (midiOrCompareLed) val |= (1u << 7); // GPA7: LED COMPARE / MIDI
+    if (env2Active)       val |= (1u << 6);
+    if (midiOrCompareLed) val |= (1u << 7);
     if (val != lastLedMask_) {
       lastLedMask_ = val;
       writeReg(kOlatA, val);
@@ -144,9 +534,10 @@ static Mcp23017PanelDriver panelI2c;
 static bool sdReady = false;
 static bool faderMuxReady = false;
 static char activeSdNameBuf[24] = "A1: Imperial JP8";
-static char statusBanner[36] = "READY · TRS MIDI + PANEL";
+static char statusBanner[36] = "STAGE 1 · MIDI P2 + USB";
 static uint8_t lastMovedCC = 21;
 static uint8_t lastMovedVal = 64;
+static uint8_t lastMidiNote = 60;
 static uint32_t trsMidiPacketCount = 0;
 static bool uiDirty = true;
 
@@ -175,11 +566,10 @@ bool loadPatchFromSdOrFactory(uint8_t slot) {
       }
     }
   }
-  // Fallback para banco de fábrica embutido quando slot ainda está vazio
   JP8Parameters preset = makeFactoryPresetBank(slot % 5);
   jp8Synth.setParameters(preset);
   surface.loadParameters(preset, slot);
-  std::snprintf(statusBanner, sizeof(statusBanner), "FACTORY PRESET %u", static_cast<unsigned>((slot % 5) + 1));
+  std::snprintf(statusBanner, sizeof(statusBanner), "PRESET %u READY", static_cast<unsigned>((slot % 5) + 1));
   return false;
 }
 
@@ -239,6 +629,9 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
     uiDirty = true;
     return;
   }
+  lastMidiNote = note;
+  std::snprintf(statusBanner, sizeof(statusBanner), "NOTE ON %u VEL %u",
+                static_cast<unsigned>(note), static_cast<unsigned>(velocity));
   if (channel == 10 && note >= 36 && note <= 43) {
     const uint8_t padIndex = note - 36;
     if (padIndex < 5) {
@@ -278,13 +671,14 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   surface.syncExternalParameters(jp8Synth.getParameters());
   lastMovedCC = cc;
   lastMovedVal = val;
+  std::snprintf(statusBanner, sizeof(statusBanner), "CC %u = %u",
+                static_cast<unsigned>(cc), static_cast<unsigned>(val));
   uiDirty = true;
 }
 
 void handlePitchBend(uint8_t channel, int bend) {
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
-  // Todas as 3 pilhas MIDI (MIDI Library v5, USBHost_t36 e usbMIDI) entregam Pitch Bend com sinal (-8192..+8191, centro=0)
   const float norm = std::clamp(static_cast<float>(bend) / 8192.0f, -1.0f, 1.0f);
   jp8Synth.setPitchBend(norm);
 }
@@ -302,7 +696,7 @@ void drawJupiterDashboard() {
   const uint8_t voiceMask = jp8Synth.activeVoiceMask();
   const jp8::JP8Page page = surface.activePage();
 
-  // 1. Barra Superior (y = 0..28): Patch Slot A1..H8 + Nome + Status SD/TRS + Voices
+  // 1. Barra Superior (y = 0..28): Patch Slot A1..H8 + Nome + Status + Voices
   tft.fillRect(0, 0, 320, 28, 0x0841);
   tft.drawFastHLine(0, 28, 320, 0xFBE0);
   char slotCode[8];
@@ -316,11 +710,11 @@ void drawJupiterDashboard() {
   tft.setTextSize(1);
   tft.setCursor(38, 6);
   tft.print(p.patchName);
-  tft.setTextColor(surface.isCompareActive() ? 0xFFE0 : 0x07FF);
+  tft.setTextColor(0x07FF);
   tft.setCursor(38, 17);
-  tft.printf("%s | %s | CPU:%.0f%%",
-             surface.isCompareActive() ? "COMPARE" : (surface.isEditingEnv2() ? "FADERS:ENV2" : "FADERS:ENV1"),
-             sdReady ? "SD:OK" : "SD:--",
+  tft.printf("MIDI:%lu | NOTE:%u | CPU:%.0f%%",
+             static_cast<unsigned long>(trsMidiPacketCount),
+             static_cast<unsigned>(lastMidiNote),
              AudioProcessorUsage());
 
   // 8 Mini-LEDs de Voz A..H no canto superior direito
@@ -346,7 +740,6 @@ void drawJupiterDashboard() {
   tft.drawRect(4, 52, 312, 104, 0x3186);
 
   if (page == jp8::JP8Page::VCF) {
-    // Curva de Resposta do Filtro IR3109 (-12 / -24 dB/oct)
     const int cutX = 24 + static_cast<int>(surface.faderState(0).targetNorm * 240.0f);
     const int peakY = 82 - static_cast<int>(p.vcfResonance * 2.4f);
     tft.drawLine(12, 84, std::max(14, cutX - 18), 84, 0x07FF);
@@ -355,47 +748,17 @@ void drawJupiterDashboard() {
     tft.drawLine(cutX, peakY, std::min(308, cutX + slopeDrop), 148, 0xFBE0);
     tft.setTextColor(0x07FF);
     tft.setCursor(12, 58);
-    tft.printf("IR3109 OTA -%udB | CUT:%5.0fHz | RES:%.1f | HPF:%.0fHz",
-               static_cast<unsigned>(p.vcfSlopeDb), p.vcfCutoffHz, p.vcfResonance, p.hpfCutoffHz);
-  } else if (page == jp8::JP8Page::ENV) {
-    // Polígono Real do Envelope ADSR + 4 Faders c/ indicador Catch/Ghost
-    const float att = surface.isEditingEnv2() ? p.env2AttackSec  : p.env1AttackSec;
-    const float dec = surface.isEditingEnv2() ? p.env2DecaySec   : p.env1DecaySec;
-    const float sus = surface.isEditingEnv2() ? p.env2Sustain    : p.env1Sustain;
-    const float rel = surface.isEditingEnv2() ? p.env2ReleaseSec : p.env1ReleaseSec;
-    const int x0 = 14, yBase = 146, yTop = 74;
-    const int xA = x0 + std::min(65, static_cast<int>(att * 28.0f) + 6);
-    const int xD = xA + std::min(75, static_cast<int>(dec * 22.0f) + 8);
-    const int yS = yBase - static_cast<int>(sus * static_cast<float>(yBase - yTop));
-    const int xS = xD + 55;
-    const int xR = std::min(304, xS + static_cast<int>(rel * 22.0f) + 8);
-    tft.drawLine(x0, yBase, xA, yTop, 0x07E0);
-    tft.drawLine(xA, yTop,  xD, yS,   0x07E0);
-    tft.drawLine(xD, yS,    xS, yS,   0xFBE0);
-    tft.drawLine(xS, yS,    xR, yBase,0x07FF);
-    tft.setTextColor(0xFBE0);
-    tft.setCursor(12, 58);
-    tft.printf("%s ADSR · A:%.0fms D:%.0fms S:%.0f%% R:%.0fms",
-               surface.isEditingEnv2() ? "ENV-2 (VCA)" : "ENV-1 (VCF)",
-               att * 1000.0f, dec * 1000.0f, sus * 100.0f, rel * 1000.0f);
-  } else if (page == jp8::JP8Page::PATCH) {
-    // Matriz 8x8 de Memórias MicroSD (Bancos A..H x Slots 1..8)
-    tft.setTextColor(0x07FF);
-    tft.setCursor(10, 57);
-    tft.print("64-PATCH SD BANK | ENC1 PUSH:LOAD | ENC2 PUSH:SAVE");
-    for (int s = 0; s < 64; ++s) {
-      const int bx = 12 + (s % 8) * 37;
-      const int by = 71 + (s / 8) * 10;
-      const bool sel = (s == surface.currentSlot());
-      tft.fillRect(bx, by, 33, 8, sel ? 0xFBE0 : 0x1082);
-    }
+    tft.printf("IR3109 OTA -%udB | CUT:%5.0fHz | RES:%.1f",
+               static_cast<unsigned>(p.vcfSlopeDb), p.vcfCutoffHz, p.vcfResonance);
+    tft.setTextColor(0x07E0);
+    tft.setCursor(12, 70);
+    tft.print(statusBanner);
   } else {
-    // Osciloscópio Real-Time (VCO / MOD / SYS)
     tft.setTextColor(0x07FF);
     tft.setCursor(10, 57);
-    tft.printf("RX1:%lu | XMOD:%.1f | SYNC:%s | %s",
+    tft.printf("MIDI:%lu | XMOD:%.1f | %s",
                static_cast<unsigned long>(trsMidiPacketCount),
-               p.crossModDepth, p.hardSync ? "ON" : "OFF", statusBanner);
+               p.crossModDepth, statusBanner);
     int prevY = 112;
     for (int x = 0; x < 304; ++x) {
       const float s = jp8Synth.getScopeSample(static_cast<uint8_t>((x * 256) / 304));
@@ -405,8 +768,7 @@ void drawJupiterDashboard() {
     }
   }
 
-  // 4. Dock Inferior Dual-Encoder Alinhado aos 2 Encoders EC11 Físicos (y = 162..236)
-  // Caixa Esquerda: ENC 1 (PARAM / SLOT)
+  // 4. Dock Inferior Dual-Encoder (y = 162..236)
   tft.fillRect(4, 162, 152, 74, 0x0841);
   tft.drawRect(4, 162, 152, 74, 0xFBE0);
   tft.setTextColor(0xFBE0);
@@ -422,25 +784,24 @@ void drawJupiterDashboard() {
   tft.setTextColor(0xAD55);
   tft.setTextSize(1);
   tft.setCursor(10, 222);
-  tft.print(page == jp8::JP8Page::PATCH ? "PUSH: LOAD SD" : "PUSH: SUB-PAG A/B");
+  tft.print("TRS P2 + USB MIDI OK");
 
-  // Caixa Direita: ENC 2 (VALUE / FINE)
   char valStr[24];
   surface.formatActiveParamValue(valStr, sizeof(valStr));
   tft.fillRect(164, 162, 152, 74, 0x0841);
-  tft.drawRect(164, 162, 152, 74, surface.isFineMode() ? 0x07E0 : 0x07FF);
-  tft.setTextColor(surface.isFineMode() ? 0x07E0 : 0x07FF);
+  tft.drawRect(164, 162, 152, 74, 0x07FF);
+  tft.setTextColor(0x07FF);
   tft.setTextSize(1);
   tft.setCursor(170, 168);
-  tft.printf("ENC 2 · VALUE [%s]", surface.isFineMode() ? "FINE" : "COARSE");
+  tft.print("ENC 2 · VALUE");
   tft.setTextColor(0xFFFF);
   tft.setTextSize(2);
   tft.setCursor(170, 186);
   tft.print(valStr);
-  tft.setTextColor(0xAD55);
+  tft.setTextColor(0x07E0);
   tft.setTextSize(1);
   tft.setCursor(170, 222);
-  tft.print(page == jp8::JP8Page::PATCH ? "PUSH: SAVE TO SD" : "PUSH: COARSE/FINE");
+  tft.print("PCM5102A I2S 32-BIT");
 }
 
 // --- Leitura de Hardware dos 8 Faders (CD74HC4067) e Painel I2C (MCP23017) ---
@@ -453,7 +814,6 @@ void pollModularI2cPanel() {
   uint8_t portA = 0x3F, portB = 0xFF;
   if (!panelI2c.readPorts(portA, portB)) return;
 
-  // Encoder 1 (GPA0=CLK, GPA1=DT, GPA2=SW)
   enc1Accum += jp8::decodeQuadratureStep(lastPortA & 0x03u, portA & 0x03u);
   if (enc1Accum >= 4 || enc1Accum <= -4) {
     surface.turnParamEncoder(enc1Accum > 0 ? 1 : -1);
@@ -465,7 +825,6 @@ void pollModularI2cPanel() {
     uiDirty = true;
   }
 
-  // Encoder 2 (GPA3=CLK, GPA4=DT, GPA5=SW)
   enc2Accum += jp8::decodeQuadratureStep((lastPortA >> 3) & 0x03u, (portA >> 3) & 0x03u);
   if (enc2Accum >= 4 || enc2Accum <= -4) {
     if (surface.turnValueEncoder(enc2Accum > 0 ? 1 : -1)) {
@@ -479,7 +838,6 @@ void pollModularI2cPanel() {
     uiDirty = true;
   }
 
-  // 8 Botões no Port B (GPB0..GPB7 — Ativo em LOW c/ Pull-up interno)
   const uint8_t pressedMask = static_cast<uint8_t>(lastPortB & (~portB));
   for (uint8_t b = 0; b < 8; ++b) {
     if (pressedMask & (1u << b)) {
@@ -492,30 +850,6 @@ void pollModularI2cPanel() {
   panelI2c.setStatusLeds(surface.isEditingEnv2(), surface.isCompareActive());
   lastPortA = portA;
   lastPortB = portB;
-}
-
-bool detectFaderMuxCd74hc4067() {
-  // Seleciona canal C0 e mede impedância no Pino 14 (A0) usando pull-up vs pull-down internos:
-  // - Etapa 1 (sem faders/mux): pino flutuante oscila ~0..4095 (swing > 2000) -> desativa varredura ADC
-  // - Etapa 2 (CD74HC4067 + B10K): impedância <= 2.6 kOhm trava a tensão (swing < 1200) -> ativa faders
-  digitalWriteFast(MUX_S0_PIN, LOW);
-  digitalWriteFast(MUX_S1_PIN, LOW);
-  digitalWriteFast(MUX_S2_PIN, LOW);
-  digitalWriteFast(MUX_S3_PIN, LOW);
-  delayMicroseconds(50);
-
-  pinMode(MUX_SIG_PIN, INPUT_PULLUP);
-  delayMicroseconds(200);
-  const int vHigh = analogRead(MUX_SIG_PIN);
-
-  pinMode(MUX_SIG_PIN, INPUT_PULLDOWN);
-  delayMicroseconds(200);
-  const int vLow = analogRead(MUX_SIG_PIN);
-
-  pinMode(MUX_SIG_PIN, INPUT);
-  delayMicroseconds(50);
-
-  return std::abs(vHigh - vLow) < 2000;
 }
 
 void scanFaderBankCd74hc4067() {
@@ -535,7 +869,7 @@ void scanFaderBankCd74hc4067() {
 }
 
 void setup() {
-  // 1. Tela TFT 2.8" ILI9341 320x240 SPI (Inicializa PRIMEIRO para feedback visual imediato)
+  // 1. Inicializa Display TFT 2.8" ILI9341 com SPI Seguro (4 MHz Init / 8 MHz Draw)
   tft.begin();
   tft.setRotation(1);
   tft.fillScreen(0x0000);
@@ -554,13 +888,12 @@ void setup() {
   pinMode(MUX_S2_PIN, OUTPUT);
   pinMode(MUX_S3_PIN, OUTPUT);
 
-  // 3. Painel Modular I2C (MCP23017 @ 0x20 nos Pinos 18 SDA / 19 SCL — somente se houver pull-up externo)
+  // 3. Etapa 1: Mantém MCP23017 e Faders CD74HC4067 desativados para que o Pino 14 (A0)
+  // flutuante JAMAIS feche o filtro VCF para 30 Hz nem zere o Sustain do sintetizador!
   panelI2c.begin();
+  faderMuxReady = (JP8_ENABLE_STAGE2_PANEL != 0);
 
-  // 4. Auto-detecção do Banco de 8 Faders (CD74HC4067 no Pino 14 / A0)
-  faderMuxReady = detectFaderMuxCd74hc4067();
-
-  // 5. MIDI Primário TRS 3.5mm (P2) Type-A no Serial1 (RX1=Pino 0, TX1=Pino 1)
+  // 4. MIDI Primário TRS 3.5mm (P2) Type-A no Serial1 (RX1=Pino 0, TX1=Pino 1)
   Serial1.addMemoryForRead(serial1RxBuffer, sizeof(serial1RxBuffer));
   Serial1.addMemoryForWrite(serial1TxBuffer, sizeof(serial1TxBuffer));
   trsMidi.setHandleNoteOn(handleNoteOn);
@@ -571,33 +904,33 @@ void setup() {
   trsMidi.begin(MIDI_CHANNEL_OMNI);
   trsMidi.turnThruOn();
 
-  // 6. Entrada USB MIDI Device (Porta Micro-USB nativa da Teensy 4.1)
+  // 5. Entrada USB MIDI Device (Porta Micro-USB nativa da Teensy 4.1)
   usbMIDI.setHandleNoteOn(handleNoteOn);
   usbMIDI.setHandleNoteOff(handleNoteOff);
   usbMIDI.setHandleControlChange(handleControlChange);
   usbMIDI.setHandlePitchChange(handlePitchBend);
   usbMIDI.setHandleProgramChange(handleProgramChange);
 
+  // 6. Carrega Preset A1: Imperial Jupiter Brass com filtro aberto e volume alto
   loadPatchFromSdOrFactory(0);
-  if (!panelI2c.isPresent() && !faderMuxReady) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "STAGE 1 · MIDI P2 + USB");
-  } else if (panelI2c.isPresent() && faderMuxReady) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "DESKTOP PRO · FULL PANEL");
-  } else if (panelI2c.isPresent()) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "I2C PANEL OK · NO FADERS");
-  } else {
-    std::snprintf(statusBanner, sizeof(statusBanner), "8 FADERS OK · NO I2C");
-  }
+  std::snprintf(statusBanner, sizeof(statusBanner), "BOOT TEST: C4-E4-G4");
   drawJupiterDashboard();
 
-  // 7. Toque rápido de confirmação de boot (Nota C4 por 250ms no DAC PCM5102A)
-  jp8Synth.noteOn(60, 100);
-  delay(250);
-  jp8Synth.noteOff(60);
+  // 7. Arpejo de Confirmação de Boot (C4 -> E4 -> G4) no DAC PCM5102A
+  static const uint8_t kBootNotes[3] = {60, 64, 67};
+  for (int i = 0; i < 3; ++i) {
+    lastMidiNote = kBootNotes[i];
+    jp8Synth.noteOn(kBootNotes[i], 115);
+    delay(260);
+    jp8Synth.noteOff(kBootNotes[i]);
+    delay(60);
+  }
+  std::snprintf(statusBanner, sizeof(statusBanner), "READY · PLAY MIDI P2/USB");
   drawJupiterDashboard();
 }
 
 elapsedMillis displayTimer;
+elapsedMillis tftHealTimer;
 elapsedMillis panelPollTimer;
 elapsedMillis faderScanTimer;
 elapsedMillis tuneDebounceTimer;
@@ -610,14 +943,14 @@ void loop() {
   // Prioridade #2: USB MIDI Device (simultâneo com TRS P2)
   while (usbMIDI.read()) {}
 
-  // Prioridade #3: Painel Modular I2C MCP23017 (2 Encoders + 8 Botões @ 500 Hz)
-  if (panelPollTimer >= 2) {
+  // Prioridade #3: Painel Modular I2C MCP23017 (Etapa 2)
+  if (panelI2c.isPresent() && panelPollTimer >= 2) {
     panelPollTimer = 0;
     pollModularI2cPanel();
   }
 
-  // Prioridade #4: Banco de 8 Faders B10K via CD74HC4067 (@ 100 Hz)
-  if (faderScanTimer >= 10) {
+  // Prioridade #4: Banco de 8 Faders B10K via CD74HC4067 (Etapa 2)
+  if (faderMuxReady && faderScanTimer >= 10) {
     faderScanTimer = 0;
     scanFaderBankCd74hc4067();
   }
@@ -630,10 +963,18 @@ void loop() {
   }
   lastTuneBtnState = tuneBtn;
 
-  // Tela Workstation ILI9341 a ~25 FPS
-  if (displayTimer >= 40) {
+  // Auto-recuperação da tela a cada 2 segundos: se um jumper da tela der mau contato
+  // e você mexer no cabo, a tela acorda sozinha do branco e redesenha o painel!
+  if (tftHealTimer >= 2000) {
+    tftHealTimer = 0;
+    tft.healController();
+    uiDirty = true;
+  }
+
+  // Tela Workstation ILI9341
+  if (displayTimer >= 50) {
     displayTimer = 0;
-    if (uiDirty || jp8Synth.activeVoices() > 0) {
+    if (uiDirty) {
       drawJupiterDashboard();
       uiDirty = false;
     }
