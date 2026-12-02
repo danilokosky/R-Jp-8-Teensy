@@ -67,6 +67,7 @@ float AudioSynthJupiter8::getScopeSample(uint8_t idx) const {
 }
 
 void AudioSynthJupiter8::update(void) {
+  if (!ready_) return;
   audio_block_t* blockL = allocate();
   audio_block_t* blockR = allocate();
   if (!blockL || !blockR) {

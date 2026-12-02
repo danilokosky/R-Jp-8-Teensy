@@ -11,8 +11,12 @@
  */
 class AudioSynthJupiter8 : public AudioStream {
 public:
-  AudioSynthJupiter8() : AudioStream(0, nullptr) {
+  AudioSynthJupiter8() : AudioStream(0, nullptr), ready_(false) {}
+
+  void begin() {
+    engine_.initCompuTuneTables();
     engine_.setParameters(makeDefaultJP8Patch());
+    ready_ = true;
   }
 
   void noteOn(uint8_t midiNote, uint8_t velocity127);
@@ -32,5 +36,6 @@ public:
   virtual void update(void) override;
 
 private:
+  volatile bool ready_ = false;
   jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE> engine_;
 };
