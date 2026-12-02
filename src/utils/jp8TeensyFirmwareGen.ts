@@ -1118,8 +1118,12 @@ private:
  */
 class AudioSynthJupiter8 : public AudioStream {
 public:
-  AudioSynthJupiter8() : AudioStream(0, nullptr) {
+  AudioSynthJupiter8() : AudioStream(0, nullptr), ready_(false) {}
+
+  void begin() {
+    engine_.initCompuTuneTables();
     engine_.setParameters(makeDefaultJP8Patch());
+    ready_ = true;
   }
 
   void noteOn(uint8_t midiNote, uint8_t velocity127);
@@ -1139,6 +1143,7 @@ public:
   virtual void update(void) override;
 
 private:
+  volatile bool ready_ = false;
   jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE> engine_;
 };
 `;
@@ -1212,6 +1217,7 @@ float AudioSynthJupiter8::getScopeSample(uint8_t idx) const {
 }
 
 void AudioSynthJupiter8::update(void) {
+  if (!ready_) return;
   audio_block_t* blockL = allocate();
   audio_block_t* blockR = allocate();
   if (!blockL || !blockR) {
@@ -2093,7 +2099,6 @@ private:
 #include "JP8ControlSurface.h"
 #include <Audio.h>
 #include <MIDI.h>
-#include <USBHost_t36.h>
 #include <SPI.h>
 #include <Wire.h>
 #include <SD.h>
@@ -2121,18 +2126,16 @@ MIDI_CREATE_CUSTOM_INSTANCE(HardwareSerial, Serial1, trsMidi, TrsMidiSerialSetti
 static uint8_t serial1RxBuffer[256];
 static uint8_t serial1TxBuffer[128];
 
-// --- 3. Subsistema USB Host / USB Device (Entradas MIDI simultâneas) ---
-USBHost                myusb;
-USBHub                 hub1(myusb);
-MIDIDevice_BigBuffer   launchkeyHostMidi(myusb);
+// --- 3. Display Colorido TFT 2.8" ILI9341 (320x240 SPI) ---
+constexpr uint8_t TFT_CS   = 10;
+constexpr uint8_t TFT_DC   = 9;
+constexpr uint8_t TFT_RST  = 8;
+constexpr uint8_t TFT_MOSI = 11;
+constexpr uint8_t TFT_SCK  = 13;
+constexpr uint8_t TFT_MISO = 12;
+ILI9341_t3 tft = ILI9341_t3(TFT_CS, TFT_DC, TFT_RST, TFT_MOSI, TFT_SCK, TFT_MISO);
 
-// --- 4. Display Colorido TFT 2.8" ILI9341 (320x240 SPI) ---
-constexpr uint8_t TFT_CS  = 10;
-constexpr uint8_t TFT_DC  = 9;
-constexpr uint8_t TFT_RST = 8;
-ILI9341_t3 tft = ILI9341_t3(TFT_CS, TFT_DC, TFT_RST);
-
-// --- 5. Banco de 8 Faders B10K via Multiplexador CD74HC4067 (16 Canais) ---
+// --- 4. Banco de 8 Faders B10K via Multiplexador CD74HC4067 (16 Canais) ---
 constexpr uint8_t MUX_S0_PIN  = 2;
 constexpr uint8_t MUX_S1_PIN  = 3;
 constexpr uint8_t MUX_S2_PIN  = 4;
@@ -2140,7 +2143,7 @@ constexpr uint8_t MUX_S3_PIN  = 5;
 constexpr uint8_t MUX_SIG_PIN = A0; // Pino 14 da Teensy 4.1 (ADC 12-bit)
 constexpr uint8_t TUNE_BTN_PIN = 6; // Botão legado opcional
 
-// --- 6. Driver Nativo Zero-Dependência para MCP23017 (I2C 0x20: SDA=18, SCL=19, INT=22) ---
+// --- 5. Driver Nativo Zero-Dependência para MCP23017 (I2C 0x20: SDA=18, SCL=19, INT=22) ---
 class Mcp23017PanelDriver {
 public:
   static constexpr uint8_t kAddr   = 0x20;
@@ -2153,15 +2156,18 @@ public:
   static constexpr uint8_t kOlatA  = 0x14;
 
   bool begin() {
-    // Ativa pull-ups internos nos pinos 18 (SDA) e 19 (SCL) antes de verificar
-    // evita travamento do barramento I2C quando o MCP23017 ainda não está espetado na protoboard
-    pinMode(18, INPUT_PULLUP);
-    pinMode(19, INPUT_PULLUP);
-    delayMicroseconds(100);
-    if (digitalRead(18) == LOW || digitalRead(19) == LOW) {
+    // Verifica primeiro se há pull-up externo real nos pinos 18 (SDA) e 19 (SCL).
+    // Se os pinos estiverem flutuando (Etapa 1 sem MCP23017), NÃO chama Wire.begin()
+    // para jamais travar o controlador LPI2C da Teensy 4.1!
+    pinMode(18, INPUT_PULLDOWN);
+    pinMode(19, INPUT_PULLDOWN);
+    delayMicroseconds(200);
+    const bool hasExternalPullup = (digitalRead(18) == HIGH && digitalRead(19) == HIGH);
+    if (!hasExternalPullup) {
       present_ = false;
       return false;
     }
+
     Wire.begin();
     Wire.setClock(400000);
     Wire.beginTransmission(kAddr);
@@ -2611,12 +2617,15 @@ void scanFaderBankCd74hc4067() {
 }
 
 void setup() {
-  // 1. Tela TFT 2.8" ILI9341 320x240 SPI (Inicializa PRIMEIRO para feedback visual imediato)
-  tft.begin();
+  // 1. Tela TFT 2.8" ILI9341 320x240 SPI (Clock 24MHz estável para fios de protoboard)
+  tft.begin(24000000);
   tft.setRotation(1);
   tft.fillScreen(0x0000);
 
+  // 2. Motor DSP Roland Jupiter-8 + Áudio I2S 32-bit (PCM5102A)
   AudioMemory(32);
+  jp8Synth.begin();
+
   Serial.begin(115200);
   analogReadResolution(12);
   analogReadAveraging(8);
@@ -2627,14 +2636,10 @@ void setup() {
   pinMode(MUX_S2_PIN, OUTPUT);
   pinMode(MUX_S3_PIN, OUTPUT);
 
-  // 2. MicroSD Nativo da Teensy 4.1 (64 Patches A1..H8)
-  sdReady = SD.begin(BUILTIN_SDCARD);
-
-  // 3. Painel Modular I2C (MCP23017 @ 0x20 nos Pinos 18 SDA / 19 SCL)
+  // 3. Painel Modular I2C (MCP23017 @ 0x20 nos Pinos 18 SDA / 19 SCL — somente se houver pull-up externo)
   panelI2c.begin();
 
   // 4. Auto-detecção do Banco de 8 Faders (CD74HC4067 no Pino 14 / A0)
-  //    Impede ruído de pino flutuante quando montado em Etapa 1 (apenas MIDI P2/USB + DAC + Tela)
   faderMuxReady = detectFaderMuxCd74hc4067();
 
   // 5. MIDI Primário TRS 3.5mm (P2) Type-A no Serial1 (RX1=Pino 0, TX1=Pino 1)
@@ -2648,14 +2653,7 @@ void setup() {
   trsMidi.begin(MIDI_CHANNEL_OMNI);
   trsMidi.turnThruOn();
 
-  // 6. Entradas Secundárias USB Host & USB Device
-  myusb.begin();
-  launchkeyHostMidi.setHandleNoteOn(handleNoteOn);
-  launchkeyHostMidi.setHandleNoteOff(handleNoteOff);
-  launchkeyHostMidi.setHandleControlChange(handleControlChange);
-  launchkeyHostMidi.setHandlePitchChange(handlePitchBend);
-  launchkeyHostMidi.setHandleProgramChange(handleProgramChange);
-
+  // 6. Entrada USB MIDI Device (Porta Micro-USB nativa da Teensy 4.1)
   usbMIDI.setHandleNoteOn(handleNoteOn);
   usbMIDI.setHandleNoteOff(handleNoteOff);
   usbMIDI.setHandleControlChange(handleControlChange);
@@ -2673,6 +2671,12 @@ void setup() {
     std::snprintf(statusBanner, sizeof(statusBanner), "8 FADERS OK · NO I2C");
   }
   drawJupiterDashboard();
+
+  // 7. Toque rápido de confirmação de boot (Nota C4 por 250ms no DAC PCM5102A)
+  jp8Synth.noteOn(60, 100);
+  delay(250);
+  jp8Synth.noteOff(60);
+  drawJupiterDashboard();
 }
 
 elapsedMillis displayTimer;
@@ -2685,9 +2689,7 @@ void loop() {
   // Prioridade #1: Leitura UART Hardware Serial1 (TRS 3.5mm P2 @ 31.250 bps)
   while (trsMidi.read()) {}
 
-  // Prioridade #2: USB Host & USB Device (simultâneos)
-  myusb.Task();
-  while (launchkeyHostMidi.read()) {}
+  // Prioridade #2: USB MIDI Device (simultâneo com TRS P2)
   while (usbMIDI.read()) {}
 
   // Prioridade #3: Painel Modular I2C MCP23017 (2 Encoders + 8 Botões @ 500 Hz)
