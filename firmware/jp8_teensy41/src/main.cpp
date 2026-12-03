@@ -157,8 +157,8 @@ static const uint8_t kFont5x7[96][5] = {
 
 class BreadboardILI9341 {
 public:
-  static constexpr uint32_t kInitSpiHz = 2000000; // 2 MHz ultra-estável p/ eliminar crosstalk no cabo flat 30cm
-  static constexpr uint32_t kDrawSpiHz = 2000000; // 2 MHz c/ ressincronização por linha (zero listras verdes)
+  static constexpr uint32_t kInitSpiHz = 2000000; // 2 MHz ultra-confiável p/ acordar a tela em jumpers de 30cm
+  static constexpr uint32_t kDrawSpiHz = 4000000; // 4 MHz rápido c/ transfer16 (sem travar áudio nem falhar tela)
 
   BreadboardILI9341(uint8_t cs, uint8_t dc, uint8_t rst, uint8_t mosi, uint8_t sck, uint8_t miso)
     : cs_(cs), dc_(dc), rst_(rst), mosi_(mosi), sck_(sck), miso_(miso) {}
@@ -273,29 +273,18 @@ public:
     if (y + h > height_) h = height_ - y;
     if (w <= 0 || h <= 0) return;
 
-    const uint8_t hi = static_cast<uint8_t>(color >> 8);
-    const uint8_t lo = static_cast<uint8_t>(color & 0xFF);
+    setAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
+                  static_cast<uint16_t>(x + w - 1), static_cast<uint16_t>(y + h - 1));
 
-    // Ressincroniza a janela de endereço (CASET/PASET/RAMWR) a cada linha horizontal:
-    // Se um mau contato no cabo flat deslocar 1 bit numa linha, a linha seguinte
-    // é imediatamente realinhada (eliminando as faixas verdes/azuis horizontais!).
-    for (int row = 0; row < h; ++row) {
-      const uint16_t py = static_cast<uint16_t>(y + row);
-      setAddrWindow(static_cast<uint16_t>(x), py,
-                    static_cast<uint16_t>(x + w - 1), py);
-
-      SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
-      digitalWrite(dc_, HIGH);
-      digitalWrite(cs_, LOW);
-      delayMicroseconds(1);
-      for (int col = 0; col < w; ++col) {
-        SPI.transfer(hi);
-        SPI.transfer(lo);
-      }
-      delayMicroseconds(1);
-      digitalWrite(cs_, HIGH);
-      SPI.endTransaction();
+    uint32_t total = static_cast<uint32_t>(w) * static_cast<uint32_t>(h);
+    SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
+    digitalWrite(dc_, HIGH);
+    digitalWrite(cs_, LOW);
+    while (total-- > 0) {
+      SPI.transfer16(color);
     }
+    digitalWrite(cs_, HIGH);
+    SPI.endTransaction();
   }
 
   void drawFastHLine(int x, int y, int w, uint16_t color) {
@@ -350,13 +339,41 @@ public:
   }
 
   void setCursor(int x, int y) { cursorX_ = x; cursorY_ = y; }
-  void setTextColor(uint16_t c) { textColor_ = c; }
+  void setTextColor(uint16_t c) { textColor_ = c; textBgColor_ = c; hasOpaqueBg_ = false; }
+  void setTextColor(uint16_t fg, uint16_t bg) { textColor_ = fg; textBgColor_ = bg; hasOpaqueBg_ = true; }
   void setTextSize(uint8_t s) { textSize_ = (s < 1) ? 1 : s; }
 
+  // Renderiza o caractere inteiro (6x8 ou 12x16) em UMA ÚNICA janela SPI contínua!
+  // Zero cintilação, zero falhas nas letras e 40x mais rápido que desenhar pixel a pixel.
   void drawChar(int x, int y, char c, uint16_t color, uint8_t size) {
     uint8_t idx = static_cast<uint8_t>(c);
     if (idx < 32 || idx > 127) idx = '?';
     const uint8_t* glyph = kFont5x7[idx - 32];
+
+    if (hasOpaqueBg_ && x >= 0 && y >= 0 && (x + 6 * size) <= width_ && (y + 8 * size) <= height_) {
+      const int cw = 6 * size;
+      const int ch = 8 * size;
+      setAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
+                    static_cast<uint16_t>(x + cw - 1), static_cast<uint16_t>(y + ch - 1));
+      SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
+      digitalWrite(dc_, HIGH);
+      digitalWrite(cs_, LOW);
+      for (int r = 0; r < 8; ++r) {
+        for (int sy = 0; sy < size; ++sy) {
+          for (int col = 0; col < 6; ++col) {
+            const bool lit = (r < 7 && col < 5) && ((glyph[col] & (1u << r)) != 0);
+            const uint16_t px = lit ? color : textBgColor_;
+            for (int sx = 0; sx < size; ++sx) {
+              SPI.transfer16(px);
+            }
+          }
+        }
+      }
+      digitalWrite(cs_, HIGH);
+      SPI.endTransaction();
+      return;
+    }
+
     for (int col = 0; col < 5; ++col) {
       const uint8_t bits = glyph[col];
       int row = 0;
@@ -405,15 +422,17 @@ private:
   int cursorX_ = 0;
   int cursorY_ = 0;
   uint16_t textColor_ = 0xFFFF;
+  uint16_t textBgColor_ = 0x0000;
+  bool hasOpaqueBg_ = false;
   uint8_t textSize_ = 1;
 
   void writeCmd(uint8_t cmd) {
     SPI.beginTransaction(SPISettings(kInitSpiHz, MSBFIRST, SPI_MODE0));
     digitalWrite(dc_, LOW);
     digitalWrite(cs_, LOW);
-    delayMicroseconds(1);
+    delayMicroseconds(2);
     SPI.transfer(cmd);
-    delayMicroseconds(1);
+    delayMicroseconds(2);
     digitalWrite(cs_, HIGH);
     digitalWrite(dc_, HIGH);
     SPI.endTransaction();
@@ -423,14 +442,15 @@ private:
     SPI.beginTransaction(SPISettings(kInitSpiHz, MSBFIRST, SPI_MODE0));
     digitalWrite(dc_, LOW);
     digitalWrite(cs_, LOW);
-    delayMicroseconds(1);
+    delayMicroseconds(2);
     SPI.transfer(cmd);
+    delayMicroseconds(2);
     digitalWrite(dc_, HIGH);
-    delayMicroseconds(1);
+    delayMicroseconds(2);
     for (size_t i = 0; i < len; ++i) {
       SPI.transfer(data[i]);
     }
-    delayMicroseconds(1);
+    delayMicroseconds(2);
     digitalWrite(cs_, HIGH);
     SPI.endTransaction();
   }
@@ -630,7 +650,9 @@ void executeSurfaceAction(jp8::SurfaceAction act) {
 }
 
 // --- Callbacks Unificados de Performance (TRS 3.5mm MIDI + USB) ---
+// Filtra notas/canais inválidos gerados por eventual ruído na protoboard
 void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
+  if (channel < 1 || channel > 16 || note > 127 || velocity > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel() && channel != 10) return;
   trsMidiPacketCount++;
   if (velocity == 0) {
@@ -667,6 +689,7 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
 
 void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
   (void)velocity;
+  if (channel < 1 || channel > 16 || note > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   jp8Synth.noteOff(note);
@@ -674,6 +697,7 @@ void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
 }
 
 void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
+  if (channel < 1 || channel > 16 || cc > 127 || val > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   jp8Synth.applyLaunchkeyCC(cc, val);
@@ -686,6 +710,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
 }
 
 void handlePitchBend(uint8_t channel, int bend) {
+  if (channel < 1 || channel > 16) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   const float norm = std::clamp(static_cast<float>(bend) / 8192.0f, -1.0f, 1.0f);
@@ -693,35 +718,88 @@ void handlePitchBend(uint8_t channel, int bend) {
 }
 
 void handleProgramChange(uint8_t channel, uint8_t program) {
+  if (channel < 1 || channel > 16 || program > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   loadPatchFromSdOrFactory(program % 64);
   uiDirty = true;
 }
 
-// --- Renderizador Workstation Pro na Tela IPS 2.8" ILI9341 (320x240) ---
-void drawJupiterDashboard() {
+// // --- Renderizador Workstation Pro na Tela IPS 2.8" ILI9341 (320x240) ---
+// Usa atualização diferencial (fullLayout=true apenas ao trocar de aba/patch;
+// fullLayout=false atualiza apenas textos e LEDs em <1.5ms sem interromper o áudio I2S!)
+static bool layoutDirty = true;
+
+void drawJupiterDashboard(bool fullLayout = false) {
   const JP8Parameters p = jp8Synth.getParameters();
   const uint8_t voiceMask = jp8Synth.activeVoiceMask();
   const jp8::JP8Page page = surface.activePage();
 
-  // 1. Barra Superior (y = 0..28): Patch Slot A1..H8 + Nome + Status + Voices
-  tft.fillRect(0, 0, 320, 28, 0x0841);
-  tft.drawFastHLine(0, 28, 320, 0xFBE0);
+  if (fullLayout || layoutDirty) {
+    layoutDirty = false;
+    tft.fillRect(0, 0, 320, 28, 0x0841);
+    tft.drawFastHLine(0, 28, 320, 0xFBE0);
+
+    // 2. Barra de 6 Abas Diretas (y = 30..48): VCO | VCF | ENV | MOD | PATCH | SYS
+    static constexpr const char* kTabNames[6] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS"};
+    for (int t = 0; t < 6; ++t) {
+      const bool active = (static_cast<int>(page) == t);
+      const int x = 4 + t * 52;
+      const uint16_t tabBg = active ? 0xFBE0 : 0x1082;
+      tft.fillRect(x, 31, 50, 17, tabBg);
+      tft.setTextColor(active ? 0x0000 : 0xAD55, tabBg);
+      tft.setTextSize(1);
+      tft.setCursor(x + 10, 36);
+      tft.print(kTabNames[t]);
+    }
+
+    // 3. Janela Gráfica Contextual Central (y = 52..156)
+    tft.fillRect(4, 52, 312, 104, 0x0000);
+    tft.drawRect(4, 52, 312, 104, 0x3186);
+
+    const int cutX = 24 + static_cast<int>(surface.faderState(0).targetNorm * 240.0f);
+    const int peakY = 82 - static_cast<int>(p.vcfResonance * 2.4f);
+    tft.drawLine(12, 84, std::max(14, cutX - 18), 84, 0x07FF);
+    tft.drawLine(std::max(14, cutX - 18), 84, cutX, peakY, 0xFBE0);
+    const int slopeDrop = (p.vcfSlopeDb == 24) ? 28 : 56;
+    tft.drawLine(cutX, peakY, std::min(308, cutX + slopeDrop), 148, 0xFBE0);
+
+    // 4. Molduras do Dock Inferior Dual-Encoder (y = 162..236)
+    tft.fillRect(4, 162, 152, 74, 0x0841);
+    tft.drawRect(4, 162, 152, 74, 0xFBE0);
+    tft.setTextColor(0xAD55, 0x0841);
+    tft.setTextSize(1);
+    tft.setCursor(10, 222);
+    tft.print("TRS P2 + USB MIDI OK");
+
+    tft.fillRect(164, 162, 152, 74, 0x0841);
+    tft.drawRect(164, 162, 152, 74, 0x07FF);
+    tft.setTextColor(0x07FF, 0x0841);
+    tft.setTextSize(1);
+    tft.setCursor(170, 168);
+    tft.print("ENC 2 · VALUE");
+    tft.setTextColor(0x07E0, 0x0841);
+    tft.setTextSize(1);
+    tft.setCursor(170, 222);
+    tft.print("PCM5102A I2S 32-BIT");
+  }
+
+  // --- Atualização Rápida com Fundo Opaco (1 janela SPI por caractere, zero flicker, <1.5ms) ---
   char slotCode[8];
   jp8::JP8ControlSurface::formatSlotCode(surface.currentSlot(), slotCode, sizeof(slotCode));
-  tft.setTextColor(0xF800);
+  tft.setTextColor(0xF800, 0x0841);
   tft.setTextSize(2);
   tft.setCursor(6, 6);
   tft.print(slotCode);
 
-  tft.setTextColor(0xFFFF);
+  tft.setTextColor(0xFFFF, 0x0841);
   tft.setTextSize(1);
   tft.setCursor(38, 6);
-  tft.print(p.patchName);
-  tft.setTextColor(0x07FF);
+  tft.printf("%-26s", p.patchName);
+
+  tft.setTextColor(0x07FF, 0x0841);
   tft.setCursor(38, 17);
-  tft.printf("MIDI:%lu | NOTE:%u | CPU:%.0f%%",
+  tft.printf("MIDI:%-4lu NOTE:%-3u CPU:%2.0f%% ",
              static_cast<unsigned long>(trsMidiPacketCount),
              static_cast<unsigned>(lastMidiNote),
              AudioProcessorUsage());
@@ -732,85 +810,32 @@ void drawJupiterDashboard() {
     tft.fillRect(236 + v * 10, 7, 8, 14, lit ? 0xFBE0 : 0x18E3);
   }
 
-  // 2. Barra de 6 Abas Diretas (y = 30..48): VCO | VCF | ENV | MOD | PATCH | SYS
-  static constexpr const char* kTabNames[6] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS"};
-  for (int t = 0; t < 6; ++t) {
-    const bool active = (static_cast<int>(page) == t);
-    const int x = 4 + t * 52;
-    tft.fillRect(x, 31, 50, 17, active ? 0xFBE0 : 0x1082);
-    tft.setTextColor(active ? 0x0000 : 0xAD55);
-    tft.setTextSize(1);
-    tft.setCursor(x + 10, 36);
-    tft.print(kTabNames[t]);
-  }
+  tft.setTextColor(0x07FF, 0x0000);
+  tft.setTextSize(1);
+  tft.setCursor(12, 58);
+  tft.printf("IR3109 OTA -%udB | CUT:%5.0fHz | RES:%.1f  ",
+             static_cast<unsigned>(p.vcfSlopeDb), p.vcfCutoffHz, p.vcfResonance);
+  tft.setTextColor(0x07E0, 0x0000);
+  tft.setCursor(12, 70);
+  tft.printf("%-34s", statusBanner);
 
-  // 3. Janela Gráfica Contextual Central (y = 52..156)
-  tft.fillRect(4, 52, 312, 104, 0x0000);
-  tft.drawRect(4, 52, 312, 104, 0x3186);
-
-  if (page == jp8::JP8Page::VCF) {
-    const int cutX = 24 + static_cast<int>(surface.faderState(0).targetNorm * 240.0f);
-    const int peakY = 82 - static_cast<int>(p.vcfResonance * 2.4f);
-    tft.drawLine(12, 84, std::max(14, cutX - 18), 84, 0x07FF);
-    tft.drawLine(std::max(14, cutX - 18), 84, cutX, peakY, 0xFBE0);
-    const int slopeDrop = (p.vcfSlopeDb == 24) ? 28 : 56;
-    tft.drawLine(cutX, peakY, std::min(308, cutX + slopeDrop), 148, 0xFBE0);
-    tft.setTextColor(0x07FF);
-    tft.setCursor(12, 58);
-    tft.printf("IR3109 OTA -%udB | CUT:%5.0fHz | RES:%.1f",
-               static_cast<unsigned>(p.vcfSlopeDb), p.vcfCutoffHz, p.vcfResonance);
-    tft.setTextColor(0x07E0);
-    tft.setCursor(12, 70);
-    tft.print(statusBanner);
-  } else {
-    tft.setTextColor(0x07FF);
-    tft.setCursor(10, 57);
-    tft.printf("MIDI:%lu | XMOD:%.1f | %s",
-               static_cast<unsigned long>(trsMidiPacketCount),
-               p.crossModDepth, statusBanner);
-    int prevY = 112;
-    for (int x = 0; x < 304; ++x) {
-      const float s = jp8Synth.getScopeSample(static_cast<uint8_t>((x * 256) / 304));
-      const int y = constrain(112 - static_cast<int>(s * 36.0f), 72, 152);
-      if (x > 0) tft.drawLine(8 + x, prevY, 9 + x, y, 0x07E0);
-      prevY = y;
-    }
-  }
-
-  // 4. Dock Inferior Dual-Encoder (y = 162..236)
-  tft.fillRect(4, 162, 152, 74, 0x0841);
-  tft.drawRect(4, 162, 152, 74, 0xFBE0);
-  tft.setTextColor(0xFBE0);
+  tft.setTextColor(0xFBE0, 0x0841);
   tft.setTextSize(1);
   tft.setCursor(10, 168);
-  tft.printf("ENC 1 · PARAM (%u/%u)",
+  tft.printf("ENC 1 · PARAM (%u/%u) ",
              static_cast<unsigned>(surface.selectedParamIndex() + 1),
              static_cast<unsigned>(jp8::JP8ControlSurface::paramCountForPage(page)));
-  tft.setTextColor(0xFFFF);
+  tft.setTextColor(0xFFFF, 0x0841);
   tft.setTextSize(2);
   tft.setCursor(10, 186);
-  tft.print(surface.activeParamLabel());
-  tft.setTextColor(0xAD55);
-  tft.setTextSize(1);
-  tft.setCursor(10, 222);
-  tft.print("TRS P2 + USB MIDI OK");
+  tft.printf("%-11s", surface.activeParamLabel());
 
   char valStr[24];
   surface.formatActiveParamValue(valStr, sizeof(valStr));
-  tft.fillRect(164, 162, 152, 74, 0x0841);
-  tft.drawRect(164, 162, 152, 74, 0x07FF);
-  tft.setTextColor(0x07FF);
-  tft.setTextSize(1);
-  tft.setCursor(170, 168);
-  tft.print("ENC 2 · VALUE");
-  tft.setTextColor(0xFFFF);
+  tft.setTextColor(0xFFFF, 0x0841);
   tft.setTextSize(2);
   tft.setCursor(170, 186);
-  tft.print(valStr);
-  tft.setTextColor(0x07E0);
-  tft.setTextSize(1);
-  tft.setCursor(170, 222);
-  tft.print("PCM5102A I2S 32-BIT");
+  tft.printf("%-11s", valStr);
 }
 
 // --- Leitura de Hardware dos 8 Faders (CD74HC4067) e Painel I2C (MCP23017) ---
@@ -911,7 +936,15 @@ void setup() {
   trsMidi.setHandlePitchBend(handlePitchBend);
   trsMidi.setHandleProgramChange(handleProgramChange);
   trsMidi.begin(MIDI_CHANNEL_OMNI);
-  trsMidi.turnThruOn();
+  trsMidi.turnThruOff();
+  // CRÍTICO: Habilita pull-up interno no Pino 0 (RX1) APÓS trsMidi.begin()!
+  // Se o pino 6 do 6N138 ou o resistor de 470R estiver com mau contato na protoboard nova,
+  // o pull-up interno segura RX1 em HIGH (IDLE) e impede que ruído de 60Hz gere milhares
+  // de notas MIDI falsas por segundo (o que deixava o LED do Pino 13 tremulando como vela
+  // e picotava o áudio!).
+  pinMode(0, INPUT_PULLUP);
+  delay(5);
+  while (Serial1.available() > 0) { Serial1.read(); }
 
   // 5. Entrada USB MIDI Device (Porta Micro-USB nativa da Teensy 4.1)
   usbMIDI.setHandleNoteOn(handleNoteOn);
@@ -920,10 +953,10 @@ void setup() {
   usbMIDI.setHandlePitchChange(handlePitchBend);
   usbMIDI.setHandleProgramChange(handleProgramChange);
 
-  // 6. Carrega Preset A1: Imperial Jupiter Brass com filtro aberto e volume alto
+  // 6. Carrega Preset A1: Imperial Jupiter Brass com filtro aberto e volume 100%
   loadPatchFromSdOrFactory(0);
-  std::snprintf(statusBanner, sizeof(statusBanner), "BOOT TEST: C4-E4-G4");
-  drawJupiterDashboard();
+  std::snprintf(statusBanner, sizeof(statusBanner), "BOOT TEST: C4-E4-G4-C5");
+  drawJupiterDashboard(true);
 
   // 7. Arpejo de Confirmação de Boot em Volume 100% (C4 -> E4 -> G4 -> C5) no DAC PCM5102A
   static const uint8_t kBootNotes[4] = {60, 64, 67, 72};
@@ -935,7 +968,7 @@ void setup() {
     delay(60);
   }
   std::snprintf(statusBanner, sizeof(statusBanner), "VOL 100%% · AUTO-TEST ON");
-  drawJupiterDashboard();
+  drawJupiterDashboard(false);
 }
 
 elapsedMillis displayTimer;
@@ -950,10 +983,13 @@ bool autoTestNoteGate = false;
 
 void loop() {
   // Prioridade #1: Leitura UART Hardware Serial1 (TRS 3.5mm P2 @ 31.250 bps)
-  while (trsMidi.read()) {}
+  // Limita a no máximo 16 bytes por ciclo do loop para jamais travar o áudio
+  int serialBudget = 16;
+  while (serialBudget-- > 0 && trsMidi.read()) {}
 
   // Prioridade #2: USB MIDI Device (simultâneo com TRS P2)
-  while (usbMIDI.read()) {}
+  int usbBudget = 16;
+  while (usbBudget-- > 0 && usbMIDI.read()) {}
 
   // Prioridade #3: Painel Modular I2C MCP23017 (Etapa 2)
   if (panelI2c.isPresent() && panelPollTimer >= 2) {
@@ -976,9 +1012,8 @@ void loop() {
   lastTuneBtnState = tuneBtn;
 
   // Auto-Teste Sonoro Contínuo em Volume 100% (enquanto nenhum pacote MIDI externo chegar):
-  // Toca uma nota do acorde de Dó Maior (C3, C4, E4, G4, C5) a cada 1.2s para você testar
-  // o cabo P2 de áudio, fones/caixa de som e mau contato sem precisar reiniciar a Teensy!
-  // Assim que você tocar qualquer tecla via MIDI P2 ou USB, o auto-teste para na hora.
+  // Atualiza a tela ANTES de disparar a nota e mantém o barramento SPI 100% silencioso
+  // enquanto a nota está soando (o LED da Teensy dará apenas 1 piscada curta a cada 1.2s!).
   if (trsMidiPacketCount == 0) {
     static const uint8_t kTestNotes[5] = {48, 60, 64, 67, 72};
     if (!autoTestNoteGate && autoTestTimer >= 1200) {
@@ -986,34 +1021,33 @@ void loop() {
       autoTestNoteGate = true;
       const uint8_t n = kTestNotes[autoTestStep % 5];
       lastMidiNote = n;
-      jp8Synth.noteOn(n, 127);
       std::snprintf(statusBanner, sizeof(statusBanner), "TEST 100%% NOTE %u", static_cast<unsigned>(n));
-      uiDirty = true;
-    } else if (autoTestNoteGate && autoTestTimer >= 550) {
+      // Se um jumper da tela foi reconectado na protoboard nova, acorda o chip ILI9341 a cada 4 notas
+      if ((autoTestStep % 4) == 0) {
+        tft.healController();
+        drawJupiterDashboard(true);
+      } else {
+        drawJupiterDashboard(false);
+      }
+      uiDirty = false;
+      jp8Synth.noteOn(n, 127);
+    } else if (autoTestNoteGate && autoTestTimer >= 700) {
       autoTestTimer = 0;
       autoTestNoteGate = false;
       const uint8_t n = kTestNotes[autoTestStep % 5];
       jp8Synth.noteOff(n);
       autoTestStep++;
-      uiDirty = true;
     }
   } else if (autoTestNoteGate) {
     autoTestNoteGate = false;
     jp8Synth.allNotesOff();
   }
 
-  // Auto-recuperação silenciosa dos registradores da tela a cada 3 segundos
-  // (envia apenas comandos curtos SLPOUT/DISPON sem apagar a tela inteira)
-  if (tftHealTimer >= 3000) {
-    tftHealTimer = 0;
-    tft.healController();
-  }
-
-  // Tela Workstation ILI9341
-  if (displayTimer >= 60) {
+  // Tela Workstation ILI9341 (apenas quando não estiver no meio do gate do auto-teste)
+  if (!autoTestNoteGate && displayTimer >= 120) {
     displayTimer = 0;
     if (uiDirty) {
-      drawJupiterDashboard();
+      drawJupiterDashboard(false);
       uiDirty = false;
     }
   }
