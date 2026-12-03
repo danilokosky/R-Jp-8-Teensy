@@ -173,7 +173,6 @@ public:
 
     SPI.setMOSI(mosi_);
     SPI.setSCK(sck_);
-    SPI.setMISO(miso_);
     SPI.begin();
 
     // Pulso de Reset Físico longo e limpo no Pino 8
@@ -276,13 +275,18 @@ public:
     setAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
                   static_cast<uint16_t>(x + w - 1), static_cast<uint16_t>(y + h - 1));
 
+    const uint8_t hi = static_cast<uint8_t>(color >> 8);
+    const uint8_t lo = static_cast<uint8_t>(color & 0xFF);
     uint32_t total = static_cast<uint32_t>(w) * static_cast<uint32_t>(h);
     SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
     digitalWrite(dc_, HIGH);
     digitalWrite(cs_, LOW);
+    delayMicroseconds(1);
     while (total-- > 0) {
-      SPI.transfer16(color);
+      SPI.transfer(hi);
+      SPI.transfer(lo);
     }
+    delayMicroseconds(1);
     digitalWrite(cs_, HIGH);
     SPI.endTransaction();
   }
@@ -343,35 +347,15 @@ public:
   void setTextColor(uint16_t fg, uint16_t bg) { textColor_ = fg; textBgColor_ = bg; hasOpaqueBg_ = true; }
   void setTextSize(uint8_t s) { textSize_ = (s < 1) ? 1 : s; }
 
-  // Renderiza o caractere inteiro (6x8 ou 12x16) em UMA ÚNICA janela SPI contínua!
-  // Zero cintilação, zero falhas nas letras e 40x mais rápido que desenhar pixel a pixel.
+  // Renderiza todos os caracteres usando fillRect (exatamente o método que desenhou
+  // VCO / VCF / ENV / PATCH / SYS 100% nítidos na foto!)
   void drawChar(int x, int y, char c, uint16_t color, uint8_t size) {
     uint8_t idx = static_cast<uint8_t>(c);
     if (idx < 32 || idx > 127) idx = '?';
     const uint8_t* glyph = kFont5x7[idx - 32];
 
-    if (hasOpaqueBg_ && x >= 0 && y >= 0 && (x + 6 * size) <= width_ && (y + 8 * size) <= height_) {
-      const int cw = 6 * size;
-      const int ch = 8 * size;
-      setAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
-                    static_cast<uint16_t>(x + cw - 1), static_cast<uint16_t>(y + ch - 1));
-      SPI.beginTransaction(SPISettings(kDrawSpiHz, MSBFIRST, SPI_MODE0));
-      digitalWrite(dc_, HIGH);
-      digitalWrite(cs_, LOW);
-      for (int r = 0; r < 8; ++r) {
-        for (int sy = 0; sy < size; ++sy) {
-          for (int col = 0; col < 6; ++col) {
-            const bool lit = (r < 7 && col < 5) && ((glyph[col] & (1u << r)) != 0);
-            const uint16_t px = lit ? color : textBgColor_;
-            for (int sx = 0; sx < size; ++sx) {
-              SPI.transfer16(px);
-            }
-          }
-        }
-      }
-      digitalWrite(cs_, HIGH);
-      SPI.endTransaction();
-      return;
+    if (hasOpaqueBg_) {
+      fillRect(x, y, 6 * size, 8 * size, textBgColor_);
     }
 
     for (int col = 0; col < 5; ++col) {
