@@ -303,6 +303,12 @@ public:
 
   const JP8Parameters& parameters() const { return activeParams_; }
   JP8Page activePage() const { return page_; }
+  void selectPage(JP8Page p) {
+    if (page_ != p) {
+      page_ = p;
+      selectedParam_ = 0;
+    }
+  }
   uint8_t selectedParamIndex() const { return selectedParam_; }
   bool isFineMode() const { return fineMode_; }
   bool isEditingEnv2() const { return editingEnv2_; }
