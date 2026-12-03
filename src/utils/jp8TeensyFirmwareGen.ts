@@ -541,7 +541,7 @@ inline float fastExp2(float x) {
     uint32_t u;
     float f;
   } scale;
-  const int32_t expBits = static_cast<int32_t>(xi) + 127;
+  const int expBits = static_cast<int>(xi) + 127;
   scale.u = static_cast<uint32_t>(std::clamp(expBits, 1, 254)) << 23;
   return scale.f * poly;
 }
