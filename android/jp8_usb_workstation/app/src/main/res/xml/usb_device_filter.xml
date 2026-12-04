@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- PJRC Teensy 4.1 em modo USB_MIDI_AUDIO_SERIAL (VID=0x16C0 / 5824, PID=0x048A / 1162) -->
+    <usb-device vendor-id="5824" product-id="1162" />
+    <!-- PJRC Teensy 4.1 em modo USB_MIDI_SERIAL (VID=0x16C0 / 5824, PID=0x0489 / 1161) -->
+    <usb-device vendor-id="5824" product-id="1161" />
+    <!-- PJRC Teensy 4.1 em modo USB_MIDI (VID=0x16C0 / 5824, PID=0x0485 / 1157) -->
+    <usb-device vendor-id="5824" product-id="1157" />
+    <!-- Novation Launchkey MK4 / Focusrite (VID=0x1235 / 4661) -->
+    <usb-device vendor-id="4661" />
+    <!-- Qualquer interface USB Audio / USB MIDI Class-Compliant (Class 1 = Audio) -->
+    <usb-device class="1" />
+</resources>

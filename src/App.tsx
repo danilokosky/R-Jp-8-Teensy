@@ -7,12 +7,15 @@ import React, { useState } from 'react';
 import { JP8Patch } from './utils/jp8DspMath';
 import { JP8_FACTORY_PATCHES } from './utils/jp8SchematicData';
 import { generateTeensy41ProjectFiles } from './utils/jp8TeensyFirmwareGen';
+import {
+  DEFAULT_NATIVE_ANDROID_CONFIG,
+  generateNativeAndroidProjectFiles,
+} from './utils/jp8NativeAndroidGen';
 import { buildZipArchive } from './utils/zipBuilder';
 import { JP8SchematicExplorer } from './components/JP8SchematicExplorer';
 import { JP8SynthConsole } from './components/JP8SynthConsole';
 import { Teensy41PortingStudio } from './components/Teensy41PortingStudio';
 import { JP8AndroidUsbWorkstation } from './components/JP8AndroidUsbWorkstation';
-import { PWAInstallButton } from './components/PWAInstallButton';
 
 export default function App() {
   const [activePatch, setActivePatch] = useState<JP8Patch>(JP8_FACTORY_PATCHES[0]);
@@ -32,6 +35,27 @@ export default function App() {
     const link = document.createElement('a');
     link.href = url;
     link.download = `jp8-teensy41-${activePatch.id}-platformio-github.zip`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleQuickExportNativeAndroidApkProject = () => {
+    const files = generateNativeAndroidProjectFiles(DEFAULT_NATIVE_ANDROID_CONFIG);
+    const zipBytes = buildZipArchive(
+      files.map((f) => ({
+        path: f.path,
+        content: f.content,
+      }))
+    );
+    const copyBuffer = new Uint8Array(zipBytes.length);
+    copyBuffer.set(zipBytes);
+    const blob = new Blob([copyBuffer.buffer], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'jp8-teensy41-native-android-kotlin-github-actions.zip';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -91,7 +115,14 @@ export default function App() {
 
         {/* Zone 3: Primary actions */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={handleQuickExportNativeAndroidApkProject}
+            data-testid="btn-header-export-native-android"
+            className="px-3.5 py-2 text-xs font-mono font-bold text-slate-950 bg-emerald-500 rounded-lg hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
+          >
+            Exportar App Android Nativo (.zip APK)
+          </button>
           <button
             type="button"
             onClick={handleQuickExportCpp}

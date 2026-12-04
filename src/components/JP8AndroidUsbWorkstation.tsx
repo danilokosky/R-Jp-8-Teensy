@@ -21,6 +21,7 @@ import {
   RoutedMidiEventLog,
   WorkstationRemoteCommand,
 } from '../utils/jp8UsbBridgeProtocol';
+import { JP8NativeAndroidApkStudio } from './JP8NativeAndroidApkStudio';
 import {
   Activity,
   Cable,
@@ -2034,6 +2035,9 @@ export const JP8AndroidUsbWorkstation: React.FC<JP8AndroidUsbWorkstationProps> =
           </div>
         </div>
       </div>
+
+      {/* Native Android (Kotlin + Jetpack Compose) & GitHub Actions APK Builder Studio */}
+      <JP8NativeAndroidApkStudio />
     </section>
   );
 };
