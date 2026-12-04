@@ -29,12 +29,20 @@
 #define JP8_ENABLE_STAGE2_PANEL 0
 #endif
 
-// --- 1. Subsistema de Áudio I2S (PCM5102A 32-Bit DAC Exclusivo) ---
+// --- 1. Subsistema de Áudio Híbrido: I2S 32-Bit (PCM5102A) + Interface de Áudio USB (DAW / Android) ---
+// Nota Técnica Teensy Audio Library: AudioOutputI2S atua como Clock Master DMA de 44.1 kHz
+// enquanto AudioOutputUSB transmite o mesmo barramento estéreo digital 16-bit PCM via USB
+// sem ruído analógico para qualquer DAW (Android/PC/Mac) e para o App Android USB Host.
 AudioSynthJupiter8     jp8Synth;
 AudioOutputI2S         i2sOut;
 
 AudioConnection        patchCordL1(jp8Synth, 0, i2sOut, 0);
 AudioConnection        patchCordR1(jp8Synth, 1, i2sOut, 1);
+#if defined(USB_MIDI_AUDIO_SERIAL) || defined(USB_AUDIO) || defined(USB_ALL)
+AudioOutputUSB         usbAudioOut;
+AudioConnection        patchCordUsbL(jp8Synth, 0, usbAudioOut, 0);
+AudioConnection        patchCordUsbR(jp8Synth, 1, usbAudioOut, 1);
+#endif
 
 // --- 2. Subsistema MIDI Primário: TRS 3.5mm (P2) Type-A no Serial1 (31.250 bps) ---
 struct TrsMidiSerialSettings : public midi::DefaultSettings {
@@ -780,9 +788,122 @@ void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
   uiDirty = true;
 }
 
+// Telemetria USB MIDI SysEx (F0 7D 4A 50 38 01 ... F7) para sincronizar a Tela Gráfica 1:1 no App Android
+void sendUsbWorkstationTelemetry() {
+  const JP8Parameters p = jp8Synth.getParameters();
+  const uint8_t vMask = jp8Synth.activeVoiceMask();
+  const uint8_t cut7  = static_cast<uint8_t>(std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.3f * 127.0f, 0.0f, 127.0f));
+  const uint8_t res7  = static_cast<uint8_t>(std::clamp(p.vcfResonance * 12.7f, 0.0f, 127.0f));
+  const uint8_t env7  = static_cast<uint8_t>(std::clamp(p.vcfEnvMod * 12.7f, 0.0f, 127.0f));
+  const uint8_t mix7  = static_cast<uint8_t>(std::clamp(p.sourceMix * 127.0f, 0.0f, 127.0f));
+  const uint8_t xmod7 = static_cast<uint8_t>(std::clamp(p.crossModDepth * 12.7f, 0.0f, 127.0f));
+  const uint8_t cpu7  = static_cast<uint8_t>(std::clamp(AudioProcessorUsage(), 0.0f, 127.0f));
+  uint8_t flags7 = 0;
+  if (surface.isFineMode())      flags7 |= (1u << 0);
+  if (surface.isEditingEnv2())   flags7 |= (1u << 1);
+  if (surface.isCompareActive()) flags7 |= (1u << 2);
+  if (p.hardSync)                flags7 |= (1u << 3);
+  if (p.vcfSlopeDb == 24)        flags7 |= (1u << 4);
+  if (sdReady)                   flags7 |= (1u << 5);
+
+  const uint8_t sysex[20] = {
+    0xF0, 0x7D, 0x4A, 0x50, 0x38, 0x01,
+    static_cast<uint8_t>(static_cast<uint8_t>(surface.activePage()) & 0x7Fu),
+    static_cast<uint8_t>(surface.selectedParamIndex() & 0x7Fu),
+    static_cast<uint8_t>(surface.currentSlot() & 0x3Fu),
+    static_cast<uint8_t>(flags7 & 0x7Fu),
+    static_cast<uint8_t>(vMask & 0x0Fu),
+    static_cast<uint8_t>((vMask >> 4) & 0x0Fu),
+    static_cast<uint8_t>(lastMidiNote & 0x7Fu),
+    cpu7, cut7, res7, env7, mix7, xmod7,
+    0xF7
+  };
+  usbMIDI.sendSysEx(sizeof(sysex), sysex, true);
+}
+
 void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (channel < 1 || channel > 16 || cc > 127 || val > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
+
+  // --- Protocolo de Controle Remoto Gráfico via App Android USB Host (CC 102..117) ---
+  if (cc >= 102 && cc <= 117) {
+    switch (cc) {
+      case 102: // Seleção direta de aba (0=VCO, 1=VCF, 2=ENV, 3=MOD, 4=PATCH, 5=SYS)
+        surface.selectPage(static_cast<jp8::JP8Page>(val % 6));
+        std::snprintf(statusBanner, sizeof(statusBanner), "ANDROID APP PAGE -> %u", static_cast<unsigned>(val % 6));
+        break;
+      case 103: // Seleção direta de parâmetro na aba ativa
+        while (surface.selectedParamIndex() != (val % jp8::JP8ControlSurface::paramCountForPage(surface.activePage()))) {
+          surface.turnParamEncoder(1);
+        }
+        break;
+      case 104: // Giro remoto do ENC 1 (PARAM / SLOT): delta = val - 64
+        surface.turnParamEncoder(static_cast<int8_t>(static_cast<int>(val) - 64));
+        break;
+      case 105: // Giro remoto do ENC 2 (VALUE / FINE): delta = val - 64
+        if (surface.turnValueEncoder(static_cast<int8_t>(static_cast<int>(val) - 64))) {
+          jp8Synth.setParameters(surface.parameters());
+        }
+        break;
+      case 106: // Push remoto do ENC 1
+        if (val > 0) executeSurfaceAction(surface.pressParamEncoder());
+        break;
+      case 107: // Push remoto do ENC 2 (FINE / SAVE)
+        if (val > 0) executeSurfaceAction(surface.pressValueEncoder());
+        break;
+      case 108: // Botão COMPARE via App Android
+        if (val > 0) {
+          executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_COMPARE));
+          jp8Synth.setParameters(surface.parameters());
+        }
+        break;
+      case 109: // Botão ENV-1 / ENV-2 via App Android
+        if (val > 0) {
+          executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE));
+        }
+        break;
+      case 110: // Carregar Slot A1..H8 (0..63) via App Android
+        loadPatchFromSdOrFactory(val % 64);
+        break;
+      case 111: // Salvar Slot A1..H8 (0..63) no MicroSD via App Android
+        savePatchToSd(val % 64);
+        break;
+      case 112: // Disparar COMPU-TUNE 14-Bit via App Android
+        if (val > 0) executeSurfaceAction(jp8::SurfaceAction::RUN_COMPU_TUNE);
+        break;
+      case 113: { // Forma de onda VCO-1 (0..4)
+        JP8Parameters p = jp8Synth.getParameters();
+        p.vco1Wave = static_cast<JP8Wave>(val % 5);
+        jp8Synth.setParameters(p);
+        surface.syncExternalParameters(p);
+        break;
+      }
+      case 114: { // Forma de onda VCO-2 (0..4)
+        JP8Parameters p = jp8Synth.getParameters();
+        p.vco2Wave = static_cast<JP8Wave>(val % 5);
+        jp8Synth.setParameters(p);
+        surface.syncExternalParameters(p);
+        break;
+      }
+      case 115: { // Key Assign Mode (0=POLY1, 1=POLY2, 2=UNISON, 3=SOLO)
+        JP8Parameters p = jp8Synth.getParameters();
+        p.keyMode = static_cast<JP8KeyMode>(val % 4);
+        jp8Synth.setParameters(p);
+        surface.syncExternalParameters(p);
+        break;
+      }
+      case 116: // Controle do Auto-Showcase Demo (0=Manual, 1=Auto-Demo)
+        trsMidiPacketCount = (val == 0) ? (trsMidiPacketCount + 1) : 0;
+        if (val == 0) jp8Synth.allNotesOff();
+        break;
+      case 117: // Solicitação de Sync imediato de Telemetria USB para o App Android
+        break;
+    }
+    uiDirty = true;
+    sendUsbWorkstationTelemetry();
+    return;
+  }
+
   trsMidiPacketCount++;
   jp8Synth.applyLaunchkeyCC(cc, val);
   surface.syncExternalParameters(jp8Synth.getParameters());
@@ -792,6 +913,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   std::snprintf(statusBanner, sizeof(statusBanner), "CC %u -> %u",
                 static_cast<unsigned>(cc), static_cast<unsigned>(val));
   uiDirty = true;
+  sendUsbWorkstationTelemetry();
 }
 
 void handlePitchBend(uint8_t channel, int bend) {
@@ -810,6 +932,7 @@ void handleProgramChange(uint8_t channel, uint8_t program) {
   loadPatchFromSdOrFactory(program % 64);
   surface.selectPage(jp8::JP8Page::PATCH);
   uiDirty = true;
+  sendUsbWorkstationTelemetry();
 }
 
 // --- Utilitário Gráfico: Desenha Fader Vertical Estilo Roland Jupiter-8 ---
@@ -1494,11 +1617,13 @@ void loop() {
   }
 
   // Atualiza Framebuffer RAM -> ILI9341 a 30-40 FPS (apenas scanlines alteradas!)
+  // e transmite telemetria USB SysEx para espelhar a interface gráfica no App Android
   if (displayTimer >= 28) {
     displayTimer = 0;
     if (uiDirty || jp8Synth.activeVoices() > 0) {
       scopePhaseOffset += 2;
       drawJupiterDashboard(false);
+      sendUsbWorkstationTelemetry();
       uiDirty = false;
     }
   }

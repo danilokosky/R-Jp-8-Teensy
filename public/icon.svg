@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#07090E"/>
+  <rect x="36" y="36" width="440" height="440" rx="72" fill="#101418" stroke="#FF6400" stroke-width="12"/>
+  <rect x="64" y="76" width="384" height="44" rx="8" fill="#FF6400"/>
+  <text x="256" y="107" text-anchor="middle" font-family="monospace" font-weight="bold" font-size="28" fill="#07090E">ROLAND JUPITER-8</text>
+  <rect x="64" y="140" width="240" height="180" rx="10" fill="#080C10" stroke="#00FFFF" stroke-width="6"/>
+  <path d="M 80 290 L 130 210 L 195 210 L 230 165 L 285 295" fill="none" stroke="#00FFFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="230" cy="165" r="10" fill="#FFFCE8"/>
+  <rect x="328" y="140" width="32" height="180" rx="6" fill="#080808" stroke="#303030" stroke-width="4"/>
+  <rect x="332" y="200" width="24" height="114" fill="#FF6400"/>
+  <rect x="372" y="140" width="32" height="180" rx="6" fill="#080808" stroke="#303030" stroke-width="4"/>
+  <rect x="376" y="170" width="24" height="144" fill="#00FFFF"/>
+  <rect x="416" y="140" width="32" height="180" rx="6" fill="#080808" stroke="#303030" stroke-width="4"/>
+  <rect x="420" y="230" width="24" height="84" fill="#00FF40"/>
+  <rect x="64" y="346" width="384" height="90" rx="12" fill="#080C10" stroke="#FFAC00" stroke-width="6"/>
+  <text x="256" y="402" text-anchor="middle" font-family="monospace" font-weight="bold" font-size="34" fill="#00FF40">TEENSY 4.1 USB</text>
+</svg>

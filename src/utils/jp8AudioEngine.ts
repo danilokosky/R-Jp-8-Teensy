@@ -84,6 +84,61 @@ export class JP8WebAudioEngine {
     return this.voiceDriftCents;
   }
 
+  public getAnalyser(): AnalyserNode | null {
+    return this.analyser;
+  }
+
+  public async resume(): Promise<void> {
+    const ctx = this.initContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+  }
+
+  public updatePatch(patch: JP8Patch): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.lfoOsc) {
+      this.lfoOsc.frequency.setValueAtTime(Math.max(0.05, patch.lfoRateHz), now);
+    }
+    const qVal = 0.707 + (patch.vcfResonance / 10) * 8.5;
+    for (const list of this.activeVoices.values()) {
+      for (const v of list) {
+        try {
+          v.hpf.frequency.setValueAtTime(Math.max(20, patch.hpfCutoffHz), now);
+          v.vcfStage1.frequency.setValueAtTime(Math.max(30, patch.vcfCutoffHz), now);
+          if (patch.vcfSlope === 24) {
+            v.vcfStage2.frequency.setValueAtTime(Math.max(30, patch.vcfCutoffHz), now);
+            v.vcfStage1.Q.setValueAtTime(Math.sqrt(qVal), now);
+            v.vcfStage2.Q.setValueAtTime(Math.sqrt(qVal), now);
+          } else {
+            v.vcfStage1.Q.setValueAtTime(qVal, now);
+            v.vcfStage2.frequency.setValueAtTime(20000, now);
+            v.vcfStage2.Q.setValueAtTime(0.5, now);
+          }
+        } catch {
+          // Ignore transient WebAudio parameter errors
+        }
+      }
+    }
+  }
+
+  public stopAll(): void {
+    if (!this.ctx) return;
+    for (const [note, list] of this.activeVoices.entries()) {
+      for (const v of list) {
+        try {
+          v.vco1.stop();
+          v.vco2.stop();
+          v.vca.disconnect();
+        } catch {
+          // Ignore
+        }
+      }
+      this.activeVoices.delete(note);
+    }
+  }
+
   public getAnalyserTimeDomainData(targetBuffer: Float32Array<ArrayBuffer>): boolean {
     if (!this.analyser || !this.ctx) return false;
     this.analyser.getFloatTimeDomainData(targetBuffer);

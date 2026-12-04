@@ -11,6 +11,8 @@ import { buildZipArchive } from './utils/zipBuilder';
 import { JP8SchematicExplorer } from './components/JP8SchematicExplorer';
 import { JP8SynthConsole } from './components/JP8SynthConsole';
 import { Teensy41PortingStudio } from './components/Teensy41PortingStudio';
+import { JP8AndroidUsbWorkstation } from './components/JP8AndroidUsbWorkstation';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 export default function App() {
   const [activePatch, setActivePatch] = useState<JP8Patch>(JP8_FACTORY_PATCHES[0]);
@@ -48,11 +50,17 @@ export default function App() {
           JP-8 Teensy 4.1 DSP Lab
         </a>
 
-        {/* Zone 2: 4 concise single-line text navigation links */}
+        {/* Zone 2: Concise single-line text navigation links */}
         <nav
           aria-label="Navegação Principal"
           className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400"
         >
+          <a
+            href="#android-usb-app"
+            className="text-cyan-300 hover:text-cyan-200 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 font-semibold"
+          >
+            App Android USB &amp; DAW
+          </a>
           <a
             href="#schematic-analysis"
             className="hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
@@ -69,7 +77,7 @@ export default function App() {
             href="#teensy-porting"
             className="hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Arquitetura Teensy
+            Arquitetura Teensy &amp; PCI
           </a>
           <a
             href="/assets/aistudio/RolandJupiter8-ServiceNotes_c_pia_c414149a.pdf"
@@ -81,8 +89,9 @@ export default function App() {
           </a>
         </nav>
 
-        {/* Zone 3: 1 primary action */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Primary actions */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={handleQuickExportCpp}
@@ -106,10 +115,10 @@ export default function App() {
                 <span>·</span>
                 <span>2ª Edição (Dezembro 1982 · SN 171700+)</span>
                 <span>·</span>
-                <span>Target MCU: Teensy 4.1 (Cortex-M7 @ 600 MHz)</span>
+                <span>Target MCU: Teensy 4.1 (USB Audio 44.1kHz + USB MIDI)</span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold text-slate-100 tracking-tight">
-                Análise Estrutural do Esquema & Réplica Aplicável do Motor de Áudio
+                Análise Estrutural do Esquema &amp; Réplica Aplicável do Motor de Áudio
               </h1>
               <p className="text-sm text-slate-300 leading-relaxed max-w-3xl">
                 Estudo completo das 60 páginas do manual de serviço original do Roland
@@ -119,7 +128,9 @@ export default function App() {
                 envelopes <strong className="text-emerald-300">IR3R01</strong> modulados
                 por PWM de timer 555 e o sistema <strong className="text-amber-300">Compu-Tune</strong>{' '}
                 de 14 bits (<strong className="text-amber-300">ITS80141</strong>) — para
-                uma arquitetura DSP de ponto flutuante pronta para rodar no Teensy 4.1.
+                uma arquitetura DSP de ponto flutuante pronta para rodar no Teensy 4.1 com{' '}
+                <strong className="text-cyan-300">Interface de Áudio USB Estéreo 44.1 kHz</strong> e{' '}
+                <strong className="text-amber-300">App Android USB Host</strong>.
               </p>
             </div>
 
@@ -133,11 +144,11 @@ export default function App() {
                 <div className="text-xs text-slate-500">4 Placas OPH124 (AB..GH)</div>
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
-                <div className="text-xs text-slate-400">FILTRO & VCA</div>
+                <div className="text-xs text-slate-400">SAÍDA USB AUDIO DAW</div>
                 <div className="text-lg font-bold text-cyan-400 mt-0.5 tabular-nums">
-                  IR3109 + BA662A
+                  44.1 kHz Estéreo
                 </div>
-                <div className="text-xs text-slate-500">HPF 6dB + LPF 12/24dB</div>
+                <div className="text-xs text-slate-500">AudioOutputUSB + I2S</div>
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
                 <div className="text-xs text-slate-400">DAC KCV (SN 171700+)</div>
@@ -156,6 +167,9 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* NEW Section 0: Android USB Host App — DAW Audio Monitor, 1:1 320x240 Graphical Screen & USB MIDI Router */}
+        <JP8AndroidUsbWorkstation patch={activePatch} onChangePatch={setActivePatch} />
 
         {/* Section 1: Deep Schematic Analysis & Original PDF Viewer */}
         <JP8SchematicExplorer />
