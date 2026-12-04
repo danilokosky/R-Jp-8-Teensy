@@ -2295,12 +2295,28 @@ static const uint8_t kFont5x7[96][5] = {
   {0x08,0x1C,0x2A,0x08,0x08}  // DEL
 };
 
+#if defined(__IMXRT1062__)
+static inline void applyBreadboardSignalIntegrityPads() {
+  const uint32_t quietPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // SRE=0 (Slow Slew Rate + ~85 Ohm internal series damping)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_00 = quietPad; // Pino 8  (RST)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_11 = quietPad; // Pino 9  (DC)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_00 = quietPad; // Pino 10 (CS)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_02 = quietPad; // Pino 11 (MOSI / SDI)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_03 = quietPad; // Pino 13 (SCK)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = quietPad; // Pino 7  (I2S OUT1A / DIN)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = quietPad; // Pino 20 (I2S LRCLK / LCK)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_11 = quietPad; // Pino 21 (I2S BCLK / BCK)
+}
+#else
+static inline void applyBreadboardSignalIntegrityPads() {}
+#endif
+
 class BreadboardILI9341 {
 public:
   static constexpr int kWidth  = 320;
   static constexpr int kHeight = 240;
-  static constexpr uint32_t kCmdSpiHz  = 2000000;
-  static constexpr uint32_t kStreamHz  = 8000000;
+  static constexpr uint32_t kCmdSpiHz  = 1500000;
+  static constexpr uint32_t kStreamHz  = 3000000;
 
   BreadboardILI9341(uint8_t cs, uint8_t dc, uint8_t rst, uint8_t mosi, uint8_t sck, uint8_t miso)
     : cs_(cs), dc_(dc), rst_(rst), mosi_(mosi), sck_(sck), miso_(miso) {}
@@ -2316,6 +2332,7 @@ public:
     SPI.setMOSI(mosi_);
     SPI.setSCK(sck_);
     SPI.begin();
+    applyBreadboardSignalIntegrityPads();
 
     std::memset(gTftFrameBuf, 0, sizeof(gTftFrameBuf));
     std::memset(gTftLineHash, 0, sizeof(gTftLineHash));
@@ -3392,6 +3409,7 @@ void setup() {
 
   AudioMemory(64);
   jp8Synth.begin();
+  applyBreadboardSignalIntegrityPads();
 
   Serial.begin(115200);
   analogReadResolution(12);

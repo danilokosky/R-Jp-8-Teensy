@@ -26,6 +26,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { HardwareAssemblySchematic } from './HardwareAssemblySchematic';
+import { JP8PcbFabricationStudio } from './JP8PcbFabricationStudio';
 
 interface Teensy41PortingStudioProps {
   patch: JP8Patch;
@@ -311,6 +312,9 @@ export const Teensy41PortingStudio: React.FC<Teensy41PortingStudioProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Complete 1:1 Fenolite/FR4 Homemade PCB Mask + Universal Perfboard Layout Studio */}
+      <JP8PcbFabricationStudio />
 
       {/* Complete Interactive Wiring Schematic & Point-to-Point Netlist */}
       <HardwareAssemblySchematic />

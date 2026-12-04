@@ -178,12 +178,37 @@ static const uint8_t kFont5x7[96][5] = {
   {0x08,0x1C,0x2A,0x08,0x08}  // DEL
 };
 
+#if defined(__IMXRT1062__)
+// Controle de Integridade de Sinal no Silício (NXP i.MX RT1062 Pad Control):
+// Por padrão, a Teensy 4.1 dispara bordas de ~1.2 ns (SRE=1 Fast Slew Rate, DSE=7 ~21 Ohms),
+// o que transforma cabos jumper de 20-30 cm em antenas de 300 MHz (ringing e crosstalk SPI <-> I2S).
+// Aqui programamos os registradores físicos dos pads GPIO para:
+// - SRE = 0 (Slow Slew Rate: suaviza a derivada dV/dt das bordas de clock/dados)
+// - DSE = 3 (~85 Ohms de impedância interna em série no próprio silício, amortecendo reflexões no cabo)
+// - SPEED = 1 (50 MHz Medium Bandwidth em vez de 200 MHz)
+static inline void applyBreadboardSignalIntegrityPads() {
+  const uint32_t quietPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // bit SRE=0 (Slow Slew Rate)
+  // Barramento SPI0 da Tela ILI9341 (Pinos 8=RST, 9=DC, 10=CS, 11=MOSI, 13=SCK)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_00 = quietPad; // Pino 8  (RST)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_11 = quietPad; // Pino 9  (DC)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_00 = quietPad; // Pino 10 (CS)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_02 = quietPad; // Pino 11 (MOSI / SDI)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_03 = quietPad; // Pino 13 (SCK)
+  // Barramento I2S1 do DAC PCM5102A (Pinos 7=DIN, 20=LRCLK, 21=BCK)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = quietPad; // Pino 7  (I2S OUT1A / DIN)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = quietPad; // Pino 20 (I2S LRCLK / LCK)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_11 = quietPad; // Pino 21 (I2S BCLK / BCK)
+}
+#else
+static inline void applyBreadboardSignalIntegrityPads() {}
+#endif
+
 class BreadboardILI9341 {
 public:
   static constexpr int kWidth  = 320;
   static constexpr int kHeight = 240;
-  static constexpr uint32_t kCmdSpiHz  = 2000000; // 2 MHz p/ CASET/PASET/RAMWR (100% imune a ruído)
-  static constexpr uint32_t kStreamHz  = 8000000; // 8 MHz p/ streaming sequencial de scanlines (DC fixo HIGH)
+  static constexpr uint32_t kCmdSpiHz  = 1500000; // 1.5 MHz p/ CASET/PASET/RAMWR (100% imune a ruído)
+  static constexpr uint32_t kStreamHz  = 3000000; // 3.0 MHz p/ streaming diferencial de scanlines em protoboard
 
   BreadboardILI9341(uint8_t cs, uint8_t dc, uint8_t rst, uint8_t mosi, uint8_t sck, uint8_t miso)
     : cs_(cs), dc_(dc), rst_(rst), mosi_(mosi), sck_(sck), miso_(miso) {}
@@ -199,6 +224,7 @@ public:
     SPI.setMOSI(mosi_);
     SPI.setSCK(sck_);
     SPI.begin();
+    applyBreadboardSignalIntegrityPads();
 
     std::memset(gTftFrameBuf, 0, sizeof(gTftFrameBuf));
     std::memset(gTftLineHash, 0, sizeof(gTftLineHash));
@@ -1329,6 +1355,7 @@ void setup() {
   // 2. Motor DSP Roland Jupiter-8 + Áudio I2S 32-bit (PCM5102A) com 64 Blocos DMA
   AudioMemory(64);
   jp8Synth.begin();
+  applyBreadboardSignalIntegrityPads();
 
   Serial.begin(115200);
   analogReadResolution(12);
