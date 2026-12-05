@@ -6,10 +6,13 @@ import {
   generateNativeAndroidProjectFiles,
 } from './jp8NativeAndroidGen';
 
-test('generateGithubActionsAndroidWorkflowYaml includes JDK 17, Android SDK, Gradle 8.7, unit tests, and APK artifact upload', () => {
+test('generateGithubActionsAndroidWorkflowYaml uses preinstalled sdkmanager (no broken setup-android@v3), JDK 17, Gradle 8.7, unit tests, and APK artifact upload', () => {
   const yaml = generateGithubActionsAndroidWorkflowYaml();
   assert.ok(yaml.includes('actions/setup-java@v4'));
-  assert.ok(yaml.includes('android-actions/setup-android@v3'));
+  assert.ok(!yaml.includes('android-actions/setup-android'), 'Must not use broken setup-android@v3 that calls obsolete sdkmanager tools');
+  assert.ok(yaml.includes('cmdline-tools/latest/bin/sdkmanager'));
+  assert.ok(yaml.includes('"platforms;android-34"'));
+  assert.ok(yaml.includes('"build-tools;34.0.0"'));
   assert.ok(yaml.includes('gradle/actions/setup-gradle@v4'));
   assert.ok(yaml.includes('gradle testDebugUnitTest'));
   assert.ok(yaml.includes('gradle assembleDebug assembleRelease'));

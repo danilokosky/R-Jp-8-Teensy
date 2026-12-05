@@ -36,8 +36,9 @@ export const DEFAULT_NATIVE_ANDROID_CONFIG: NativeAndroidProjectConfig = {
 export function generateGithubActionsAndroidWorkflowYaml(): string {
   return `# ============================================================================
 # GitHub Actions CI/CD — Compilação Automática do App Android Nativo (Kotlin + Compose)
-# Gera o APK nativo (app-debug.apk e app-release-unsigned.apk) sem WebView.
-# Suporta repositório com pasta android/jp8_usb_workstation ou projeto na raiz.
+# Gera o APK nativo (app-debug.apk e app-release.apk) sem WebView.
+# Usa o Android SDK pré-instalado no runner ubuntu-latest (cmdline-tools/latest)
+# evitando o erro "Failed to find package 'tools'" do setup-android@v3 legado.
 # ============================================================================
 name: Build Native Android JP-8 USB Workstation APK
 
@@ -63,8 +64,17 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 3. Configurar Android SDK (API 34)
-        uses: android-actions/setup-android@v3
+      - name: 3. Configurar Android SDK Nativo (API 34 · cmdline-tools/latest)
+        run: |
+          export ANDROID_SDK_ROOT="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="\$ANDROID_SDK_ROOT"
+          SDKMANAGER="\$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "\$SDKMANAGER" ]; then
+            SDKMANAGER=\$(find "\$ANDROID_SDK_ROOT" -name sdkmanager -type f | head -n 1)
+          fi
+          echo "Usando sdkmanager em: \$SDKMANAGER"
+          yes | "\$SDKMANAGER" --sdk_root="\$ANDROID_SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          "\$SDKMANAGER" --sdk_root="\$ANDROID_SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: 4. Configurar Gradle 8.7 com Cache Automático
         uses: gradle/actions/setup-gradle@v4
@@ -76,20 +86,22 @@ jobs:
           if [ -d "android/jp8_usb_workstation" ]; then
             cd android/jp8_usb_workstation
           fi
-          gradle testDebugUnitTest --stacktrace
+          echo "sdk.dir=\${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
+          gradle testDebugUnitTest --no-daemon --stacktrace
 
-      - name: 6. Compilar APK Nativo (Debug Instalável + Release)
+      - name: 6. Compilar APK Nativo (Debug Instalável + Release Assinado)
         run: |
           if [ -d "android/jp8_usb_workstation" ]; then
             cd android/jp8_usb_workstation
           fi
-          gradle assembleDebug assembleRelease --stacktrace
-          mkdir -p "$GITHUB_WORKSPACE/apk_out"
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/apk_out/JP8-Teensy41-Workstation-Native-Android-debug.apk"
+          echo "sdk.dir=\${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
+          gradle assembleDebug assembleRelease --no-daemon --stacktrace
+          mkdir -p "\$GITHUB_WORKSPACE/apk_out"
+          cp app/build/outputs/apk/debug/app-debug.apk "\$GITHUB_WORKSPACE/apk_out/JP8-Teensy41-Workstation-Native-Android-debug.apk"
           if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
-            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/apk_out/JP8-Teensy41-Workstation-Native-Android-release.apk"
+            cp app/build/outputs/apk/release/app-release.apk "\$GITHUB_WORKSPACE/apk_out/JP8-Teensy41-Workstation-Native-Android-release.apk"
           elif [ -f "app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "$GITHUB_WORKSPACE/apk_out/JP8-Teensy41-Workstation-Native-Android-release-unsigned.apk"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "\$GITHUB_WORKSPACE/apk_out/JP8-Teensy41-Workstation-Native-Android-release-unsigned.apk"
           fi
 
       - name: 7. Publicar APK Pronto para Instalação no Android (Artifact)

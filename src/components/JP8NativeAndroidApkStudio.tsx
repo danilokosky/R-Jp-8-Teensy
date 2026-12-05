@@ -172,7 +172,7 @@ export const JP8NativeAndroidApkStudio: React.FC = () => {
           </span>
           <span className="px-2 py-0.5 bg-slate-950 border border-slate-700 rounded text-slate-300 flex items-center gap-1">
             <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-            2. setup-android@v3 (API 34)
+            2. sdkmanager nativo (API 34 · sem setup-android@v3)
           </span>
           <span className="px-2 py-0.5 bg-slate-950 border border-slate-700 rounded text-slate-300 flex items-center gap-1">
             <CheckCircle2 className="w-3 h-3 text-emerald-400" />
