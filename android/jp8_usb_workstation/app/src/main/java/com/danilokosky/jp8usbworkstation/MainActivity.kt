@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -115,10 +114,16 @@ class MainActivity : ComponentActivity() {
             },
             onControllerNoteReceived = { note, velocity, isNoteOn ->
                 val cur = workstationState.value
+                val voiceBit = 1 shl (note % 8)
+                val updatedMask = if (isNoteOn) {
+                    cur.activeVoiceMask or voiceBit
+                } else {
+                    cur.activeVoiceMask and voiceBit.inv()
+                }
                 workstationState.value = cur.copy(
                     lastMidiNote = note,
                     lastMidiVelocity = velocity,
-                    activeVoiceMask = if (isNoteOn) (cur.activeVoiceMask or (1 shl (note % 8))) else cur.activeVoiceMask,
+                    activeVoiceMask = updatedMask,
                     routedPacketsCount = cur.routedPacketsCount + 1
                 )
             }
@@ -175,16 +180,15 @@ fun Jp8NativeWorkstationScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasAudioPerm = granted
-        if (granted) {
-            audioEngine.startUsbAudioMonitoring(scope) { state }
-        }
+        // Reinicia o motor para habilitar também o AudioRecord USB caso a permissão tenha sido aceita
+        audioEngine.startUsbAudioMonitoring(scope) { state }
     }
 
     LaunchedEffect(Unit) {
         midiEngine.scanAndConnectUsbMidiDevices()
-        if (hasAudioPerm) {
-            audioEngine.startUsbAudioMonitoring(scope) { state }
-        } else {
+        // Inicia IMEDIATAMENTE o AudioTrack no alto-falante do celular (não depende de RECORD_AUDIO!)
+        audioEngine.startUsbAudioMonitoring(scope) { state }
+        if (!hasAudioPerm) {
             permLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -200,46 +204,97 @@ fun Jp8NativeWorkstationScreen(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. HEADER NATIVO USB OTG + DAW MONITOR STATUS
-        Row(
+        // 1. HEADER NATIVO USB OTG + CONTROLE DE SAÍDA DE ÁUDIO NO ALTO-FALANTE DO CELULAR
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(0xFF0F172A), RoundedCornerShape(10.dp))
                 .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(10.dp))
                 .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "ROLAND JUPITER-8 · TEENSY 4.1 NATIVE ANDROID USB HOST",
-                    color = Color(0xFFFFB300),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = audioTelemetry.connectedAudioDeviceName,
-                    color = Color(0xFF00E5FF),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "MIDI Router: ${midiStatus.controllerDeviceName} -> ${midiStatus.teensyDeviceName}",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ROLAND JUPITER-8 · TEENSY 4.1 NATIVE ANDROID USB HOST",
+                        color = Color(0xFFFFB300),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = audioTelemetry.activeAudioSourceLabel,
+                        color = Color(0xFF00E5FF),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Saída de Som: ${audioTelemetry.outputSpeakerDeviceName}",
+                        color = Color(0xFF00E676),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        midiEngine.scanAndConnectUsbMidiDevices()
+                        audioEngine.startUsbAudioMonitoring(scope) { state }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5500))
+                ) {
+                    Text("Scan USB OTG", color = Color(0xFF080C14), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
             }
 
-            Button(
-                onClick = {
-                    midiEngine.scanAndConnectUsbMidiDevices()
-                    audioEngine.startUsbAudioMonitoring(scope) { state }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5500))
+            // Botões de Roteamento de Áudio Nativo Android (Resolve o problema do som mudo no OTG!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Scan USB OTG", color = Color(0xFF080C14), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Button(
+                    onClick = {
+                        val nextChord = !audioTelemetry.testChordActive
+                        audioEngine.setTestChordHold(nextChord)
+                        midiEngine.sendToTeensy(
+                            Jp8ProtocolCodec.encodeRemoteCC(118, if (nextChord) 127 else 0),
+                            summary = if (nextChord) "Tocar Acorde JP-8 (44.1kHz)" else "Parar Acorde Teste"
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (audioTelemetry.testChordActive) Color(0xFF00E676) else Color(0xFF0284C7)
+                    )
+                ) {
+                    Text(
+                        text = if (audioTelemetry.testChordActive) "TOCANDO ACORDE JP-8 NO CELULAR (PARAR)" else "TESTAR SOM NATIVO (TOCAR ACORDE JP-8)",
+                        color = if (audioTelemetry.testChordActive) Color(0xFF080C14) else Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        audioEngine.setForcePhoneSpeaker(!audioTelemetry.forcePhoneSpeaker)
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (audioTelemetry.forcePhoneSpeaker) Color(0xFFFFB300) else Color(0xFF334155)
+                    )
+                ) {
+                    Text(
+                        text = if (audioTelemetry.forcePhoneSpeaker) "SPEAKER DO CELULAR: FORÇADO (ANTI-MUTE OTG)" else "SAÍDA: FONE BLUETOOTH / P2",
+                        color = if (audioTelemetry.forcePhoneSpeaker) Color(0xFF080C14) else Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                }
             }
         }
 
@@ -353,7 +408,7 @@ fun Jp8NativeWorkstationScreen(
             }
         }
 
-        // 5. MONITOR DAW USB AUDIO (44.1 kHz PCM ESTÉREO VU METERS + LOG USB MIDI)
+        // 5. MONITOR DAW USB AUDIO (44.1 kHz PCM ESTÉREO VU METERS + SELETOR DE MODO + LOG USB MIDI)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -363,14 +418,42 @@ fun Jp8NativeWorkstationScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "MONITOR DAW: INTERFACE DE ÁUDIO USB TEENSY 4.1 (44.1 kHz · 16-BIT PCM)",
+                text = "MONITOR DAW: INTERFACE DE ÁUDIO USB TEENSY 4.1 + SYNTH NATIVO 44.1 kHz",
                 color = Color(0xFF00E676),
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AudioMonitorMode.entries.forEach { mode ->
+                    val selected = audioTelemetry.monitorMode == mode
+                    Button(
+                        onClick = { audioEngine.setAudioMonitorMode(mode) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (selected) Color(0xFF00E5FF) else Color(0xFF1E293B)
+                        )
+                    ) {
+                        Text(
+                            text = when (mode) {
+                                AudioMonitorMode.HYBRID_AUTO -> "HÍBRIDO AUTO"
+                                AudioMonitorMode.USB_PCM_ONLY -> "USB PCM DIRETO"
+                                AudioMonitorMode.NATIVE_SYNTH_ONLY -> "SYNTH NATIVO JP-8"
+                            },
+                            color = if (selected) Color(0xFF080C14) else Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
             Text(
-                text = "USB OUT L: ${audioTelemetry.leftDbfs.roundToInt()} dBFS  |  USB OUT R: ${audioTelemetry.rightDbfs.roundToInt()} dBFS  |  PEAK: ${audioTelemetry.peakDbfs.roundToInt()} dBFS",
+                text = "OUT L: ${audioTelemetry.leftDbfs.roundToInt()} dBFS  |  OUT R: ${audioTelemetry.rightDbfs.roundToInt()} dBFS  |  PEAK: ${audioTelemetry.peakDbfs.roundToInt()} dBFS",
                 color = Color(0xFF00E5FF),
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace

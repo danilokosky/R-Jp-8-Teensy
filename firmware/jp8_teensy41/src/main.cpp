@@ -195,17 +195,23 @@ static const uint8_t kFont5x7[96][5] = {
 // - DSE = 3 (~85 Ohms de impedância interna em série no próprio silício, amortecendo reflexões no cabo)
 // - SPEED = 1 (50 MHz Medium Bandwidth em vez de 200 MHz)
 static inline void applyBreadboardSignalIntegrityPads() {
-  const uint32_t quietPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // bit SRE=0 (Slow Slew Rate)
-  // Barramento SPI0 da Tela ILI9341 (Pinos 8=RST, 9=DC, 10=CS, 11=MOSI, 13=SCK)
+  const uint32_t quietPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // bit SRE=0 (Slow Slew Rate p/ TFT SPI0)
+  // Barramento SPI0 da Tela ILI9341 (Pinos 8=RST, 9=DC, 10=CS, 11=MOSI, 13=SCK) — INTOCADO (Tela 100% estável)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_00 = quietPad; // Pino 8  (RST)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_11 = quietPad; // Pino 9  (DC)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_00 = quietPad; // Pino 10 (CS)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_02 = quietPad; // Pino 11 (MOSI / SDI)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_03 = quietPad; // Pino 13 (SCK)
-  // Barramento I2S1 do DAC PCM5102A (Pinos 7=DIN, 20=LRCLK, 21=BCK)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = quietPad; // Pino 7  (I2S OUT1A / DIN)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = quietPad; // Pino 20 (I2S LRCLK / LCK)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_11 = quietPad; // Pino 21 (I2S BCLK / BCK)
+
+  // Barramento I2S1 do DAC GY-PCM5102A (Pinos 7=DIN, 20=LCK, 21=BCK, 23=MCLK/SCK):
+  // A placa roxa GY-PCM5102A JÁ POSSUI um array SMD de 4 resistores de 220 Ohms ("220") em série na entrada.
+  // Usar DSE(6) | SPEED(2) garante bordas limpas após o resistor de 220 Ohms da placa roxa, evitando
+  // que o detector de erro de clock do PCM5102A entre em Auto-Mute!
+  const uint32_t i2sCrispPad = IOMUXC_PAD_DSE(6) | IOMUXC_PAD_SPEED(2);
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = i2sCrispPad; // Pino 7  (I2S1 OUT1A / DIN)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = i2sCrispPad; // Pino 20 (I2S1 LRCLK / LCK 44.1 kHz)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_11 = i2sCrispPad; // Pino 21 (I2S1 BCLK  / BCK 2.8224 MHz)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_09 = i2sCrispPad; // Pino 23 (I2S1 MCLK  / SCK 11.2896 MHz)
 }
 #else
 static inline void applyBreadboardSignalIntegrityPads() {}
@@ -545,6 +551,15 @@ constexpr uint8_t MUX_S3_PIN  = 5;
 constexpr uint8_t MUX_SIG_PIN = A0; // Pino 14 da Teensy 4.1 (ADC 12-bit)
 constexpr uint8_t TUNE_BTN_PIN = 6; // Botão físico COMPU-TUNE / Troca de Página
 
+// --- Pinos Auxiliares de Desbloqueio Hardware para o DAC GY-PCM5102A (Placa Roxa) ---
+// Quando os 4 jumpers de solda no verso da placa roxa (H1L=FLT, H2L=DEMP, H3L=XSMT, H4L=FMT)
+// vêm abertos de fábrica, o pino XSMT (Soft Mute, Pino 17 do chip PCM5102A) flutua em LOW (0V),
+// mantendo o DAC permanentemente em MUTE ("parece que emite som mas não sai").
+// O Pino 17 da Teensy 4.1 fornece 3.3V HIGH dedicado para ligar direto no furo XSMT do DAC,
+// e o Pino 16 fornece 0V LOW dedicado para ligar em FMT/FLT/DEMP ou SCK!
+constexpr uint8_t DAC_FMT_GND_PIN     = 16; // Saída LOW (0V) p/ FMT / FLT / DEMP
+constexpr uint8_t DAC_XSMT_UNMUTE_PIN = 17; // Saída HIGH (3.3V) p/ XSMT (Tira o PCM5102A do Mute!)
+
 // --- 5. Driver Nativo Zero-Dependência para MCP23017 (I2C 0x20: SDA=18, SCL=19, INT=22) ---
 class Mcp23017PanelDriver {
 public:
@@ -825,8 +840,8 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (channel < 1 || channel > 16 || cc > 127 || val > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
 
-  // --- Protocolo de Controle Remoto Gráfico via App Android USB Host (CC 102..117) ---
-  if (cc >= 102 && cc <= 117) {
+  // --- Protocolo de Controle Remoto Gráfico via App Android USB Host (CC 102..118) ---
+  if (cc >= 102 && cc <= 118) {
     switch (cc) {
       case 102: // Seleção direta de aba (0=VCO, 1=VCF, 2=ENV, 3=MOD, 4=PATCH, 5=SYS)
         surface.selectPage(static_cast<jp8::JP8Page>(val % 6));
@@ -898,6 +913,21 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
         break;
       case 117: // Solicitação de Sync imediato de Telemetria USB para o App Android
         break;
+      case 118: { // Gerador de Acorde/Tom de Teste Diagnóstico I2S + USB Audio (Acionado pelo App Android)
+        if (val > 0) {
+          trsMidiPacketCount++;
+          jp8Synth.noteOn(48, 120);
+          jp8Synth.noteOn(55, 118);
+          jp8Synth.noteOn(60, 122);
+          jp8Synth.noteOn(64, 116);
+          lastMidiNote = 60;
+          std::snprintf(statusBanner, sizeof(statusBanner), "TEST CHORD I2S+USB ACTIVE");
+        } else {
+          jp8Synth.allNotesOff();
+          std::snprintf(statusBanner, sizeof(statusBanner), "TEST CHORD STOPPED");
+        }
+        break;
+      }
     }
     uiDirty = true;
     sendUsbWorkstationTelemetry();
@@ -1489,6 +1519,13 @@ void setup() {
   pinMode(MUX_S1_PIN, OUTPUT);
   pinMode(MUX_S2_PIN, OUTPUT);
   pinMode(MUX_S3_PIN, OUTPUT);
+
+  // Ativa Pino 17 em HIGH (3.3V) para desbloquear o pino XSMT (Soft-Mute) do GY-PCM5102A
+  // e Pino 16 em LOW (0V) para referência I2S FMT/FLT/DEMP
+  pinMode(DAC_XSMT_UNMUTE_PIN, OUTPUT);
+  digitalWrite(DAC_XSMT_UNMUTE_PIN, HIGH);
+  pinMode(DAC_FMT_GND_PIN, OUTPUT);
+  digitalWrite(DAC_FMT_GND_PIN, LOW);
 
   // 3. Etapa 1: Mantém MCP23017 e Faders CD74HC4067 desativados para que o Pino 14 (A0)
   // flutuante JAMAIS feche o filtro VCF para 30 Hz nem zere o Sustain!

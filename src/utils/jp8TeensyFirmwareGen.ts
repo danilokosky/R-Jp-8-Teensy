@@ -2304,15 +2304,21 @@ static const uint8_t kFont5x7[96][5] = {
 
 #if defined(__IMXRT1062__)
 static inline void applyBreadboardSignalIntegrityPads() {
-  const uint32_t quietPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // SRE=0 (Slow Slew Rate + ~85 Ohm internal series damping)
+  const uint32_t quietPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // SRE=0 (Slow Slew Rate + ~85 Ohm internal series damping p/ TFT SPI0)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_00 = quietPad; // Pino 8  (RST)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_11 = quietPad; // Pino 9  (DC)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_00 = quietPad; // Pino 10 (CS)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_02 = quietPad; // Pino 11 (MOSI / SDI)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_03 = quietPad; // Pino 13 (SCK)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = quietPad; // Pino 7  (I2S OUT1A / DIN)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = quietPad; // Pino 20 (I2S LRCLK / LCK)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_11 = quietPad; // Pino 21 (I2S BCLK / BCK)
+
+  // Barramento I2S1 do DAC GY-PCM5102A (Pinos 7=DIN, 20=LCK, 21=BCK, 23=MCLK/SCK):
+  // A placa roxa GY-PCM5102A JÁ POSSUI um array SMD de 4 resistores de 220 Ohms ("220") em série na entrada.
+  // Usar DSE(6) | SPEED(2) garante bordas limpas após o resistor de 220 Ohms da placa roxa!
+  const uint32_t i2sCrispPad = IOMUXC_PAD_DSE(6) | IOMUXC_PAD_SPEED(2);
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = i2sCrispPad; // Pino 7  (I2S1 OUT1A / DIN)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = i2sCrispPad; // Pino 20 (I2S1 LRCLK / LCK 44.1 kHz)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_11 = i2sCrispPad; // Pino 21 (I2S1 BCLK  / BCK 2.8224 MHz)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_09 = i2sCrispPad; // Pino 23 (I2S1 MCLK  / SCK 11.2896 MHz)
 }
 #else
 static inline void applyBreadboardSignalIntegrityPads() {}
@@ -2646,6 +2652,8 @@ constexpr uint8_t MUX_S2_PIN  = 4;
 constexpr uint8_t MUX_S3_PIN  = 5;
 constexpr uint8_t MUX_SIG_PIN = A0; // Pino 14 da Teensy 4.1 (ADC 12-bit)
 constexpr uint8_t TUNE_BTN_PIN = 6; // Botão físico COMPU-TUNE / Troca de Página
+constexpr uint8_t DAC_FMT_GND_PIN     = 16; // Saída LOW (0V) p/ FMT / FLT / DEMP do GY-PCM5102A
+constexpr uint8_t DAC_XSMT_UNMUTE_PIN = 17; // Saída HIGH (3.3V) p/ XSMT (Tira o GY-PCM5102A do Soft-Mute!)
 
 // --- 5. Driver Nativo Zero-Dependência para MCP23017 (I2C 0x20: SDA=18, SCL=19, INT=22) ---
 class Mcp23017PanelDriver {
@@ -2924,8 +2932,8 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (channel < 1 || channel > 16 || cc > 127 || val > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
 
-  // --- Protocolo de Controle Remoto Gráfico via App Android USB Host (CC 102..117) ---
-  if (cc >= 102 && cc <= 117) {
+  // --- Protocolo de Controle Remoto Gráfico via App Android USB Host (CC 102..118) ---
+  if (cc >= 102 && cc <= 118) {
     switch (cc) {
       case 102:
         surface.selectPage(static_cast<jp8::JP8Page>(val % 6));
@@ -2995,6 +3003,21 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
         break;
       case 117:
         break;
+      case 118: {
+        if (val > 0) {
+          trsMidiPacketCount++;
+          jp8Synth.noteOn(48, 120);
+          jp8Synth.noteOn(55, 118);
+          jp8Synth.noteOn(60, 122);
+          jp8Synth.noteOn(64, 116);
+          lastMidiNote = 60;
+          std::snprintf(statusBanner, sizeof(statusBanner), "TEST CHORD I2S+USB ACTIVE");
+        } else {
+          jp8Synth.allNotesOff();
+          std::snprintf(statusBanner, sizeof(statusBanner), "TEST CHORD STOPPED");
+        }
+        break;
+      }
     }
     uiDirty = true;
     sendUsbWorkstationTelemetry();
@@ -3540,6 +3563,10 @@ void setup() {
   pinMode(MUX_S1_PIN, OUTPUT);
   pinMode(MUX_S2_PIN, OUTPUT);
   pinMode(MUX_S3_PIN, OUTPUT);
+  pinMode(DAC_XSMT_UNMUTE_PIN, OUTPUT);
+  digitalWrite(DAC_XSMT_UNMUTE_PIN, HIGH);
+  pinMode(DAC_FMT_GND_PIN, OUTPUT);
+  digitalWrite(DAC_FMT_GND_PIN, LOW);
 
   panelI2c.begin();
   faderMuxReady = (JP8_ENABLE_STAGE2_PANEL != 0);

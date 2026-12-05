@@ -33,8 +33,9 @@ data class UsbMidiRouterStatus(
 /**
  * Motor Nativo Android (android.media.midi.MidiManager) que:
  * 1. Identifica a Teensy 4.1 (VID 0x16C0 / PID 0x048A) no barramento USB OTG.
- * 2. Envia comandos da interface gráfica 320x240 (CC 102..117 e faders) para a Teensy 4.1.
- * 3. Recebe telemetria SysEx de 20 bytes da Teensy 4.1 para sincronizar a tela gráfica.
+ * 2. Envia comandos da interface gráfica 320x240 (CC 102..118 e faders) para a Teensy 4.1.
+ * 3. Recebe telemetria SysEx de 20 bytes da Teensy 4.1 (com acumulador de pacotes fragmentados)
+ *    para sincronizar a tela gráfica e o sintetizador nativo Android.
  * 4. Identifica controladoras USB MIDI externas (ex: Novation Launchkey MK4) e faz o roteamento
  *    direto em hardware thread (Controladora USB -> Android OTG -> Teensy 4.1) com latência < 1 ms!
  */
@@ -53,6 +54,9 @@ class Jp8UsbMidiRouterEngine(
 
     private var controllerDevice: MidiDevice? = null
     private var controllerOutputPort: MidiOutputPort? = null // Envia notas/CCs da Controladora -> Android Router
+
+    // Acumulador de stream SysEx para remontar pacotes USB MIDI fragmentados (F0 ... F7 de 20 bytes)
+    private val sysexAccumulator = ArrayList<Byte>(32)
 
     private val _status = MutableStateFlow(UsbMidiRouterStatus())
     val status: StateFlow<UsbMidiRouterStatus> = _status
@@ -93,15 +97,12 @@ class Jp8UsbMidiRouterEngine(
                 teensyInputPort = device.openInputPort(0)
             }
 
-            // Porta de saída da Teensy (de onde recebemos pacotes SysEx de 20 bytes)
+            // Porta de saída da Teensy (de onde recebemos pacotes SysEx de 20 bytes + Notas/CCs)
             if (info.outputPortCount > 0) {
                 val outPort = device.openOutputPort(0)
                 outPort?.connect(object : MidiReceiver() {
                     override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                        val slice = msg.copyOfRange(offset, offset + count)
-                        Jp8ProtocolCodec.decodeTeensySysEx(slice)?.let { decoded ->
-                            mainHandler.post { onTeensySysExReceived(decoded) }
-                        }
+                        processIncomingTeensyBytes(msg, offset, count)
                     }
                 })
                 teensyOutputPort = outPort
@@ -115,6 +116,28 @@ class Jp8UsbMidiRouterEngine(
             // Solicita sincronização imediata do estado completo da Teensy 4.1 (CC 117)
             sendToTeensy(Jp8ProtocolCodec.encodeRequestTelemetrySyncCC(), "App Android", "Sync SysEx (CC 117)")
         }, mainHandler)
+    }
+
+    private fun processIncomingTeensyBytes(msg: ByteArray, offset: Int, count: Int) {
+        for (i in offset until (offset + count)) {
+            val b = msg[i]
+            val u = b.toInt() and 0xFF
+            if (u == 0xF0) {
+                sysexAccumulator.clear()
+                sysexAccumulator.add(b)
+            } else if (sysexAccumulator.isNotEmpty()) {
+                sysexAccumulator.add(b)
+                if (u == 0xF7) {
+                    val candidate = sysexAccumulator.toByteArray()
+                    sysexAccumulator.clear()
+                    Jp8ProtocolCodec.decodeTeensySysEx(candidate)?.let { decoded ->
+                        mainHandler.post { onTeensySysExReceived(decoded) }
+                    }
+                } else if (sysexAccumulator.size > 32) {
+                    sysexAccumulator.clear()
+                }
+            }
+        }
     }
 
     private fun openExternalControllerDevice(info: MidiDeviceInfo) {
@@ -134,7 +157,7 @@ class Jp8UsbMidiRouterEngine(
                             } catch (_: Exception) {}
                         }
 
-                        // 2. Decodifica para atualizar a tela gráfica 320x240 em tempo real
+                        // 2. Decodifica para atualizar a tela gráfica 320x240 e o Synth Nativo Android em tempo real
                         if (count >= 3) {
                             val b0 = msg[offset].toInt() and 0xFF
                             val b1 = msg[offset + 1].toInt() and 0x7F

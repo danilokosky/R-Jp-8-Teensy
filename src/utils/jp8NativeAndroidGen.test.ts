@@ -51,7 +51,20 @@ test('generateNativeAndroidProjectFiles produces a 100% Native Kotlin + Jetpack 
   assert.ok(canvasKt.includes('androidx.compose.foundation.Canvas'));
   assert.ok(audioKt.includes('android.media.AudioRecord'));
   assert.ok(audioKt.includes('AudioDeviceInfo.TYPE_USB_DEVICE'));
+  assert.ok(
+    audioKt.includes('AudioDeviceInfo.TYPE_BUILTIN_SPEAKER'),
+    'Must explicitly route AudioTrack to phone built-in speaker so Android OTG does not route audio back into Teensy USB sink'
+  );
+  assert.ok(
+    audioKt.includes('findPhoneSpeakerOrHeadphoneOutput'),
+    'Must include explicit phone speaker/headphone selector that excludes TYPE_USB_DEVICE'
+  );
+  assert.ok(
+    audioKt.includes('AudioMonitorMode'),
+    'Must support Hybrid Auto (USB PCM + 8-Voice Native Kotlin Synth) mode'
+  );
   assert.ok(midiKt.includes('android.media.midi.MidiManager'));
+  assert.ok(midiKt.includes('sysexAccumulator'), 'Must reassemble fragmented USB MIDI SysEx packets');
   assert.ok(!mainKt.includes('android.webkit.WebView'));
   assert.ok(!canvasKt.includes('android.webkit.WebView'));
 });

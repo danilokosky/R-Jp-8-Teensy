@@ -16,6 +16,7 @@ import { JP8SchematicExplorer } from './components/JP8SchematicExplorer';
 import { JP8SynthConsole } from './components/JP8SynthConsole';
 import { Teensy41PortingStudio } from './components/Teensy41PortingStudio';
 import { JP8AndroidUsbWorkstation } from './components/JP8AndroidUsbWorkstation';
+import { JP8TftReportAndDacDiagnostics } from './components/JP8TftReportAndDacDiagnostics';
 
 export default function App() {
   const [activePatch, setActivePatch] = useState<JP8Patch>(JP8_FACTORY_PATCHES[0]);
@@ -80,6 +81,12 @@ export default function App() {
           className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400"
         >
           <a
+            href="#laudo-tft-dac"
+            className="text-amber-400 hover:text-amber-300 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 font-semibold"
+          >
+            Laudo TFT &amp; Revisão DAC
+          </a>
+          <a
             href="#android-usb-app"
             className="text-cyan-300 hover:text-cyan-200 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 font-semibold"
           >
@@ -135,6 +142,9 @@ export default function App() {
 
       {/* Main Content Container */}
       <main id="top" className="flex-1 max-w-[1380px] w-full mx-auto px-6 py-8 space-y-12">
+        {/* NEW Section: Official Technical Report on TFT ILI9341 Stabilization & Pin-by-Pin GY-PCM5102A DAC + Android OTG Audio Audit */}
+        <JP8TftReportAndDacDiagnostics />
+
         {/* Hero Technical Overview Banner */}
         <section className="bg-slate-900/80 border border-slate-800 rounded-lg p-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
