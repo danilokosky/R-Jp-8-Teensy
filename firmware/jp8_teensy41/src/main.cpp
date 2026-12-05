@@ -819,6 +819,39 @@ void executeSurfaceAction(jp8::SurfaceAction act) {
 //        * R4 = Pad 16 (CC 43) [1º Base Direita]
 //        * R5 = Pad 15 (CC 42) [2º Base Direita]
 //        * R6 = Pad 14 (CC 41) [3º Base Direita]
+// Telemetria USB MIDI SysEx (F0 7D 4A 50 38 01 ... F7) para sincronizar a Tela Gráfica 1:1 no App Android
+void sendUsbWorkstationTelemetry() {
+  const JP8Parameters p = jp8Synth.getParameters();
+  const uint8_t vMask = jp8Synth.activeVoiceMask();
+  const uint8_t cut7  = static_cast<uint8_t>(std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.3f * 127.0f, 0.0f, 127.0f));
+  const uint8_t res7  = static_cast<uint8_t>(std::clamp(p.vcfResonance * 12.7f, 0.0f, 127.0f));
+  const uint8_t env7  = static_cast<uint8_t>(std::clamp(p.vcfEnvMod * 12.7f, 0.0f, 127.0f));
+  const uint8_t mix7  = static_cast<uint8_t>(std::clamp(p.sourceMix * 127.0f, 0.0f, 127.0f));
+  const uint8_t xmod7 = static_cast<uint8_t>(std::clamp(p.crossModDepth * 12.7f, 0.0f, 127.0f));
+  const uint8_t cpu7  = static_cast<uint8_t>(std::clamp(AudioProcessorUsage(), 0.0f, 127.0f));
+  uint8_t flags7 = 0;
+  if (surface.isFineMode())      flags7 |= (1u << 0);
+  if (surface.isEditingEnv2())   flags7 |= (1u << 1);
+  if (surface.isCompareActive()) flags7 |= (1u << 2);
+  if (p.hardSync)                flags7 |= (1u << 3);
+  if (p.vcfSlopeDb == 24)        flags7 |= (1u << 4);
+  if (sdReady)                   flags7 |= (1u << 5);
+
+  const uint8_t sysex[20] = {
+    0xF0, 0x7D, 0x4A, 0x50, 0x38, 0x01,
+    static_cast<uint8_t>(static_cast<uint8_t>(surface.activePage()) & 0x7Fu),
+    static_cast<uint8_t>(surface.selectedParamIndex() & 0x7Fu),
+    static_cast<uint8_t>(surface.currentSlot() & 0x3Fu),
+    static_cast<uint8_t>(flags7 & 0x7Fu),
+    static_cast<uint8_t>(vMask & 0x0Fu),
+    static_cast<uint8_t>((vMask >> 4) & 0x0Fu),
+    static_cast<uint8_t>(lastMidiNote & 0x7Fu),
+    cpu7, cut7, res7, env7, mix7, xmod7,
+    0xF7
+  };
+  usbMIDI.sendSysEx(sizeof(sysex), sysex, true);
+}
+
 void handleLaunchkeyPadMatrix(uint8_t code36To51) {
   switch (code36To51) {
     // --- 6 Pads da Esquerda (Esquerda -> Direita: 3 Topo + 3 Base): Seleção das 6 Telas ---
@@ -877,7 +910,7 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
       else if (code36To51 == 42) rightIdx = 5; // Pad 15
       else if (code36To51 == 41) rightIdx = 6; // Pad 14
 
-      if (surface.activePage() == jp8::JP8Page::SYS && rightIdx == 3) {
+      if (surface.activePage() == jp8::JP8Page::SYS && rightIdx == 4) {
         jp8Synth.allNotesOff();
       }
       bool paramsChanged = false;
@@ -930,39 +963,6 @@ void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
   trsMidiPacketCount++;
   jp8Synth.noteOff(note);
   uiDirty = true;
-}
-
-// Telemetria USB MIDI SysEx (F0 7D 4A 50 38 01 ... F7) para sincronizar a Tela Gráfica 1:1 no App Android
-void sendUsbWorkstationTelemetry() {
-  const JP8Parameters p = jp8Synth.getParameters();
-  const uint8_t vMask = jp8Synth.activeVoiceMask();
-  const uint8_t cut7  = static_cast<uint8_t>(std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.3f * 127.0f, 0.0f, 127.0f));
-  const uint8_t res7  = static_cast<uint8_t>(std::clamp(p.vcfResonance * 12.7f, 0.0f, 127.0f));
-  const uint8_t env7  = static_cast<uint8_t>(std::clamp(p.vcfEnvMod * 12.7f, 0.0f, 127.0f));
-  const uint8_t mix7  = static_cast<uint8_t>(std::clamp(p.sourceMix * 127.0f, 0.0f, 127.0f));
-  const uint8_t xmod7 = static_cast<uint8_t>(std::clamp(p.crossModDepth * 12.7f, 0.0f, 127.0f));
-  const uint8_t cpu7  = static_cast<uint8_t>(std::clamp(AudioProcessorUsage(), 0.0f, 127.0f));
-  uint8_t flags7 = 0;
-  if (surface.isFineMode())      flags7 |= (1u << 0);
-  if (surface.isEditingEnv2())   flags7 |= (1u << 1);
-  if (surface.isCompareActive()) flags7 |= (1u << 2);
-  if (p.hardSync)                flags7 |= (1u << 3);
-  if (p.vcfSlopeDb == 24)        flags7 |= (1u << 4);
-  if (sdReady)                   flags7 |= (1u << 5);
-
-  const uint8_t sysex[20] = {
-    0xF0, 0x7D, 0x4A, 0x50, 0x38, 0x01,
-    static_cast<uint8_t>(static_cast<uint8_t>(surface.activePage()) & 0x7Fu),
-    static_cast<uint8_t>(surface.selectedParamIndex() & 0x7Fu),
-    static_cast<uint8_t>(surface.currentSlot() & 0x3Fu),
-    static_cast<uint8_t>(flags7 & 0x7Fu),
-    static_cast<uint8_t>(vMask & 0x0Fu),
-    static_cast<uint8_t>((vMask >> 4) & 0x0Fu),
-    static_cast<uint8_t>(lastMidiNote & 0x7Fu),
-    cpu7, cut7, res7, env7, mix7, xmod7,
-    0xF7
-  };
-  usbMIDI.sendSysEx(sizeof(sysex), sysex, true);
 }
 
 void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
