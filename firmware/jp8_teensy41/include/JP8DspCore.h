@@ -256,7 +256,8 @@ public:
       case 5: // Portamento Time
         params_.portamentoSec = norm * 1.5f;
         break;
-      case 7: // Master VCA Volume
+      case 7:  // Master VCA Volume (Standard MIDI)
+      case 79: // Launchkey MK4 Fader 9 (Volume Geral)
         params_.vcaLevel = norm;
         break;
       case 21: // Launchkey Encoder 1 -> VCF Cutoff

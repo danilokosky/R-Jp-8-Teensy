@@ -1283,80 +1283,56 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             </div>
           </div>
 
-          {/* MAPEAMENTO COMPLETO NOVATION LAUNCHKEY MK4 -> ROLAND JUPITER-8 */}
+          {/* MAPEAMENTO CONTEXTUAL POR PÁGINA NOVATION LAUNCHKEY MK4 -> ROLAND JUPITER-8 */}
           <div className="bg-zinc-900/95 border-2 border-orange-500/50 rounded-xl p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
               <div>
                 <div className="flex items-center gap-2">
                   <Sliders className="w-4 h-4 text-orange-400" />
                   <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-orange-400">
-                    MAPA DE CONTROLE FÍSICO COMPLETO — NOVATION LAUNCHKEY MK4 (TRS MIDI OUT 31.250 BPS)
+                    MAPA CONTEXTUAL POR PÁGINA — NOVATION LAUNCHKEY MK4 (LAYOUT CUSTOM COMPONENTS)
                   </span>
                 </div>
                 <h3 className="text-base font-bold text-white mt-1">
-                  O que cada Knob, Fader, Pad RGB e Botão da Launchkey MK4 controla no Roland Jupiter-8 e na Tela TFT
+                  Matriz de 16 Pads (6 Telas Esquerda + 4 Reservados Meio + 6 Botões Direita), 8 Knobs por Tela (CC 21..28) e Fader 9 Volume Geral (CC 79)
                 </h3>
               </div>
               <span className="text-xs font-mono px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
-                Auto-Switch de Abas na Tela TFT Ativo!
+                Cada Tela Tem Seu Próprio Mapa!
               </span>
             </div>
 
-            {/* 1. OS 8 ENCODERS / KNOBS SUPERIORES (CC 21..28) */}
-            <div className="space-y-2">
-              <div className="text-xs font-mono font-bold text-amber-300 uppercase">
-                1. Os 8 Knobs Superiores (Encoders 1 a 8 — Padrão CC 21 a CC 28) &rarr; Trocam automaticamente para a aba correspondente na tela TFT!
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-                {[
-                  { knob: 'KNOB 1', cc: 'CC 21 / 74', param: 'VCF Cutoff', range: '30 Hz .. 18 kHz', page: 'ABA VCF' },
-                  { knob: 'KNOB 2', cc: 'CC 22 / 71', param: 'VCF Resonance', range: '0.0 .. 10.0 (Auto-Osc)', page: 'ABA VCF' },
-                  { knob: 'KNOB 3', cc: 'CC 23', param: 'VCF Env Mod', range: 'Profundidade ENV -> Filtro', page: 'ABA VCF' },
-                  { knob: 'KNOB 4', cc: 'CC 24', param: 'VCO Cross-Mod', range: 'X-MOD FM VCO2 -> VCO1', page: 'ABA VCO' },
-                  { knob: 'KNOB 5', cc: 'CC 25', param: 'VCO-2 Detune', range: '-50 .. +50 cents', page: 'ABA VCO' },
-                  { knob: 'KNOB 6', cc: 'CC 26', param: 'VCO-1 Pulse Width', range: 'Largura PWM 5% .. 95%', page: 'ABA VCO' },
-                  { knob: 'KNOB 7', cc: 'CC 27', param: 'HPF Cutoff', range: 'Filtro Passa-Altas 20..1.5kHz', page: 'ABA VCF' },
-                  { knob: 'KNOB 8', cc: 'CC 28', param: 'LFO Rate', range: 'Velocidade LFO 0.1..30 Hz', page: 'ABA MOD' },
-                ].map((k) => (
-                  <div key={k.knob} className="bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-mono font-bold text-orange-400">{k.knob}</span>
-                      <span className="text-[10px] font-mono text-zinc-400">{k.cc}</span>
-                    </div>
-                    <div className="text-xs font-bold text-white">{k.param}</div>
-                    <div className="text-[10px] text-zinc-400 leading-tight">{k.range}</div>
-                    <div className="text-[10px] font-mono text-cyan-400 font-bold pt-0.5">{k.page}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* 2. OS 16 DRUM PADS RGB (CANAL 10, NOTAS 36..51) */}
+            {/* 1. MATRIZ DE 16 PADS (6 ESQUERDA + 4 MEIO + 6 DIREITA) */}
             <div className="space-y-2">
               <div className="text-xs font-mono font-bold text-cyan-300 uppercase">
-                2. Os 16 Drum Pads RGB (Canal 10, Notas 36 a 51) &rarr; Central de Presets, Funções Analógicas &amp; Navegação Direta pelas 6 Abas da Tela TFT
+                1. Matriz de 16 Pads (Topo CC 44..51 / Base CC 36..43) &rarr; 6 Esquerda (Telas) + 4 Meio (Livres) + 6 Direita (Botões da Página da Direita p/ Esquerda)
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
                 {[
-                  { pad: 'PAD 1 (N36)', title: 'Preset A1', desc: 'Imperial Jupiter Brass', color: 'border-orange-500/50 text-orange-300' },
-                  { pad: 'PAD 2 (N37)', title: 'Preset A2', desc: 'Hard-Sync Lead', color: 'border-orange-500/50 text-orange-300' },
-                  { pad: 'PAD 3 (N38)', title: 'Preset A3', desc: 'Blade Runner CS/JP Pad', color: 'border-orange-500/50 text-orange-300' },
-                  { pad: 'PAD 4 (N39)', title: 'Preset A4', desc: 'Arpeggio Pluck Bass', color: 'border-orange-500/50 text-orange-300' },
-                  { pad: 'PAD 5 (N40)', title: 'Preset A5', desc: 'Cross-Mod Metallic Bell', color: 'border-orange-500/50 text-orange-300' },
-                  { pad: 'PAD 6 (N41)', title: 'Hard Sync', desc: 'Liga/Desliga VCO-2 Sync', color: 'border-amber-500/50 text-amber-300' },
-                  { pad: 'PAD 7 (N42)', title: '-24dB / -12dB', desc: 'Inclinação Filtro IR3109', color: 'border-amber-500/50 text-amber-300' },
-                  { pad: 'PAD 8 (N43)', title: 'COMPU-TUNE', desc: 'Calibra as 8 Vozes (14-Bit)', color: 'border-emerald-500/50 text-emerald-300' },
-                  { pad: 'PAD 9 (N44)', title: 'Aba 1: VCO', desc: 'Abre VCO / Cicla Onda VCO1', color: 'border-cyan-500/50 text-cyan-300' },
-                  { pad: 'PAD 10 (N45)', title: 'Aba 2: VCF', desc: 'Abre Gráfico Bode IR3109', color: 'border-cyan-500/50 text-cyan-300' },
-                  { pad: 'PAD 11 (N46)', title: 'Aba 3: ENV', desc: 'Abre ADSR / Alterna ENV 1-2', color: 'border-cyan-500/50 text-cyan-300' },
-                  { pad: 'PAD 12 (N47)', title: 'Aba 4: MOD', desc: 'Abre MOD / Cicla Key Mode', color: 'border-cyan-500/50 text-cyan-300' },
-                  { pad: 'PAD 13 (N48)', title: 'Aba 5: PATCH', desc: 'Abre Matriz 64 Slots SD', color: 'border-cyan-500/50 text-cyan-300' },
-                  { pad: 'PAD 14 (N49)', title: 'Aba 6: SYS', desc: 'Abre Telemetria DSP/Vozes', color: 'border-cyan-500/50 text-cyan-300' },
-                  { pad: 'PAD 15 (N50)', title: 'UNISON 8-Vozes', desc: 'Alterna Unison Detune / Poly', color: 'border-purple-500/50 text-purple-300' },
-                  { pad: 'PAD 16 (N51)', title: 'SAVE TO SD', desc: 'Salva Patch no Cartão SD', color: 'border-red-500/50 text-red-300' },
+                  // Fileira Superior (Pads 1..8 = CC 44..51)
+                  { pad: 'PAD 1 (CC 44)', zone: 'TELA 1 (ESQ)', title: 'TELA VCO', desc: 'Ativa Página 1: Osciladores VCO-1 & VCO-2', color: 'border-cyan-500/60 bg-cyan-950/20 text-cyan-300' },
+                  { pad: 'PAD 2 (CC 45)', zone: 'TELA 2 (ESQ)', title: 'TELA VCF', desc: 'Ativa Página 2: Filtro IR3109 & HPF', color: 'border-cyan-500/60 bg-cyan-950/20 text-cyan-300' },
+                  { pad: 'PAD 3 (CC 46)', zone: 'TELA 3 (ESQ)', title: 'TELA ENV', desc: 'Ativa Página 3: Envelopes ADSR 1 & 2', color: 'border-cyan-500/60 bg-cyan-950/20 text-cyan-300' },
+                  { pad: 'PAD 4 (CC 47)', zone: 'MEIO LIVRE 1', title: 'RESERVADO', desc: 'Livre no centro (topo) para expansão futura', color: 'border-zinc-700 bg-zinc-950/60 text-zinc-500' },
+                  { pad: 'PAD 5 (CC 48)', zone: 'MEIO LIVRE 2', title: 'RESERVADO', desc: 'Livre no centro (topo) para expansão futura', color: 'border-zinc-700 bg-zinc-950/60 text-zinc-500' },
+                  { pad: 'PAD 6 (CC 49)', zone: 'AÇÃO R3 (DIR→ESQ)', title: 'BOTÃO PÁG R3', desc: '3º Botão da Direita p/ Esquerda (Topo)', color: 'border-amber-500/60 bg-amber-950/20 text-amber-300' },
+                  { pad: 'PAD 7 (CC 50)', zone: 'AÇÃO R2 (DIR→ESQ)', title: 'BOTÃO PÁG R2', desc: '2º Botão da Direita p/ Esquerda (Topo)', color: 'border-amber-500/60 bg-amber-950/20 text-amber-300' },
+                  { pad: 'PAD 8 (CC 51)', zone: 'AÇÃO R1 (DIR→ESQ)', title: 'BOTÃO PÁG R1', desc: '1º Botão Extremo Direito Superior', color: 'border-orange-500/70 bg-orange-950/25 text-orange-300' },
+                  // Fileira Inferior (Pads 9..16 = CC 36..43)
+                  { pad: 'PAD 9 (CC 36)', zone: 'TELA 4 (ESQ)', title: 'TELA MOD', desc: 'Ativa Página 4: LFO, Unison & Key Mode', color: 'border-cyan-500/60 bg-cyan-950/20 text-cyan-300' },
+                  { pad: 'PAD 10 (CC 37)', zone: 'TELA 5 (ESQ)', title: 'TELA PATCH', desc: 'Ativa Página 5: 64 Presets & MicroSD', color: 'border-cyan-500/60 bg-cyan-950/20 text-cyan-300' },
+                  { pad: 'PAD 11 (CC 38)', zone: 'TELA 6 (ESQ)', title: 'TELA SYS', desc: 'Ativa Página 6: Compu-Tune & Sistema', color: 'border-cyan-500/60 bg-cyan-950/20 text-cyan-300' },
+                  { pad: 'PAD 12 (CC 39)', zone: 'MEIO LIVRE 3', title: 'RESERVADO', desc: 'Livre no centro (base) para expansão futura', color: 'border-zinc-700 bg-zinc-950/60 text-zinc-500' },
+                  { pad: 'PAD 13 (CC 40)', zone: 'MEIO LIVRE 4', title: 'RESERVADO', desc: 'Livre no centro (base) para expansão futura', color: 'border-zinc-700 bg-zinc-950/60 text-zinc-500' },
+                  { pad: 'PAD 14 (CC 41)', zone: 'AÇÃO R6 (DIR→ESQ)', title: 'BOTÃO PÁG R6', desc: '3º Botão da Direita p/ Esquerda (Base)', color: 'border-amber-500/60 bg-amber-950/20 text-amber-300' },
+                  { pad: 'PAD 15 (CC 42)', zone: 'AÇÃO R5 (DIR→ESQ)', title: 'BOTÃO PÁG R5', desc: '2º Botão da Direita p/ Esquerda (Base)', color: 'border-amber-500/60 bg-amber-950/20 text-amber-300' },
+                  { pad: 'PAD 16 (CC 43)', zone: 'AÇÃO R4 (DIR→ESQ)', title: 'BOTÃO PÁG R4', desc: '1º Botão Extremo Direito Inferior', color: 'border-orange-500/70 bg-orange-950/25 text-orange-300' },
                 ].map((p) => (
-                  <div key={p.pad} className={`bg-zinc-950 border ${p.color} rounded-lg p-2.5 space-y-1`}>
-                    <div className="text-[10px] font-mono font-bold">{p.pad}</div>
+                  <div key={p.pad} className={`border ${p.color} rounded-lg p-2.5 space-y-1`}>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-mono font-bold">{p.pad}</span>
+                      <span className="text-[9px] font-mono opacity-80">{p.zone}</span>
+                    </div>
                     <div className="text-xs font-bold text-white">{p.title}</div>
                     <div className="text-[10px] text-zinc-400 leading-tight">{p.desc}</div>
                   </div>
@@ -1364,51 +1340,183 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
               </div>
             </div>
 
-            {/* 3. OS 9 FADERS (CC 53..61) + 9 BOTÕES DE FADER (CC 37..45) + BOTÕES DE TRANSPORTE (CC 102..117) */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3.5 space-y-2">
+            {/* 2. MAPA CONTEXTUAL DE CADA UMA DAS 6 TELAS (KNOBS 1..8 + PADS DIREITOS R1..R6) */}
+            <div className="space-y-3">
+              <div className="text-xs font-mono font-bold text-amber-300 uppercase">
+                2. Mapa Contextual por Tela: O que os 8 Knobs (CC 21 a CC 28) e os 6 Pads da Direita (R1 a R6) fazem em cada Página
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {[
+                  {
+                    screen: 'TELA 1: VCO (Ativada pelo Pad 1 / CC 44)',
+                    badge: 'OSCILADORES DUAL VCO',
+                    border: 'border-orange-500/40',
+                    knobs: [
+                      'K1 (CC 21): VCO-1 Wave (SAW/PULSE/SQR/TRI/NOISE)',
+                      'K2 (CC 22): VCO-1 Range (16\' / 8\' / 4\' / 2\')',
+                      'K3 (CC 23): VCO-1 Pulse Width (PWM 5%..95%)',
+                      'K4 (CC 24): X-MOD Depth (Cross-Mod VCO2 → VCO1)',
+                      'K5 (CC 25): VCO-2 Wave (SAW/PULSE/SQR/TRI/NOISE)',
+                      'K6 (CC 26): VCO-2 Range (16\' / 8\' / 4\' / 2\')',
+                      'K7 (CC 27): VCO-2 Fine Detune (-50..+50 cents)',
+                      'K8 (CC 28): Source Mix Balanço VCO-1 / VCO-2',
+                    ],
+                    rightPads: [
+                      'R1 (Pad 8 / CC 51): Liga/Desliga HARD SYNC (VCO2 → VCO1)',
+                      'R2 (Pad 7 / CC 50): Cicla Onda VCO-1',
+                      'R3 (Pad 6 / CC 49): Cicla Onda VCO-2',
+                      'R4 (Pad 16 / CC 43): Liga/Desliga VCO-2 Low Freq (LFO Mode)',
+                      'R5 (Pad 15 / CC 42): Zera Detune VCO-2 (0.0 cents)',
+                      'R6 (Pad 14 / CC 41): Centraliza Source Mix 50% / 50%',
+                    ],
+                  },
+                  {
+                    screen: 'TELA 2: VCF (Ativada pelo Pad 2 / CC 45)',
+                    badge: 'FILTRO ROLAND IR3109 + HPF',
+                    border: 'border-cyan-500/40',
+                    knobs: [
+                      'K1 (CC 21): IR3109 VCF Cutoff (20 Hz .. 20 kHz)',
+                      'K2 (CC 22): VCF Resonance (0.0 .. 10.0 Auto-Osc)',
+                      'K3 (CC 23): VCF Env Mod Depth (0% .. 100%)',
+                      'K4 (CC 24): HPF Cutoff Passa-Altas (20 .. 2000 Hz)',
+                      'K5 (CC 25): Slope Filtro (-24 dB/oct ↔ -12 dB/oct)',
+                      'K6 (CC 26): Env Polarity (Normal + ↔ Inverted -)',
+                      'K7 (CC 27): Env Source (ENV-1 ↔ ENV-2)',
+                      'K8 (CC 28): VCF Key Follow (0% .. 100%)',
+                    ],
+                    rightPads: [
+                      'R1 (Pad 8 / CC 51): Alterna Slope -24 dB (4-Pole) ↔ -12 dB (2-Pole)',
+                      'R2 (Pad 7 / CC 50): Inverte Polaridade do Envelope no Filtro (+ / -)',
+                      'R3 (Pad 6 / CC 49): Alterna Fonte do Envelope (ENV-1 ↔ ENV-2)',
+                      'R4..R6 (CC 43..41): Reservados (Sem Ação nesta tela)',
+                    ],
+                  },
+                  {
+                    screen: 'TELA 3: ENV (Ativada pelo Pad 3 / CC 46)',
+                    badge: 'DUAL ADSR (ENV-1 & ENV-2)',
+                    border: 'border-emerald-500/40',
+                    knobs: [
+                      'K1 (CC 21): Attack do Envelope Ativo (1 ms .. 5 s)',
+                      'K2 (CC 22): Decay do Envelope Ativo (5 ms .. 8 s)',
+                      'K3 (CC 23): Sustain do Envelope Ativo (0% .. 100%)',
+                      'K4 (CC 24): Release do Envelope Ativo (5 ms .. 10 s)',
+                      'K5 (CC 25): VCF Key Follow (0% .. 100%)',
+                      'K6 (CC 26): Source Mix VCO-1 / VCO-2',
+                      'K7 (CC 27): ENV-1 Attack Direto (Acesso Rápido)',
+                      'K8 (CC 28): ENV-2 Release Direto (Acesso Rápido)',
+                    ],
+                    rightPads: [
+                      'R1 (Pad 8 / CC 51): Alterna Edição entre ENV-1 (VCF/Pitch) ↔ ENV-2 (VCA)',
+                      'R2 (Pad 7 / CC 50): Seleciona Direto ENV-1',
+                      'R3 (Pad 6 / CC 49): Seleciona Direto ENV-2',
+                      'R4 (Pad 16 / CC 43): Carrega Curva Fast Brass Punch ADSR',
+                      'R5 (Pad 15 / CC 42): Carrega Curva Blade Runner Slow Pad ADSR',
+                      'R6 (Pad 14 / CC 41): Carrega Curva Percussive Pluck ADSR',
+                    ],
+                  },
+                  {
+                    screen: 'TELA 4: MOD (Ativada pelo Pad 9 / CC 36)',
+                    badge: 'LFO, VOICING & UNISON',
+                    border: 'border-purple-500/40',
+                    knobs: [
+                      'K1 (CC 21): LFO Waveform (SIN / TRI / SAW / SQR / S&H)',
+                      'K2 (CC 22): LFO Rate (0.1 Hz .. 30 Hz)',
+                      'K3 (CC 23): LFO Delay Time (0.0 s .. 3.0 s)',
+                      'K4 (CC 24): VCF LFO Mod Depth',
+                      'K5 (CC 25): Key Assign Mode (POLY-1 / POLY-2 / UNISON / SOLO)',
+                      'K6 (CC 26): Unison Detune Spread (0 .. 50 cents)',
+                      'K7 (CC 27): Portamento Glide Time (0.0 s .. 2.0 s)',
+                      'K8 (CC 28): Pitch Bend Range (0 .. 12 semitons)',
+                    ],
+                    rightPads: [
+                      'R1 (Pad 8 / CC 51): Cicla Modo de Voz (POLY-1 → POLY-2 → UNISON → SOLO)',
+                      'R2 (Pad 7 / CC 50): Cicla Onda do LFO (SIN → TRI → SAW → SQR → S&H)',
+                      'R3 (Pad 6 / CC 49): Liga/Desliga UNISON 8-VOZES instantâneo',
+                      'R4 (Pad 16 / CC 43): Liga/Desliga Portamento Glide',
+                      'R5..R6 (CC 42..41): Reservados',
+                    ],
+                  },
+                  {
+                    screen: 'TELA 5: PATCH (Ativada pelo Pad 10 / CC 37)',
+                    badge: '64 SLOTS A1..H8 & MICROSD',
+                    border: 'border-amber-500/40',
+                    knobs: [
+                      'K1 (CC 21): Navega nos 64 Slots Completos (A1 .. H8)',
+                      'K2 (CC 22): Seleciona Banco A .. H',
+                      'K3 (CC 23): Seleciona Patch 1 .. 8 dentro do Banco',
+                      'K4..K8 (CC 24..28): Sem efeito para evitar alterar o timbre ao navegar',
+                    ],
+                    rightPads: [
+                      'R1 (Pad 8 / CC 51): SAVE PATCH TO MICROSD (Grava Timbre no Cartão SD)',
+                      'R2 (Pad 7 / CC 50): Alterna Modo COMPARE (Timbre Editado ↔ Original)',
+                      'R3 (Pad 6 / CC 49): Preset Anterior (SLOT - 1)',
+                      'R4 (Pad 16 / CC 43): Próximo Preset (SLOT + 1)',
+                      'R5 (Pad 15 / CC 42): Carrega A1 Imperial Jupiter Brass',
+                      'R6 (Pad 14 / CC 41): Carrega A3 Blade Runner CS/JP Pad',
+                    ],
+                  },
+                  {
+                    screen: 'TELA 6: SYS (Ativada pelo Pad 11 / CC 38)',
+                    badge: 'COMPU-TUNE 14-BIT & SISTEMA',
+                    border: 'border-red-500/40',
+                    knobs: [
+                      'K1 (CC 21): Modo Fader (CATCH Anti-Salto ↔ JUMP Direto)',
+                      'K2 (CC 22): Canal MIDI Rx (OMNI / Ch 1..16)',
+                      'K3 (CC 23): Volume Geral Master VCA (0% .. 100%)',
+                      'K4 (CC 24): Passo Encoder (COARSE Grosso ↔ FINE Fino)',
+                    ],
+                    rightPads: [
+                      'R1 (Pad 8 / CC 51): Dispara Calibração Automática COMPU-TUNE 14-Bit',
+                      'R2 (Pad 7 / CC 50): Alterna Modo Fader CATCH ↔ JUMP',
+                      'R3 (Pad 6 / CC 49): Alterna Resolução FINE ↔ COARSE',
+                      'R4 (Pad 16 / CC 43): MIDI PANIC (All Notes Off nas 8 Vozes)',
+                      'R5..R6 (CC 42..41): Reservados',
+                    ],
+                  },
+                ].map((m) => (
+                  <div key={m.screen} className={`bg-zinc-950 border ${m.border} rounded-lg p-3.5 space-y-2.5`}>
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+                      <span className="text-xs font-mono font-bold text-white">{m.screen}</span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 text-orange-300 border border-zinc-700">
+                        {m.badge}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] font-mono">
+                      <div>
+                        <div className="text-amber-300 font-bold mb-1">8 Knobs (CC 21..28):</div>
+                        <ul className="space-y-0.5 text-zinc-300">
+                          {m.knobs.map((k) => (
+                            <li key={k}>• {k}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="text-cyan-300 font-bold mb-1">6 Pads Direita (R1..R6):</div>
+                        <ul className="space-y-0.5 text-zinc-300">
+                          {m.rightPads.map((r) => (
+                            <li key={r}>• {r}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. FADERS GLOBAIS (FADER 9 CC 79 = VOLUME GERAL) */}
+            <div className="bg-zinc-950 border border-emerald-500/40 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
                 <div className="text-xs font-mono font-bold text-emerald-400 uppercase">
-                  3. Os 9 Faders Deslizantes (CC 53 a CC 61)
+                  3. Fader 9 (CC 79) = Volume Geral Global (Master VCA Level) &bull; Faders 1..8 (CC 71..78) &amp; Botões (CC 11..19) Reservados
                 </div>
-                <ul className="text-xs text-zinc-300 space-y-1 font-mono">
-                  <li>• <strong>Fader 1..4 (CC 53..56):</strong> ENV-1 Attack, Decay, Sustain, Release (Filtro/Pitch)</li>
-                  <li>• <strong>Fader 5..8 (CC 57..60):</strong> ENV-2 Attack, Decay, Sustain, Release (VCA Amp)</li>
-                  <li>• <strong>Fader 9 Master (CC 61):</strong> Source Mix Balanço VCO-1 / VCO-2</li>
-                  <li>• <strong>Mod Wheel (CC 1) + Pitch Wheel:</strong> Vibrato LFO Depth &amp; Pitch Bend</li>
-                </ul>
+                <p className="text-xs text-zinc-300 font-mono">
+                  O <strong>Fader 9 (CC 79)</strong> controla o <strong>Volume Geral (Master VCA 0%..100%)</strong> em qualquer tela sem trocar de página. Os <strong>Faders 1 a 8 (CC 71..78)</strong> e os <strong>9 Botões abaixo dos Faders (CC 11..19)</strong> estão livres e reservados para os mapeamentos globais que faremos na próxima etapa.
+                </p>
               </div>
-
-              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3.5 space-y-2">
-                <div className="text-xs font-mono font-bold text-orange-400 uppercase">
-                  4. Os 9 Botões Abaixo dos Faders (CC 37 a CC 45)
-                </div>
-                <ul className="text-xs text-zinc-300 space-y-1 font-mono">
-                  <li>• <strong>Botão F1 (CC 37):</strong> Cicla Onda VCO-1 (SAW/PULSE/SQR/TRI/NOISE)</li>
-                  <li>• <strong>Botão F2 (CC 38):</strong> Cicla Onda VCO-2 (SAW/PULSE/SQR/TRI/NOISE)</li>
-                  <li>• <strong>Botão F3 (CC 39):</strong> Liga/Desliga Hard Sync (VCO-2 &rarr; VCO-1)</li>
-                  <li>• <strong>Botão F4 (CC 40):</strong> Alterna Filtro IR3109 (-24 dB &harr; -12 dB)</li>
-                  <li>• <strong>Botão F5 (CC 41):</strong> Alterna Edição ENV-1 &harr; ENV-2</li>
-                  <li>• <strong>Botão F6 (CC 42):</strong> Cicla Modo POLY-1 / POLY-2 / UNISON / SOLO</li>
-                  <li>• <strong>Botão F7 (CC 43):</strong> Liga/Desliga Modo COMPARE</li>
-                  <li>• <strong>Botão F8 (CC 44):</strong> Dispara Calibração COMPU-TUNE 14-Bit</li>
-                  <li>• <strong>Botão F9 (CC 45):</strong> Salva Patch no Cartão MicroSD</li>
-                </ul>
-              </div>
-
-              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3.5 space-y-2">
-                <div className="text-xs font-mono font-bold text-cyan-400 uppercase">
-                  5. Botões de Navegação e Transporte (CC 102 a CC 117)
-                </div>
-                <ul className="text-xs text-zinc-300 space-y-1 font-mono">
-                  <li>• <strong>Track &lt; / Track &gt; (CC 102 / 103):</strong> Navega entre as 6 Abas da Tela TFT (`VCO..SYS`)</li>
-                  <li>• <strong>Scene &uarr; / Scene &darr; (CC 104 / 105):</strong> Seleciona Parâmetro Anterior / Próximo no `ENC 1`</li>
-                  <li>• <strong>Patch &uarr; / Patch &darr; (CC 106 / 107):</strong> Carrega Preset Anterior / Próximo (`A1..H8`)</li>
-                  <li>• <strong>Loop (CC 114):</strong> Alterna Ajuste Fino (`FINE`) / Grosso (`COARSE`) no `ENC 2`</li>
-                  <li>• <strong>Play (CC 115):</strong> Toca Acorde Teste Jupiter-8</li>
-                  <li>• <strong>Stop (CC 116):</strong> Panic / All Notes Off</li>
-                  <li>• <strong>Record (CC 117):</strong> Salva Preset Atual no MicroSD</li>
-                </ul>
-              </div>
+              <span className="text-xs font-mono px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/40 font-bold">
+                Fader 9 (CC 79) = Master Volume
+              </span>
             </div>
           </div>
         </div>

@@ -799,27 +799,97 @@ void executeSurfaceAction(jp8::SurfaceAction act) {
   }
 }
 
-// Troca contextual automática de página quando um CC MIDI do Launchkey MK4 é movido!
-void autoSwitchContextualPageForCC(uint8_t cc) {
-  switch (cc) {
-    case 21: case 22: case 23: case 27: case 40: case 71: case 74: case 81:
-      surface.selectPage(jp8::JP8Page::VCF);
-      break;
-    case 24: case 25: case 26: case 37: case 38: case 39: case 61: case 80:
+// --- Matriz Contextual de 16 Pads do Novation Launchkey MK4 (6 + 4 + 6 = 16 Pads) ---
+// Top Row (Esquerda -> Direita):    Pad 1..8   = CC 44..51 (ou Notas 44..51 no Canal 10)
+// Bottom Row (Esquerda -> Direita): Pad 9..16  = CC 36..43 (ou Notas 36..43 no Canal 10)
+//
+// Arquitetura definida pelo usuário:
+//   1. 6 PADS DA ESQUERDA (3 em cima + 3 embaixo, da Esquerda para a Direita) -> SELECIONAM AS 6 TELAS:
+//        * Pad 1  (CC 44) -> Tela 1: VCO
+//        * Pad 2  (CC 45) -> Tela 2: VCF
+//        * Pad 3  (CC 46) -> Tela 3: ENV
+//        * Pad 9  (CC 36) -> Tela 4: MOD
+//        * Pad 10 (CC 37) -> Tela 5: PATCH
+//        * Pad 11 (CC 38) -> Tela 6: SYS
+//   2. 4 PADS DO MEIO (2 em cima + 2 embaixo: Pads 4, 5, 12, 13 = CC 47, 48, 39, 40) -> LIVRES (RESERVADOS)
+//   3. 6 PADS DA DIREITA (3 em cima + 3 embaixo, recrutados da Direita para a Esquerda) -> BOTÕES CONTEXTUAIS DA PÁGINA:
+//        * R1 = Pad 8  (CC 51) [1º Topo Direita]
+//        * R2 = Pad 7  (CC 50) [2º Topo Direita]
+//        * R3 = Pad 6  (CC 49) [3º Topo Direita]
+//        * R4 = Pad 16 (CC 43) [1º Base Direita]
+//        * R5 = Pad 15 (CC 42) [2º Base Direita]
+//        * R6 = Pad 14 (CC 41) [3º Base Direita]
+void handleLaunchkeyPadMatrix(uint8_t code36To51) {
+  switch (code36To51) {
+    // --- 6 Pads da Esquerda (Esquerda -> Direita: 3 Topo + 3 Base): Seleção das 6 Telas ---
+    case 44: // Pad 1 (Topo 1) -> Tela VCO
       surface.selectPage(jp8::JP8Page::VCO);
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 1 (CC44) -> TELA VCO");
       break;
-    case 41: case 53: case 54: case 55: case 56: case 57: case 58: case 59: case 60: case 72: case 73:
+    case 45: // Pad 2 (Topo 2) -> Tela VCF
+      surface.selectPage(jp8::JP8Page::VCF);
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 2 (CC45) -> TELA VCF");
+      break;
+    case 46: // Pad 3 (Topo 3) -> Tela ENV
       surface.selectPage(jp8::JP8Page::ENV);
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 3 (CC46) -> TELA ENV-%u", surface.isEditingEnv2() ? 2u : 1u);
       break;
-    case 1: case 5: case 28: case 42:
+    case 36: // Pad 9 (Base 1) -> Tela MOD
       surface.selectPage(jp8::JP8Page::MOD);
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 9 (CC36) -> TELA MOD");
       break;
-    case 43: case 45:
+    case 37: // Pad 10 (Base 2) -> Tela PATCH
       surface.selectPage(jp8::JP8Page::PATCH);
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 10 (CC37) -> TELA PATCH");
       break;
-    case 44: case 82:
+    case 38: // Pad 11 (Base 3) -> Tela SYS
       surface.selectPage(jp8::JP8Page::SYS);
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 11 (CC38) -> TELA SYS");
       break;
+
+    // --- 4 Pads Centrais (2 Topo + 2 Base): Reservados Propositalmente para Mapeamentos Futuros ---
+    case 47: // Pad 4
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 4 (CC47) LIVRE (RESERVADO)");
+      break;
+    case 48: // Pad 5
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 5 (CC48) LIVRE (RESERVADO)");
+      break;
+    case 39: // Pad 12
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 12 (CC39) LIVRE (RESERVADO)");
+      break;
+    case 40: // Pad 13
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 13 (CC40) LIVRE (RESERVADO)");
+      break;
+
+    // --- 6 Pads da Direita (Recrutados da Direita para a Esquerda: R1..R6 Contextuais da Página Ativa) ---
+    case 51: // Pad 8  (1º da Direita no Topo = R1)
+    case 50: // Pad 7  (2º da Direita no Topo = R2)
+    case 49: // Pad 6  (3º da Direita no Topo = R3)
+    case 43: // Pad 16 (1º da Direita na Base = R4)
+    case 42: // Pad 15 (2º da Direita na Base = R5)
+    case 41: // Pad 14 (3º da Direita na Base = R6)
+    {
+      uint8_t rightIdx = 1;
+      if      (code36To51 == 51) rightIdx = 1; // Pad 8
+      else if (code36To51 == 50) rightIdx = 2; // Pad 7
+      else if (code36To51 == 49) rightIdx = 3; // Pad 6
+      else if (code36To51 == 43) rightIdx = 4; // Pad 16
+      else if (code36To51 == 42) rightIdx = 5; // Pad 15
+      else if (code36To51 == 41) rightIdx = 6; // Pad 14
+
+      if (surface.activePage() == jp8::JP8Page::SYS && rightIdx == 3) {
+        jp8Synth.allNotesOff();
+      }
+      bool paramsChanged = false;
+      const jp8::SurfaceAction act = surface.applyContextualRightPad(rightIdx, paramsChanged, statusBanner, sizeof(statusBanner));
+      if (paramsChanged) {
+        jp8Synth.setParameters(surface.parameters());
+      }
+      if (act != jp8::SurfaceAction::NONE) {
+        executeSurfaceAction(act);
+      }
+      break;
+    }
     default:
       break;
   }
@@ -838,100 +908,10 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   }
   lastMidiNote = note;
 
-  // --- Mapeamento Completo dos 16 Drum Pads RGB do Novation Launchkey MK4 (Canal 10, Notas 36..51) ---
+  // Caso os Pads do Launchkey MK4 estejam em modo Drum Note (Canal 10, Notas 36..51),
+  // executam exatamente a mesma matriz contextual 6 + 4 + 6 dos Pads em modo CC 36..51!
   if (channel == 10 && note >= 36 && note <= 51) {
-    const uint8_t padIndex = note - 36; // 0..15 (Pads 1..16)
-    switch (padIndex) {
-      // Fila Superior (Pads 1..5): Seleção Direta dos 5 Presets Clássicos Roland Jupiter-8
-      case 0: case 1: case 2: case 3: case 4:
-        loadPatchFromSdOrFactory(padIndex);
-        surface.selectPage(jp8::JP8Page::PATCH);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD %u -> PRESET A%u",
-                      static_cast<unsigned>(padIndex + 1), static_cast<unsigned>(padIndex + 1));
-        break;
-      // Pad 6 (Nota 41): Toggle VCO-2 Hard Sync
-      case 5: {
-        JP8Parameters p = jp8Synth.getParameters();
-        p.hardSync = !p.hardSync;
-        jp8Synth.setParameters(p);
-        surface.syncExternalParameters(p);
-        surface.selectPage(jp8::JP8Page::VCO);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 6 -> HARD SYNC %s", p.hardSync ? "ON" : "OFF");
-        break;
-      }
-      // Pad 7 (Nota 42): Toggle Filtro IR3109 -24dB / -12dB
-      case 6: {
-        JP8Parameters p = jp8Synth.getParameters();
-        p.vcfSlopeDb = (p.vcfSlopeDb == 24) ? 12 : 24;
-        jp8Synth.setParameters(p);
-        surface.syncExternalParameters(p);
-        surface.selectPage(jp8::JP8Page::VCF);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 7 -> IR3109 -%udB", static_cast<unsigned>(p.vcfSlopeDb));
-        break;
-      }
-      // Pad 8 (Nota 43): Dispara Calibração Automática COMPU-TUNE 14-Bit
-      case 7:
-        executeSurfaceAction(jp8::SurfaceAction::RUN_COMPU_TUNE);
-        surface.selectPage(jp8::JP8Page::SYS);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 8 -> COMPU-TUNE OK");
-        break;
-      // Fila Inferior (Pads 9..14, Notas 44..49): Acesso Direto às 6 Abas da Tela TFT + Ação Contextual
-      case 8: { // Pad 9 -> Aba VCO (se já estiver em VCO, cicla forma de onda VCO-1)
-        if (surface.activePage() == jp8::JP8Page::VCO) {
-          JP8Parameters p = jp8Synth.getParameters();
-          p.vco1Wave = static_cast<JP8Wave>((static_cast<int>(p.vco1Wave) + 1) % 5);
-          jp8Synth.setParameters(p);
-          surface.syncExternalParameters(p);
-        }
-        surface.selectPage(jp8::JP8Page::VCO);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 9 -> ABA VCO");
-        break;
-      }
-      case 9: // Pad 10 -> Aba VCF
-        surface.selectPage(jp8::JP8Page::VCF);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 10 -> ABA VCF");
-        break;
-      case 10: // Pad 11 -> Aba ENV (alterna ENV-1 / ENV-2)
-        if (surface.activePage() == jp8::JP8Page::ENV) {
-          executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE));
-        }
-        surface.selectPage(jp8::JP8Page::ENV);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 11 -> ABA ENV-%u", surface.isEditingEnv2() ? 2u : 1u);
-        break;
-      case 11: { // Pad 12 -> Aba MOD (cicla Key Assign Mode POLY1/POLY2/UNISON/SOLO)
-        if (surface.activePage() == jp8::JP8Page::MOD) {
-          JP8Parameters p = jp8Synth.getParameters();
-          p.keyMode = static_cast<JP8KeyMode>((static_cast<int>(p.keyMode) + 1) % 4);
-          jp8Synth.setParameters(p);
-          surface.syncExternalParameters(p);
-        }
-        surface.selectPage(jp8::JP8Page::MOD);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 12 -> ABA MOD");
-        break;
-      }
-      case 12: // Pad 13 -> Aba PATCH
-        surface.selectPage(jp8::JP8Page::PATCH);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 13 -> ABA PATCH");
-        break;
-      case 13: // Pad 14 -> Aba SYS
-        surface.selectPage(jp8::JP8Page::SYS);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 14 -> ABA SYS");
-        break;
-      case 14: { // Pad 15 (Nota 50) -> Toggle UNISON Detune (8 Vozes Empilhadas) vs POLY-1
-        JP8Parameters p = jp8Synth.getParameters();
-        p.keyMode = (p.keyMode == JP8KeyMode::UNISON) ? JP8KeyMode::POLY1 : JP8KeyMode::UNISON;
-        jp8Synth.setParameters(p);
-        surface.syncExternalParameters(p);
-        surface.selectPage(jp8::JP8Page::MOD);
-        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 15 -> %s",
-                      (p.keyMode == JP8KeyMode::UNISON) ? "UNISON 8-VOICE" : "POLY-1 MODE");
-        break;
-      }
-      case 15: // Pad 16 (Nota 51) -> Salvar Patch no MicroSD
-        savePatchToSd(surface.currentSlot());
-        surface.selectPage(jp8::JP8Page::PATCH);
-        break;
-    }
+    handleLaunchkeyPadMatrix(note);
     uiDirty = true;
     sendUsbWorkstationTelemetry();
     return;
@@ -990,35 +970,74 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   lastMidiChannel = channel;
 
-  // --- Botões de Fader 5, 7 e 9 do Launchkey MK4 (Ações de Superfície / MicroSD) ---
-  if (cc == 41 && val >= 64) { // Botão Fader 5 -> Alterna ENV-1 / ENV-2
+  // --- 1. Matriz de 16 Pads do Launchkey MK4 em modo CC (Top: CC 44..51, Bottom: CC 36..43) ---
+  // Layout 6 + 4 + 6:
+  //   - 6 Esquerda (CC 44,45,46 + CC 36,37,38) -> Selecionam as Telas VCO, VCF, ENV, MOD, PATCH, SYS
+  //   - 4 Meio     (CC 47,48 + CC 39,40)       -> Livres / Reservados
+  //   - 6 Direita  (CC 51,50,49 + CC 43,42,41) -> Botões Contextuais R1..R6 da Página Selecionada
+  if (cc >= 36 && cc <= 51) {
+    if (val < 64) return; // Ignora o evento de soltar o pad (val == 0)
     trsMidiPacketCount++;
-    executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE));
-    surface.selectPage(jp8::JP8Page::ENV);
-    std::snprintf(statusBanner, sizeof(statusBanner), "BTN F5 (CC41) -> ENV-%u", surface.isEditingEnv2() ? 2u : 1u);
-    uiDirty = true;
-    sendUsbWorkstationTelemetry();
-    return;
-  }
-  if (cc == 43 && val >= 64) { // Botão Fader 7 -> Toggle COMPARE
-    trsMidiPacketCount++;
-    executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_COMPARE));
-    jp8Synth.setParameters(surface.parameters());
-    std::snprintf(statusBanner, sizeof(statusBanner), "BTN F7 (CC43) -> COMPARE %s", surface.isCompareActive() ? "ON" : "OFF");
-    uiDirty = true;
-    sendUsbWorkstationTelemetry();
-    return;
-  }
-  if (cc == 45 && val >= 64) { // Botão Fader 9 -> Salvar Patch no MicroSD
-    trsMidiPacketCount++;
-    savePatchToSd(surface.currentSlot());
-    surface.selectPage(jp8::JP8Page::PATCH);
+    lastMovedCC = cc;
+    lastMovedVal = val;
+    handleLaunchkeyPadMatrix(cc);
     uiDirty = true;
     sendUsbWorkstationTelemetry();
     return;
   }
 
-  // --- Botões de Navegação/Transporte do Launchkey MK4 + Controle Remoto App Android (CC 102..119) ---
+  // --- 2. Os 8 Knobs / Encoders do Launchkey MK4 (CC 21..28) -> Mapa Contextual da Página Ativa! ---
+  // Não trocam de tela: alteram diretamente os parâmetros 1..8 da tela selecionada no momento!
+  if (cc >= 21 && cc <= 28) {
+    trsMidiPacketCount++;
+    lastMovedCC = cc;
+    lastMovedVal = val;
+    const uint8_t knobIdx = cc - 21; // 0..7 (Knob 1..8)
+    if (surface.applyContextualKnob(knobIdx, val)) {
+      jp8Synth.setParameters(surface.parameters());
+    }
+    char valFormatted[24];
+    surface.formatActiveParamValue(valFormatted, sizeof(valFormatted));
+    std::snprintf(statusBanner, sizeof(statusBanner), "KNOB %u -> %s: %s",
+                  static_cast<unsigned>(knobIdx + 1), surface.activeParamLabel(), valFormatted);
+    uiDirty = true;
+    sendUsbWorkstationTelemetry();
+    return;
+  }
+
+  // --- 3. Fader 9 (CC 79) e Volume MIDI Padrão (CC 7) -> Volume Geral Master VCA (Global) ---
+  if (cc == 79 || cc == 7) {
+    trsMidiPacketCount++;
+    lastMovedCC = cc;
+    lastMovedVal = val;
+    const float norm = static_cast<float>(val) / 127.0f;
+    surface.setMasterVolumeNorm(norm);
+    jp8Synth.setParameters(surface.parameters());
+    std::snprintf(statusBanner, sizeof(statusBanner), "FADER 9 (VOL GERAL): %.0f%%", norm * 100.0f);
+    uiDirty = true;
+    sendUsbWorkstationTelemetry();
+    return;
+  }
+
+  // --- 4. Faders 1..8 (CC 71..78) e Botões de Fader 1..9 (CC 11..19) -> Reservados para Mapeamento Global Futuro ---
+  if ((cc >= 71 && cc <= 78) || (cc >= 11 && cc <= 19)) {
+    if (cc >= 11 && cc <= 19 && val < 64) return;
+    trsMidiPacketCount++;
+    lastMovedCC = cc;
+    lastMovedVal = val;
+    if (cc >= 71 && cc <= 78) {
+      std::snprintf(statusBanner, sizeof(statusBanner), "FADER %u (CC%u) RESERVADO GLOBAL",
+                    static_cast<unsigned>(cc - 70), static_cast<unsigned>(cc));
+    } else {
+      std::snprintf(statusBanner, sizeof(statusBanner), "BTN FADER %u (CC%u) RESERVADO",
+                    static_cast<unsigned>(cc - 10), static_cast<unsigned>(cc));
+    }
+    uiDirty = true;
+    sendUsbWorkstationTelemetry();
+    return;
+  }
+
+  // --- 5. Botões de Navegação/Transporte do Launchkey MK4 + Controle Remoto App Android (CC 102..119) ---
   if (cc >= 102 && cc <= 119) {
     trsMidiPacketCount++;
     switch (cc) {
@@ -1038,9 +1057,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
           surface.selectPage(static_cast<jp8::JP8Page>(nextPg));
           std::snprintf(statusBanner, sizeof(statusBanner), "TRACK > (CC103) -> ABA %u", static_cast<unsigned>(nextPg + 1));
         } else if (val < 16) {
-          while (surface.selectedParamIndex() != (val % jp8::JP8ControlSurface::paramCountForPage(surface.activePage()))) {
-            surface.turnParamEncoder(1);
-          }
+          surface.setSelectedParam(val);
         }
         break;
       case 104: // Launchkey "Scene ^" (val == 127 -> Parâmetro Anterior) ou Giro ENC 1 via App Android
@@ -1065,14 +1082,12 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
         if (val >= 64) {
           const uint8_t prevSlot = (surface.currentSlot() + 63) % 64;
           loadPatchFromSdOrFactory(prevSlot);
-          surface.selectPage(jp8::JP8Page::PATCH);
         }
         break;
       case 107: // Launchkey "Patch v" (val >= 64 -> Próximo Preset)
         if (val >= 64) {
           const uint8_t nextSlot = (surface.currentSlot() + 1) % 64;
           loadPatchFromSdOrFactory(nextSlot);
-          surface.selectPage(jp8::JP8Page::PATCH);
         }
         break;
       case 108: // Botão COMPARE
@@ -1138,7 +1153,6 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
       case 117: // Launchkey "Record" (val >= 64 -> Salvar Patch no MicroSD)
         if (val >= 64) {
           savePatchToSd(surface.currentSlot());
-          surface.selectPage(jp8::JP8Page::PATCH);
         }
         break;
       case 118: { // Gerador de Acorde/Tom de Teste Diagnóstico I2S + USB Audio
@@ -1167,19 +1181,19 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
     return;
   }
 
-  // Ignora o evento de "soltar botão" (val == 0) para os botões momentâneos CC 37..44 e 80..82
-  if (((cc >= 37 && cc <= 44) || (cc >= 80 && cc <= 82)) && val < 64) {
-    return;
-  }
-
+  // --- 6. Controles Globais de Performance (CC 1 Mod Wheel, CC 64 Sustain Pedal, CC 123 Panic) ---
   trsMidiPacketCount++;
   jp8Synth.applyLaunchkeyCC(cc, val);
   surface.syncExternalParameters(jp8Synth.getParameters());
-  autoSwitchContextualPageForCC(cc);
   lastMovedCC = cc;
   lastMovedVal = val;
-  std::snprintf(statusBanner, sizeof(statusBanner), "CC %u -> %u (%s)",
-                static_cast<unsigned>(cc), static_cast<unsigned>(val), surface.activeParamLabel());
+  if (cc == 1) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "MOD WHEEL (CC1): %u", static_cast<unsigned>(val));
+  } else if (cc == 64) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "SUSTAIN PEDAL: %s", (val >= 64) ? "HOLD" : "REL");
+  } else {
+    std::snprintf(statusBanner, sizeof(statusBanner), "CC %u -> %u", static_cast<unsigned>(cc), static_cast<unsigned>(val));
+  }
   uiDirty = true;
   sendUsbWorkstationTelemetry();
 }
@@ -1691,8 +1705,8 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.setCursor(168, 198);
   tft.printf("%-12.12s", valStr);
 
-  // Barra de progresso analógica do parâmetro no rodapé direito
-  const float barNorm = std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.3f, 0.08f, 1.0f);
+  // Barra de progresso analógica do parâmetro ativo no rodapé direito
+  const float barNorm = surface.activeParamNormalized();
   tft.fillRect(168, 223, 142, 8, COL_BG_DEEP);
   tft.drawRect(168, 223, 142, 8, COL_BORDER_SLATE);
   tft.fillRect(170, 225, static_cast<int>(barNorm * 138.0f), 4, COL_JP8_ORANGE);
