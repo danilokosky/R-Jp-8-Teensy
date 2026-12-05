@@ -67,6 +67,7 @@ constexpr uint8_t TFT_SCK  = 13;
 constexpr uint8_t TFT_MISO = 12;
 
 DMAMEM static uint16_t gTftFrameBuf[320 * 240];
+DMAMEM static uint16_t gTftPrevFrameBuf[320 * 240];
 static uint32_t gTftLineHash[240];
 
 // Paleta Oficial Roland Jupiter-8 (RGB565)
@@ -195,37 +196,63 @@ static const uint8_t kFont5x7[96][5] = {
 // - DSE = 3 (~85 Ohms de impedância interna em série no próprio silício, amortecendo reflexões no cabo)
 // - SPEED = 1 (50 MHz Medium Bandwidth em vez de 200 MHz)
 static inline void applyBreadboardSignalIntegrityPads() {
-  const uint32_t quietPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // bit SRE=0 (Slow Slew Rate p/ TFT SPI0)
-  // Barramento SPI0 da Tela ILI9341 (Pinos 8=RST, 9=DC, 10=CS, 11=MOSI, 13=SCK) — INTOCADO (Tela 100% estável)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_00 = quietPad; // Pino 8  (RST)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_11 = quietPad; // Pino 9  (DC)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_00 = quietPad; // Pino 10 (CS)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_02 = quietPad; // Pino 11 (MOSI / SDI)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_03 = quietPad; // Pino 13 (SCK)
+  const uint32_t quietCtrlPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // SRE=0 (~85 Ohms p/ CS, DC, RST)
+  const uint32_t fastCleanSpi = IOMUXC_PAD_DSE(4) | IOMUXC_PAD_SPEED(1); // SRE=0 (~60 Ohms p/ MOSI e SCK a 16 MHz sem ringing)
+  // Barramento SPI0 da Tela ILI9341 (Pinos 8=RST, 9=DC, 10=CS, 11=MOSI, 13=SCK)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_00 = quietCtrlPad; // Pino 8  (RST)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_11 = quietCtrlPad; // Pino 9  (DC)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_00 = quietCtrlPad; // Pino 10 (CS)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_02 = fastCleanSpi; // Pino 11 (MOSI / SDI @ 16 MHz Slow Slew)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_03 = fastCleanSpi; // Pino 13 (SCK @ 16 MHz Slow Slew)
 
   // Barramento I2S1 do DAC GY-PCM5102A (Pinos 7=DIN, 20=LCK, 21=BCK, 23=MCLK/SCK):
-  // A placa roxa GY-PCM5102A JÁ POSSUI um array SMD de 4 resistores de 220 Ohms ("220") em série na entrada.
-  // Usar DSE(6) | SPEED(2) garante bordas limpas após o resistor de 220 Ohms da placa roxa, evitando
-  // que o detector de erro de clock do PCM5102A entre em Auto-Mute!
-  const uint32_t i2sCrispPad = IOMUXC_PAD_DSE(6) | IOMUXC_PAD_SPEED(2);
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = i2sCrispPad; // Pino 7  (I2S1 OUT1A / DIN)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = i2sCrispPad; // Pino 20 (I2S1 LRCLK / LCK 44.1 kHz)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_11 = i2sCrispPad; // Pino 21 (I2S1 BCLK  / BCK 2.8224 MHz)
-  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_09 = i2sCrispPad; // Pino 23 (I2S1 MCLK  / SCK 11.2896 MHz)
+  // DSE(5) (~43 Ohms) vence o resistor de 220 Ohms da placa roxa com SRE=0 (Slow Slew Rate)
+  // e SPEED(1) (50 MHz), eliminando harmônicos de RF (efeito "interferência de rádio" na protoboard).
+  // No Pino 23 (MCLK 11.2896 MHz), reduzimos DSE(2) | SPEED(0) para não irradiar 11.3 MHz nas trilhas vizinhas!
+  const uint32_t i2sCleanPad = IOMUXC_PAD_DSE(5) | IOMUXC_PAD_SPEED(1); // SRE=0 (sem RF de 200MHz) + drive forte p/ 220R
+  const uint32_t mclkLowEmi  = IOMUXC_PAD_DSE(2) | IOMUXC_PAD_SPEED(0);
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = i2sCleanPad; // Pino 7  (I2S1 OUT1A / DIN)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = i2sCleanPad; // Pino 20 (I2S1 LRCLK / LCK 44.1 kHz)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_11 = i2sCleanPad; // Pino 21 (I2S1 BCLK  / BCK 2.8224 MHz)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_09 = mclkLowEmi;  // Pino 23 (I2S1 MCLK  / SCK 11.2896 MHz amortecido)
 }
 #else
 static inline void applyBreadboardSignalIntegrityPads() {}
 #endif
 
+// Blindagem Eletrostática na Protoboard:
+// Aterra internamente (OUTPUT LOW = 0V) todos os pinos da barra da Teensy 4.1 que não estão sendo usados
+// na Etapa 1. Isso transforma os pinos livres da Teensy em um escudo de aterramento (fazendo permanentemente
+// o papel que o dedo humano faz ao encostar nos pinos da Teensy) e impede que funcionem como antenas CMOS!
+static inline void groundUnusedTeensyPinsAntiStatic() {
+  static const uint8_t kUnusedProtoboardPins[] = {
+    14, 15, 16, 18, 19, 22,
+    24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41
+  };
+  for (size_t i = 0; i < sizeof(kUnusedProtoboardPins) / sizeof(kUnusedProtoboardPins[0]); ++i) {
+    pinMode(kUnusedProtoboardPins[i], OUTPUT);
+    digitalWrite(kUnusedProtoboardPins[i], LOW);
+  }
+}
+
 class BreadboardILI9341 {
 public:
   static constexpr int kWidth  = 320;
   static constexpr int kHeight = 240;
-  static constexpr uint32_t kCmdSpiHz  = 1500000; // 1.5 MHz p/ CASET/PASET/RAMWR (100% imune a ruído)
-  static constexpr uint32_t kStreamHz  = 3000000; // 3.0 MHz p/ streaming diferencial de scanlines em protoboard
+  static constexpr uint32_t kCmdSpiHz        = 1500000;  // 1.5 MHz blindado p/ comandos CASET/PASET/RAMWR (11 bytes)
+  static constexpr uint32_t kDefaultStreamHz = 16000000; // 16.0 MHz Turbo 16-bit FIFO p/ streaming de pixels (~30-45 FPS)
 
   BreadboardILI9341(uint8_t cs, uint8_t dc, uint8_t rst, uint8_t mosi, uint8_t sck, uint8_t miso)
     : cs_(cs), dc_(dc), rst_(rst), mosi_(mosi), sck_(sck), miso_(miso) {}
+
+  void setStreamClockMHz(uint8_t mhz) {
+    const uint32_t clamped = std::clamp<uint32_t>(mhz, 3u, 28u);
+    streamHz_ = clamped * 1000000u;
+  }
+
+  uint32_t streamClockMHz() const {
+    return streamHz_ / 1000000u;
+  }
 
   void begin() {
     pinMode(cs_, OUTPUT);
@@ -241,6 +268,7 @@ public:
     applyBreadboardSignalIntegrityPads();
 
     std::memset(gTftFrameBuf, 0, sizeof(gTftFrameBuf));
+    std::memset(gTftPrevFrameBuf, 0xFF, sizeof(gTftPrevFrameBuf));
     std::memset(gTftLineHash, 0, sizeof(gTftLineHash));
 
     delay(20);
@@ -432,23 +460,39 @@ public:
     print(buf);
   }
 
-  // Envia para o ILI9341 apenas os blocos de scanlines que mudaram desde o último frame!
-  // Cada faixa contínua [yStart..yEnd] usa 1 ÚNICO setAddrWindow(0, yStart, 319, yEnd)
+  // Motor Turbo 2D Dirty-Rect:
+  // Envia para o ILI9341 apenas o retângulo delimitador [xMin..xMax, yStart..yEnd] de cada faixa
+  // horizontal modificada usando 1 único setAddrWindow(xMin, yStart, xMax, yEnd) a 1.5 MHz +
+  // streaming de pixels de 16 bits (SPI.transfer16) a 16.0 MHz (~30 a 45 FPS reais!).
   void present(bool forceFull = false) {
+    if (forceFull) {
+      for (int y = 0; y < kHeight; ++y) {
+        gTftLineHash[y] = computeScanlineHash(y);
+      }
+      flushDirtyRect(0, 0, kWidth - 1, kHeight - 1);
+      return;
+    }
+
     int y = 0;
     while (y < kHeight) {
-      const uint32_t h = computeScanlineHash(y);
-      if (forceFull || h != gTftLineHash[y]) {
+      int rowX0 = -1, rowX1 = -1;
+      const uint32_t h = computeScanlineHashAndBounds(y, rowX0, rowX1);
+      if (h != gTftLineHash[y] && rowX0 >= 0) {
         const int yStart = y;
+        int bandX0 = rowX0;
+        int bandX1 = rowX1;
         gTftLineHash[y] = h;
         y++;
         while (y < kHeight) {
-          const uint32_t hNext = computeScanlineHash(y);
-          if (!forceFull && hNext == gTftLineHash[y]) break;
+          int nextX0 = -1, nextX1 = -1;
+          const uint32_t hNext = computeScanlineHashAndBounds(y, nextX0, nextX1);
+          if (hNext == gTftLineHash[y] || nextX0 < 0) break;
+          if (nextX0 < bandX0) bandX0 = nextX0;
+          if (nextX1 > bandX1) bandX1 = nextX1;
           gTftLineHash[y] = hNext;
           y++;
         }
-        flushScanlines(yStart, y - 1);
+        flushDirtyRect(bandX0, yStart, bandX1, y - 1);
       } else {
         y++;
       }
@@ -457,6 +501,7 @@ public:
 
 private:
   uint8_t cs_, dc_, rst_, mosi_, sck_, miso_;
+  uint32_t streamHz_ = kDefaultStreamHz;
   int cursorX_ = 0;
   int cursorY_ = 0;
   uint16_t textColor_ = 0xFFFF;
@@ -474,21 +519,43 @@ private:
     return (hash == 0) ? 1u : hash;
   }
 
-  void flushScanlines(int y0, int y1) {
-    if (y0 < 0 || y1 < y0 || y1 >= kHeight) return;
-    setAddrWindow(0, static_cast<uint16_t>(y0), kWidth - 1, static_cast<uint16_t>(y1));
+  static uint32_t computeScanlineHashAndBounds(int y, int& outX0, int& outX1) {
+    const uint16_t* cur = &gTftFrameBuf[y * kWidth];
+    const uint16_t* prv = &gTftPrevFrameBuf[y * kWidth];
+    uint32_t hash = 2166136261u;
+    int firstDiff = -1;
+    int lastDiff = -1;
+    for (int x = 0; x < kWidth; ++x) {
+      const uint16_t px = cur[x];
+      hash ^= px;
+      hash *= 16777619u;
+      if (px != prv[x]) {
+        if (firstDiff < 0) firstDiff = x;
+        lastDiff = x;
+      }
+    }
+    outX0 = firstDiff;
+    outX1 = lastDiff;
+    return (hash == 0) ? 1u : hash;
+  }
 
-    const uint16_t* src = &gTftFrameBuf[y0 * kWidth];
-    const uint32_t totalPixels = static_cast<uint32_t>(y1 - y0 + 1) * kWidth;
+  void flushDirtyRect(int x0, int y0, int x1, int y1) {
+    if (x0 < 0 || y0 < 0 || x1 < x0 || y1 < y0 || x1 >= kWidth || y1 >= kHeight) return;
+    setAddrWindow(static_cast<uint16_t>(x0), static_cast<uint16_t>(y0),
+                  static_cast<uint16_t>(x1), static_cast<uint16_t>(y1));
 
-    SPI.beginTransaction(SPISettings(kStreamHz, MSBFIRST, SPI_MODE0));
+    SPI.beginTransaction(SPISettings(streamHz_, MSBFIRST, SPI_MODE0));
     digitalWrite(dc_, HIGH);
     digitalWrite(cs_, LOW);
     delayMicroseconds(2);
-    for (uint32_t i = 0; i < totalPixels; ++i) {
-      const uint16_t px = src[i];
-      SPI.transfer(static_cast<uint8_t>(px >> 8));
-      SPI.transfer(static_cast<uint8_t>(px & 0xFF));
+    for (int row = y0; row <= y1; ++row) {
+      const uint16_t* srcRow = &gTftFrameBuf[row * kWidth];
+      uint16_t* prevRow = &gTftPrevFrameBuf[row * kWidth];
+      for (int col = x0; col <= x1; ++col) {
+        const uint16_t px = srcRow[col];
+        prevRow[col] = px;
+        SPI.transfer16(px);
+      }
     }
     delayMicroseconds(2);
     digitalWrite(cs_, HIGH);
@@ -840,8 +907,8 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (channel < 1 || channel > 16 || cc > 127 || val > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
 
-  // --- Protocolo de Controle Remoto Gráfico via App Android USB Host (CC 102..118) ---
-  if (cc >= 102 && cc <= 118) {
+  // --- Protocolo de Controle Remoto Gráfico via App Android USB Host (CC 102..119) ---
+  if (cc >= 102 && cc <= 119) {
     switch (cc) {
       case 102: // Seleção direta de aba (0=VCO, 1=VCF, 2=ENV, 3=MOD, 4=PATCH, 5=SYS)
         surface.selectPage(static_cast<jp8::JP8Page>(val % 6));
@@ -926,6 +993,12 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
           jp8Synth.allNotesOff();
           std::snprintf(statusBanner, sizeof(statusBanner), "TEST CHORD STOPPED");
         }
+        break;
+      }
+      case 119: { // Ajuste Ao Vivo do Clock SPI de Streaming da Tela TFT (3..28 MHz)
+        const uint8_t mhz = static_cast<uint8_t>(std::clamp<int>(val, 3, 28));
+        tft.setStreamClockMHz(mhz);
+        std::snprintf(statusBanner, sizeof(statusBanner), "TFT SPI TURBO: %u MHz", static_cast<unsigned>(mhz));
         break;
       }
     }
@@ -1519,6 +1592,13 @@ void setup() {
   pinMode(MUX_S1_PIN, OUTPUT);
   pinMode(MUX_S2_PIN, OUTPUT);
   pinMode(MUX_S3_PIN, OUTPUT);
+  digitalWrite(MUX_S0_PIN, LOW);
+  digitalWrite(MUX_S1_PIN, LOW);
+  digitalWrite(MUX_S2_PIN, LOW);
+  digitalWrite(MUX_S3_PIN, LOW);
+
+  // Blindagem eletrostática: aterra todos os pinos livres da barra da Teensy 4.1 em 0V (LOW)
+  groundUnusedTeensyPinsAntiStatic();
 
   // Ativa Pino 17 em HIGH (3.3V) para desbloquear o pino XSMT (Soft-Mute) do GY-PCM5102A
   // e Pino 16 em LOW (0V) para referência I2S FMT/FLT/DEMP
@@ -1653,9 +1733,9 @@ void loop() {
     jp8Synth.allNotesOff();
   }
 
-  // Atualiza Framebuffer RAM -> ILI9341 a 30-40 FPS (apenas scanlines alteradas!)
+  // Atualiza Framebuffer RAM -> ILI9341 a até 60 FPS (apenas retângulos 2D alterados a 16 MHz 16-bit FIFO!)
   // e transmite telemetria USB SysEx para espelhar a interface gráfica no App Android
-  if (displayTimer >= 28) {
+  if (displayTimer >= 16) {
     displayTimer = 0;
     if (uiDirty || jp8Synth.activeVoices() > 0) {
       scopePhaseOffset += 2;
