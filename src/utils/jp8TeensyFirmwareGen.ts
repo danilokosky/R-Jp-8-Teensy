@@ -777,6 +777,30 @@ public:
       case 72: params_.env2ReleaseSec = 0.010f + norm * 4.0f; break;
       case 61: params_.sourceMix      = norm; break;
       case 64: setSustainPedal(val >= 64); break;
+      case 37:
+        if (val >= 64) {
+          params_.vco1Wave = static_cast<JP8Wave>((static_cast<int>(params_.vco1Wave) + 1) % 5);
+        }
+        break;
+      case 38:
+        if (val >= 64) {
+          params_.vco2Wave = static_cast<JP8Wave>((static_cast<int>(params_.vco2Wave) + 1) % 5);
+        }
+        break;
+      case 39:
+        if (val >= 64) params_.hardSync = !params_.hardSync;
+        break;
+      case 40:
+        if (val >= 64) params_.vcfSlopeDb = (params_.vcfSlopeDb == 24) ? 12 : 24;
+        break;
+      case 42:
+        if (val >= 64) {
+          params_.keyMode = static_cast<JP8KeyMode>((static_cast<int>(params_.keyMode) + 1) % 4);
+        }
+        break;
+      case 44:
+        if (val >= 64) runCompuTune();
+        break;
       case 80: params_.hardSync   = (val >= 64); break;
       case 81: params_.vcfSlopeDb = (val >= 64) ? 24 : 12; break;
       case 82: if (val >= 64) runCompuTune(); break;
@@ -2890,19 +2914,22 @@ void executeSurfaceAction(jp8::SurfaceAction act) {
 
 void autoSwitchContextualPageForCC(uint8_t cc) {
   switch (cc) {
-    case 21: case 22: case 23: case 27: case 71: case 74: case 81:
+    case 21: case 22: case 23: case 27: case 40: case 71: case 74: case 81:
       surface.selectPage(jp8::JP8Page::VCF);
       break;
-    case 24: case 25: case 26: case 61: case 80:
+    case 24: case 25: case 26: case 37: case 38: case 39: case 61: case 80:
       surface.selectPage(jp8::JP8Page::VCO);
       break;
-    case 53: case 54: case 55: case 56: case 57: case 58: case 59: case 60: case 72: case 73:
+    case 41: case 53: case 54: case 55: case 56: case 57: case 58: case 59: case 60: case 72: case 73:
       surface.selectPage(jp8::JP8Page::ENV);
       break;
-    case 1: case 5: case 28:
+    case 1: case 5: case 28: case 42:
       surface.selectPage(jp8::JP8Page::MOD);
       break;
-    case 82:
+    case 43: case 45:
+      surface.selectPage(jp8::JP8Page::PATCH);
+      break;
+    case 44: case 82:
       surface.selectPage(jp8::JP8Page::SYS);
       break;
     default:
@@ -2921,32 +2948,102 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
     return;
   }
   lastMidiNote = note;
-  std::snprintf(statusBanner, sizeof(statusBanner), "CH%u NOTE %u VEL %u",
-                static_cast<unsigned>(channel), static_cast<unsigned>(note), static_cast<unsigned>(velocity));
-  if (channel == 10 && note >= 36 && note <= 43) {
+
+  if (channel == 10 && note >= 36 && note <= 51) {
     const uint8_t padIndex = note - 36;
-    if (padIndex < 5) {
-      loadPatchFromSdOrFactory(padIndex);
-      surface.selectPage(jp8::JP8Page::PATCH);
-    } else if (padIndex == 5) {
-      JP8Parameters p = jp8Synth.getParameters();
-      p.hardSync = !p.hardSync;
-      jp8Synth.setParameters(p);
-      surface.syncExternalParameters(p);
-      surface.selectPage(jp8::JP8Page::VCO);
-    } else if (padIndex == 6) {
-      JP8Parameters p = jp8Synth.getParameters();
-      p.vcfSlopeDb = (p.vcfSlopeDb == 24) ? 12 : 24;
-      jp8Synth.setParameters(p);
-      surface.syncExternalParameters(p);
-      surface.selectPage(jp8::JP8Page::VCF);
-    } else if (padIndex == 7) {
-      executeSurfaceAction(jp8::SurfaceAction::RUN_COMPU_TUNE);
-      surface.selectPage(jp8::JP8Page::SYS);
+    switch (padIndex) {
+      case 0: case 1: case 2: case 3: case 4:
+        loadPatchFromSdOrFactory(padIndex);
+        surface.selectPage(jp8::JP8Page::PATCH);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD %u -> PRESET A%u",
+                      static_cast<unsigned>(padIndex + 1), static_cast<unsigned>(padIndex + 1));
+        break;
+      case 5: {
+        JP8Parameters p = jp8Synth.getParameters();
+        p.hardSync = !p.hardSync;
+        jp8Synth.setParameters(p);
+        surface.syncExternalParameters(p);
+        surface.selectPage(jp8::JP8Page::VCO);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 6 -> HARD SYNC %s", p.hardSync ? "ON" : "OFF");
+        break;
+      }
+      case 6: {
+        JP8Parameters p = jp8Synth.getParameters();
+        p.vcfSlopeDb = (p.vcfSlopeDb == 24) ? 12 : 24;
+        jp8Synth.setParameters(p);
+        surface.syncExternalParameters(p);
+        surface.selectPage(jp8::JP8Page::VCF);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 7 -> IR3109 -%udB", static_cast<unsigned>(p.vcfSlopeDb));
+        break;
+      }
+      case 7:
+        executeSurfaceAction(jp8::SurfaceAction::RUN_COMPU_TUNE);
+        surface.selectPage(jp8::JP8Page::SYS);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 8 -> COMPU-TUNE OK");
+        break;
+      case 8: {
+        if (surface.activePage() == jp8::JP8Page::VCO) {
+          JP8Parameters p = jp8Synth.getParameters();
+          p.vco1Wave = static_cast<JP8Wave>((static_cast<int>(p.vco1Wave) + 1) % 5);
+          jp8Synth.setParameters(p);
+          surface.syncExternalParameters(p);
+        }
+        surface.selectPage(jp8::JP8Page::VCO);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 9 -> ABA VCO");
+        break;
+      }
+      case 9:
+        surface.selectPage(jp8::JP8Page::VCF);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 10 -> ABA VCF");
+        break;
+      case 10:
+        if (surface.activePage() == jp8::JP8Page::ENV) {
+          executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE));
+        }
+        surface.selectPage(jp8::JP8Page::ENV);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 11 -> ABA ENV-%u", surface.isEditingEnv2() ? 2u : 1u);
+        break;
+      case 11: {
+        if (surface.activePage() == jp8::JP8Page::MOD) {
+          JP8Parameters p = jp8Synth.getParameters();
+          p.keyMode = static_cast<JP8KeyMode>((static_cast<int>(p.keyMode) + 1) % 4);
+          jp8Synth.setParameters(p);
+          surface.syncExternalParameters(p);
+        }
+        surface.selectPage(jp8::JP8Page::MOD);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 12 -> ABA MOD");
+        break;
+      }
+      case 12:
+        surface.selectPage(jp8::JP8Page::PATCH);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 13 -> ABA PATCH");
+        break;
+      case 13:
+        surface.selectPage(jp8::JP8Page::SYS);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 14 -> ABA SYS");
+        break;
+      case 14: {
+        JP8Parameters p = jp8Synth.getParameters();
+        p.keyMode = (p.keyMode == JP8KeyMode::UNISON) ? JP8KeyMode::POLY1 : JP8KeyMode::UNISON;
+        jp8Synth.setParameters(p);
+        surface.syncExternalParameters(p);
+        surface.selectPage(jp8::JP8Page::MOD);
+        std::snprintf(statusBanner, sizeof(statusBanner), "PAD 15 -> %s",
+                      (p.keyMode == JP8KeyMode::UNISON) ? "UNISON 8-VOICE" : "POLY-1 MODE");
+        break;
+      }
+      case 15:
+        savePatchToSd(surface.currentSlot());
+        surface.selectPage(jp8::JP8Page::PATCH);
+        break;
     }
     uiDirty = true;
+    sendUsbWorkstationTelemetry();
     return;
   }
+
+  std::snprintf(statusBanner, sizeof(statusBanner), "CH%u NOTE %u VEL %u",
+                static_cast<unsigned>(channel), static_cast<unsigned>(note), static_cast<unsigned>(velocity));
   jp8Synth.noteOn(note, velocity);
   uiDirty = true;
 }
@@ -2996,32 +3093,91 @@ void sendUsbWorkstationTelemetry() {
 void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (channel < 1 || channel > 16 || cc > 127 || val > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
+  lastMidiChannel = channel;
 
-  // --- Protocolo de Controle Remoto Gráfico via App Android USB Host (CC 102..119) ---
+  if (cc == 41 && val >= 64) {
+    trsMidiPacketCount++;
+    executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE));
+    surface.selectPage(jp8::JP8Page::ENV);
+    std::snprintf(statusBanner, sizeof(statusBanner), "BTN F5 (CC41) -> ENV-%u", surface.isEditingEnv2() ? 2u : 1u);
+    uiDirty = true;
+    sendUsbWorkstationTelemetry();
+    return;
+  }
+  if (cc == 43 && val >= 64) {
+    trsMidiPacketCount++;
+    executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_COMPARE));
+    jp8Synth.setParameters(surface.parameters());
+    std::snprintf(statusBanner, sizeof(statusBanner), "BTN F7 (CC43) -> COMPARE %s", surface.isCompareActive() ? "ON" : "OFF");
+    uiDirty = true;
+    sendUsbWorkstationTelemetry();
+    return;
+  }
+  if (cc == 45 && val >= 64) {
+    trsMidiPacketCount++;
+    savePatchToSd(surface.currentSlot());
+    surface.selectPage(jp8::JP8Page::PATCH);
+    uiDirty = true;
+    sendUsbWorkstationTelemetry();
+    return;
+  }
+
+  // --- Botões de Navegação/Transporte do Launchkey MK4 + Controle Remoto App Android (CC 102..119) ---
   if (cc >= 102 && cc <= 119) {
+    trsMidiPacketCount++;
     switch (cc) {
       case 102:
-        surface.selectPage(static_cast<jp8::JP8Page>(val % 6));
-        std::snprintf(statusBanner, sizeof(statusBanner), "ANDROID APP PAGE -> %u", static_cast<unsigned>(val % 6));
+        if (val >= 64) {
+          const uint8_t prevPg = (static_cast<uint8_t>(surface.activePage()) + 5) % 6;
+          surface.selectPage(static_cast<jp8::JP8Page>(prevPg));
+          std::snprintf(statusBanner, sizeof(statusBanner), "TRACK < (CC102) -> ABA %u", static_cast<unsigned>(prevPg + 1));
+        } else if (val < 6) {
+          surface.selectPage(static_cast<jp8::JP8Page>(val));
+          std::snprintf(statusBanner, sizeof(statusBanner), "ANDROID APP PAGE -> %u", static_cast<unsigned>(val));
+        }
         break;
       case 103:
-        while (surface.selectedParamIndex() != (val % jp8::JP8ControlSurface::paramCountForPage(surface.activePage()))) {
-          surface.turnParamEncoder(1);
+        if (val >= 64) {
+          const uint8_t nextPg = (static_cast<uint8_t>(surface.activePage()) + 1) % 6;
+          surface.selectPage(static_cast<jp8::JP8Page>(nextPg));
+          std::snprintf(statusBanner, sizeof(statusBanner), "TRACK > (CC103) -> ABA %u", static_cast<unsigned>(nextPg + 1));
+        } else if (val < 16) {
+          while (surface.selectedParamIndex() != (val % jp8::JP8ControlSurface::paramCountForPage(surface.activePage()))) {
+            surface.turnParamEncoder(1);
+          }
         }
         break;
       case 104:
-        surface.turnParamEncoder(static_cast<int8_t>(static_cast<int>(val) - 64));
+        if (val == 127) {
+          surface.turnParamEncoder(-1);
+          std::snprintf(statusBanner, sizeof(statusBanner), "PARAM < (%s)", surface.activeParamLabel());
+        } else if (val != 0) {
+          surface.turnParamEncoder(static_cast<int8_t>(static_cast<int>(val) - 64));
+        }
         break;
       case 105:
-        if (surface.turnValueEncoder(static_cast<int8_t>(static_cast<int>(val) - 64))) {
-          jp8Synth.setParameters(surface.parameters());
+        if (val == 127) {
+          surface.turnParamEncoder(1);
+          std::snprintf(statusBanner, sizeof(statusBanner), "PARAM > (%s)", surface.activeParamLabel());
+        } else if (val != 0) {
+          if (surface.turnValueEncoder(static_cast<int8_t>(static_cast<int>(val) - 64))) {
+            jp8Synth.setParameters(surface.parameters());
+          }
         }
         break;
       case 106:
-        if (val > 0) executeSurfaceAction(surface.pressParamEncoder());
+        if (val >= 64) {
+          const uint8_t prevSlot = (surface.currentSlot() + 63) % 64;
+          loadPatchFromSdOrFactory(prevSlot);
+          surface.selectPage(jp8::JP8Page::PATCH);
+        }
         break;
       case 107:
-        if (val > 0) executeSurfaceAction(surface.pressValueEncoder());
+        if (val >= 64) {
+          const uint8_t nextSlot = (surface.currentSlot() + 1) % 64;
+          loadPatchFromSdOrFactory(nextSlot);
+          surface.selectPage(jp8::JP8Page::PATCH);
+        }
         break;
       case 108:
         if (val > 0) {
@@ -3049,28 +3205,46 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
         break;
       }
       case 114: {
-        JP8Parameters p = jp8Synth.getParameters();
-        p.vco2Wave = static_cast<JP8Wave>(val % 5);
-        jp8Synth.setParameters(p);
-        surface.syncExternalParameters(p);
+        if (val >= 64) {
+          executeSurfaceAction(surface.pressValueEncoder());
+          std::snprintf(statusBanner, sizeof(statusBanner), "LOOP (CC114) -> %s", surface.isFineMode() ? "FINE MODE" : "COARSE MODE");
+        } else {
+          JP8Parameters p = jp8Synth.getParameters();
+          p.vco2Wave = static_cast<JP8Wave>(val % 5);
+          jp8Synth.setParameters(p);
+          surface.syncExternalParameters(p);
+        }
         break;
       }
       case 115: {
-        JP8Parameters p = jp8Synth.getParameters();
-        p.keyMode = static_cast<JP8KeyMode>(val % 4);
-        jp8Synth.setParameters(p);
-        surface.syncExternalParameters(p);
+        if (val >= 64) {
+          jp8Synth.noteOn(48, 118);
+          jp8Synth.noteOn(55, 115);
+          jp8Synth.noteOn(60, 120);
+          jp8Synth.noteOn(64, 115);
+          std::snprintf(statusBanner, sizeof(statusBanner), "PLAY (CC115) -> JP-8 CHORD");
+        } else if (val < 4) {
+          JP8Parameters p = jp8Synth.getParameters();
+          p.keyMode = static_cast<JP8KeyMode>(val % 4);
+          jp8Synth.setParameters(p);
+          surface.syncExternalParameters(p);
+        }
         break;
       }
       case 116:
-        trsMidiPacketCount = (val == 0) ? (trsMidiPacketCount + 1) : 0;
-        if (val == 0) jp8Synth.allNotesOff();
+        if (val >= 64 || val == 0) {
+          jp8Synth.allNotesOff();
+          std::snprintf(statusBanner, sizeof(statusBanner), "STOP (CC116) -> ALL NOTES OFF");
+        }
         break;
       case 117:
+        if (val >= 64) {
+          savePatchToSd(surface.currentSlot());
+          surface.selectPage(jp8::JP8Page::PATCH);
+        }
         break;
       case 118: {
         if (val > 0) {
-          trsMidiPacketCount++;
           jp8Synth.noteOn(48, 120);
           jp8Synth.noteOn(55, 118);
           jp8Synth.noteOn(60, 122);
@@ -3095,14 +3269,18 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
     return;
   }
 
+  if (((cc >= 37 && cc <= 44) || (cc >= 80 && cc <= 82)) && val < 64) {
+    return;
+  }
+
   trsMidiPacketCount++;
   jp8Synth.applyLaunchkeyCC(cc, val);
   surface.syncExternalParameters(jp8Synth.getParameters());
   autoSwitchContextualPageForCC(cc);
   lastMovedCC = cc;
   lastMovedVal = val;
-  std::snprintf(statusBanner, sizeof(statusBanner), "CC %u -> %u",
-                static_cast<unsigned>(cc), static_cast<unsigned>(val));
+  std::snprintf(statusBanner, sizeof(statusBanner), "CC %u -> %u (%s)",
+                static_cast<unsigned>(cc), static_cast<unsigned>(val), surface.activeParamLabel());
   uiDirty = true;
   sendUsbWorkstationTelemetry();
 }

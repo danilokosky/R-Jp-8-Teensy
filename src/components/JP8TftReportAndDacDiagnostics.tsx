@@ -830,6 +830,43 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
       {/* TAB 1 (DEFAULT): REVISÃO PINO A PINO DO MIDI P2 TRS (NOVATION LAUNCHKEY MK4 + 6N138 + TEENSY PINO 0 RX1) */}
       {activeTab === 'trs_midi' && (
         <div className="p-5 space-y-6">
+          {/* 1-Click Termux Flash Command Copy Box for Android Mobile */}
+          <div className="bg-emerald-950/40 border-2 border-emerald-500/60 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <div className="flex items-center gap-2">
+                <Terminal className="w-4 h-4 text-emerald-400" />
+                <span className="text-[11px] font-mono font-bold uppercase text-emerald-300">
+                  GRAVADOR TERMUX USB (1-CLIQUE PARA CELULAR ANDROID)
+                </span>
+              </div>
+              <p className="text-xs text-zinc-200 leading-relaxed">
+                Aperte o botão físico da Teensy 4.1, toque no botão verde ao lado para copiar o comando corrigido para a
+                área de transferência e cole direto no aplicativo <strong>Termux</strong>:
+              </p>
+            </div>
+            <button
+              onClick={() =>
+                handleCopy(
+                  'termux_cmd',
+                  `DEV=$(termux-usb -l | tr -d '[]," ' | grep "/001/" | tail -n 1) && echo "Teensy em: $DEV (Olhe a tela do celular/DeX e toque em OK no pop-up USB!)" && termux-usb -r "$DEV" && termux-usb -e "$HOME/run_tlc.sh" "$DEV"`
+                )
+              }
+              className="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-mono text-xs font-bold transition-all flex items-center gap-2 shadow-lg cursor-pointer"
+            >
+              {copiedSnippet === 'termux_cmd' ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  COMANDO TERMUX COPIADO!
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4" />
+                  COPIAR COMANDO TERMUX (1-CLIQUE)
+                </>
+              )}
+            </button>
+          </div>
+
           {/* Critical Firmware Bug Discovery & Fix Banner */}
           <div className="bg-red-950/35 border-2 border-red-500/50 rounded-xl p-4">
             <div className="flex items-start gap-3">
@@ -1243,6 +1280,135 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
                   <span>{item.label}</span>
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* MAPEAMENTO COMPLETO NOVATION LAUNCHKEY MK4 -> ROLAND JUPITER-8 */}
+          <div className="bg-zinc-900/95 border-2 border-orange-500/50 rounded-xl p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-orange-400" />
+                  <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-orange-400">
+                    MAPA DE CONTROLE FÍSICO COMPLETO — NOVATION LAUNCHKEY MK4 (TRS MIDI OUT 31.250 BPS)
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-white mt-1">
+                  O que cada Knob, Fader, Pad RGB e Botão da Launchkey MK4 controla no Roland Jupiter-8 e na Tela TFT
+                </h3>
+              </div>
+              <span className="text-xs font-mono px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                Auto-Switch de Abas na Tela TFT Ativo!
+              </span>
+            </div>
+
+            {/* 1. OS 8 ENCODERS / KNOBS SUPERIORES (CC 21..28) */}
+            <div className="space-y-2">
+              <div className="text-xs font-mono font-bold text-amber-300 uppercase">
+                1. Os 8 Knobs Superiores (Encoders 1 a 8 — Padrão CC 21 a CC 28) &rarr; Trocam automaticamente para a aba correspondente na tela TFT!
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                {[
+                  { knob: 'KNOB 1', cc: 'CC 21 / 74', param: 'VCF Cutoff', range: '30 Hz .. 18 kHz', page: 'ABA VCF' },
+                  { knob: 'KNOB 2', cc: 'CC 22 / 71', param: 'VCF Resonance', range: '0.0 .. 10.0 (Auto-Osc)', page: 'ABA VCF' },
+                  { knob: 'KNOB 3', cc: 'CC 23', param: 'VCF Env Mod', range: 'Profundidade ENV -> Filtro', page: 'ABA VCF' },
+                  { knob: 'KNOB 4', cc: 'CC 24', param: 'VCO Cross-Mod', range: 'X-MOD FM VCO2 -> VCO1', page: 'ABA VCO' },
+                  { knob: 'KNOB 5', cc: 'CC 25', param: 'VCO-2 Detune', range: '-50 .. +50 cents', page: 'ABA VCO' },
+                  { knob: 'KNOB 6', cc: 'CC 26', param: 'VCO-1 Pulse Width', range: 'Largura PWM 5% .. 95%', page: 'ABA VCO' },
+                  { knob: 'KNOB 7', cc: 'CC 27', param: 'HPF Cutoff', range: 'Filtro Passa-Altas 20..1.5kHz', page: 'ABA VCF' },
+                  { knob: 'KNOB 8', cc: 'CC 28', param: 'LFO Rate', range: 'Velocidade LFO 0.1..30 Hz', page: 'ABA MOD' },
+                ].map((k) => (
+                  <div key={k.knob} className="bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-mono font-bold text-orange-400">{k.knob}</span>
+                      <span className="text-[10px] font-mono text-zinc-400">{k.cc}</span>
+                    </div>
+                    <div className="text-xs font-bold text-white">{k.param}</div>
+                    <div className="text-[10px] text-zinc-400 leading-tight">{k.range}</div>
+                    <div className="text-[10px] font-mono text-cyan-400 font-bold pt-0.5">{k.page}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 2. OS 16 DRUM PADS RGB (CANAL 10, NOTAS 36..51) */}
+            <div className="space-y-2">
+              <div className="text-xs font-mono font-bold text-cyan-300 uppercase">
+                2. Os 16 Drum Pads RGB (Canal 10, Notas 36 a 51) &rarr; Central de Presets, Funções Analógicas &amp; Navegação Direta pelas 6 Abas da Tela TFT
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                {[
+                  { pad: 'PAD 1 (N36)', title: 'Preset A1', desc: 'Imperial Jupiter Brass', color: 'border-orange-500/50 text-orange-300' },
+                  { pad: 'PAD 2 (N37)', title: 'Preset A2', desc: 'Hard-Sync Lead', color: 'border-orange-500/50 text-orange-300' },
+                  { pad: 'PAD 3 (N38)', title: 'Preset A3', desc: 'Blade Runner CS/JP Pad', color: 'border-orange-500/50 text-orange-300' },
+                  { pad: 'PAD 4 (N39)', title: 'Preset A4', desc: 'Arpeggio Pluck Bass', color: 'border-orange-500/50 text-orange-300' },
+                  { pad: 'PAD 5 (N40)', title: 'Preset A5', desc: 'Cross-Mod Metallic Bell', color: 'border-orange-500/50 text-orange-300' },
+                  { pad: 'PAD 6 (N41)', title: 'Hard Sync', desc: 'Liga/Desliga VCO-2 Sync', color: 'border-amber-500/50 text-amber-300' },
+                  { pad: 'PAD 7 (N42)', title: '-24dB / -12dB', desc: 'Inclinação Filtro IR3109', color: 'border-amber-500/50 text-amber-300' },
+                  { pad: 'PAD 8 (N43)', title: 'COMPU-TUNE', desc: 'Calibra as 8 Vozes (14-Bit)', color: 'border-emerald-500/50 text-emerald-300' },
+                  { pad: 'PAD 9 (N44)', title: 'Aba 1: VCO', desc: 'Abre VCO / Cicla Onda VCO1', color: 'border-cyan-500/50 text-cyan-300' },
+                  { pad: 'PAD 10 (N45)', title: 'Aba 2: VCF', desc: 'Abre Gráfico Bode IR3109', color: 'border-cyan-500/50 text-cyan-300' },
+                  { pad: 'PAD 11 (N46)', title: 'Aba 3: ENV', desc: 'Abre ADSR / Alterna ENV 1-2', color: 'border-cyan-500/50 text-cyan-300' },
+                  { pad: 'PAD 12 (N47)', title: 'Aba 4: MOD', desc: 'Abre MOD / Cicla Key Mode', color: 'border-cyan-500/50 text-cyan-300' },
+                  { pad: 'PAD 13 (N48)', title: 'Aba 5: PATCH', desc: 'Abre Matriz 64 Slots SD', color: 'border-cyan-500/50 text-cyan-300' },
+                  { pad: 'PAD 14 (N49)', title: 'Aba 6: SYS', desc: 'Abre Telemetria DSP/Vozes', color: 'border-cyan-500/50 text-cyan-300' },
+                  { pad: 'PAD 15 (N50)', title: 'UNISON 8-Vozes', desc: 'Alterna Unison Detune / Poly', color: 'border-purple-500/50 text-purple-300' },
+                  { pad: 'PAD 16 (N51)', title: 'SAVE TO SD', desc: 'Salva Patch no Cartão SD', color: 'border-red-500/50 text-red-300' },
+                ].map((p) => (
+                  <div key={p.pad} className={`bg-zinc-950 border ${p.color} rounded-lg p-2.5 space-y-1`}>
+                    <div className="text-[10px] font-mono font-bold">{p.pad}</div>
+                    <div className="text-xs font-bold text-white">{p.title}</div>
+                    <div className="text-[10px] text-zinc-400 leading-tight">{p.desc}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. OS 9 FADERS (CC 53..61) + 9 BOTÕES DE FADER (CC 37..45) + BOTÕES DE TRANSPORTE (CC 102..117) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3.5 space-y-2">
+                <div className="text-xs font-mono font-bold text-emerald-400 uppercase">
+                  3. Os 9 Faders Deslizantes (CC 53 a CC 61)
+                </div>
+                <ul className="text-xs text-zinc-300 space-y-1 font-mono">
+                  <li>• <strong>Fader 1..4 (CC 53..56):</strong> ENV-1 Attack, Decay, Sustain, Release (Filtro/Pitch)</li>
+                  <li>• <strong>Fader 5..8 (CC 57..60):</strong> ENV-2 Attack, Decay, Sustain, Release (VCA Amp)</li>
+                  <li>• <strong>Fader 9 Master (CC 61):</strong> Source Mix Balanço VCO-1 / VCO-2</li>
+                  <li>• <strong>Mod Wheel (CC 1) + Pitch Wheel:</strong> Vibrato LFO Depth &amp; Pitch Bend</li>
+                </ul>
+              </div>
+
+              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3.5 space-y-2">
+                <div className="text-xs font-mono font-bold text-orange-400 uppercase">
+                  4. Os 9 Botões Abaixo dos Faders (CC 37 a CC 45)
+                </div>
+                <ul className="text-xs text-zinc-300 space-y-1 font-mono">
+                  <li>• <strong>Botão F1 (CC 37):</strong> Cicla Onda VCO-1 (SAW/PULSE/SQR/TRI/NOISE)</li>
+                  <li>• <strong>Botão F2 (CC 38):</strong> Cicla Onda VCO-2 (SAW/PULSE/SQR/TRI/NOISE)</li>
+                  <li>• <strong>Botão F3 (CC 39):</strong> Liga/Desliga Hard Sync (VCO-2 &rarr; VCO-1)</li>
+                  <li>• <strong>Botão F4 (CC 40):</strong> Alterna Filtro IR3109 (-24 dB &harr; -12 dB)</li>
+                  <li>• <strong>Botão F5 (CC 41):</strong> Alterna Edição ENV-1 &harr; ENV-2</li>
+                  <li>• <strong>Botão F6 (CC 42):</strong> Cicla Modo POLY-1 / POLY-2 / UNISON / SOLO</li>
+                  <li>• <strong>Botão F7 (CC 43):</strong> Liga/Desliga Modo COMPARE</li>
+                  <li>• <strong>Botão F8 (CC 44):</strong> Dispara Calibração COMPU-TUNE 14-Bit</li>
+                  <li>• <strong>Botão F9 (CC 45):</strong> Salva Patch no Cartão MicroSD</li>
+                </ul>
+              </div>
+
+              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3.5 space-y-2">
+                <div className="text-xs font-mono font-bold text-cyan-400 uppercase">
+                  5. Botões de Navegação e Transporte (CC 102 a CC 117)
+                </div>
+                <ul className="text-xs text-zinc-300 space-y-1 font-mono">
+                  <li>• <strong>Track &lt; / Track &gt; (CC 102 / 103):</strong> Navega entre as 6 Abas da Tela TFT (`VCO..SYS`)</li>
+                  <li>• <strong>Scene &uarr; / Scene &darr; (CC 104 / 105):</strong> Seleciona Parâmetro Anterior / Próximo no `ENC 1`</li>
+                  <li>• <strong>Patch &uarr; / Patch &darr; (CC 106 / 107):</strong> Carrega Preset Anterior / Próximo (`A1..H8`)</li>
+                  <li>• <strong>Loop (CC 114):</strong> Alterna Ajuste Fino (`FINE`) / Grosso (`COARSE`) no `ENC 2`</li>
+                  <li>• <strong>Play (CC 115):</strong> Toca Acorde Teste Jupiter-8</li>
+                  <li>• <strong>Stop (CC 116):</strong> Panic / All Notes Off</li>
+                  <li>• <strong>Record (CC 117):</strong> Salva Preset Atual no MicroSD</li>
+                </ul>
+              </div>
             </div>
           </div>
         </div>

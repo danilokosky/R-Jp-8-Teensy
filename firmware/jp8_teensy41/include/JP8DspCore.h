@@ -301,7 +301,32 @@ public:
       case 61: params_.sourceMix      = norm; break;
       // Sustain Pedal
       case 64: setSustainPedal(val >= 64); break;
-      // Botões/Pads de Atalho
+      // Launchkey MK4 8 Botões abaixo dos Faders (CC 37..44, acionados ao pressionar val >= 64)
+      case 37:
+        if (val >= 64) {
+          params_.vco1Wave = static_cast<JP8Wave>((static_cast<int>(params_.vco1Wave) + 1) % 5);
+        }
+        break;
+      case 38:
+        if (val >= 64) {
+          params_.vco2Wave = static_cast<JP8Wave>((static_cast<int>(params_.vco2Wave) + 1) % 5);
+        }
+        break;
+      case 39:
+        if (val >= 64) params_.hardSync = !params_.hardSync;
+        break;
+      case 40:
+        if (val >= 64) params_.vcfSlopeDb = (params_.vcfSlopeDb == 24) ? 12 : 24;
+        break;
+      case 42:
+        if (val >= 64) {
+          params_.keyMode = static_cast<JP8KeyMode>((static_cast<int>(params_.keyMode) + 1) % 4);
+        }
+        break;
+      case 44:
+        if (val >= 64) runCompuTune();
+        break;
+      // Botões/Pads de Atalho Direto (CC 80..82)
       case 80: params_.hardSync   = (val >= 64); break;
       case 81: params_.vcfSlopeDb = (val >= 64) ? 24 : 12; break;
       case 82: if (val >= 64) runCompuTune(); break;
