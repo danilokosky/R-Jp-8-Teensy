@@ -2804,7 +2804,9 @@ static char statusBanner[36] = "ROLAND JUPITER-8 READY";
 static uint8_t lastMovedCC = 74;
 static uint8_t lastMovedVal = 96;
 static uint8_t lastMidiNote = 60;
+static uint8_t lastMidiChannel = 1;
 static uint32_t trsMidiPacketCount = 0;
+static uint32_t trsHeartbeatCount = 0;
 static uint8_t scopePhaseOffset = 0;
 static bool uiDirty = true;
 
@@ -2912,14 +2914,15 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   if (channel < 1 || channel > 16 || note > 127 || velocity > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel() && channel != 10) return;
   trsMidiPacketCount++;
+  lastMidiChannel = channel;
   if (velocity == 0) {
     jp8Synth.noteOff(note);
     uiDirty = true;
     return;
   }
   lastMidiNote = note;
-  std::snprintf(statusBanner, sizeof(statusBanner), "MIDI NOTE %u VEL %u",
-                static_cast<unsigned>(note), static_cast<unsigned>(velocity));
+  std::snprintf(statusBanner, sizeof(statusBanner), "CH%u NOTE %u VEL %u",
+                static_cast<unsigned>(channel), static_cast<unsigned>(note), static_cast<unsigned>(velocity));
   if (channel == 10 && note >= 36 && note <= 43) {
     const uint8_t padIndex = note - 36;
     if (padIndex < 5) {
@@ -3117,10 +3120,31 @@ void handleProgramChange(uint8_t channel, uint8_t program) {
   if (channel < 1 || channel > 16 || program > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
+  lastMidiChannel = channel;
   loadPatchFromSdOrFactory(program % 64);
   surface.selectPage(jp8::JP8Page::PATCH);
   uiDirty = true;
   sendUsbWorkstationTelemetry();
+}
+
+void handleAfterTouchChannel(uint8_t channel, uint8_t pressure) {
+  if (channel < 1 || channel > 16 || pressure > 127) return;
+  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
+  trsMidiPacketCount++;
+  lastMidiChannel = channel;
+  uiDirty = true;
+}
+
+void handleMidiClock() {
+  trsHeartbeatCount++;
+  if ((trsHeartbeatCount & 0x1Fu) == 1u) {
+    uiDirty = true;
+  }
+}
+
+void handleActiveSensing() {
+  trsHeartbeatCount++;
+  uiDirty = true;
 }
 
 void drawRolandVerticalFader(int x, int y, int w, int h, float norm0To1,
@@ -3520,10 +3544,19 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.setCursor(8, 198);
   tft.printf("%-12.12s", surface.activeParamLabel());
 
-  tft.setTextColor(COL_TEXT_MUTED, COL_PANEL_SLATE);
+  tft.setTextColor(trsMidiPacketCount > 0 ? COL_JP8_EMERALD : (trsHeartbeatCount > 0 ? COL_JP8_CYAN : COL_TEXT_MUTED), COL_PANEL_SLATE);
   tft.setTextSize(1);
   tft.setCursor(8, 224);
-  tft.print("TRS P2 + USB MIDI READY");
+  if (trsMidiPacketCount > 0) {
+    tft.printf("RX1 OK! CH:%u PKT:%lu",
+               static_cast<unsigned>(lastMidiChannel),
+               static_cast<unsigned long>(trsMidiPacketCount % 10000));
+  } else if (trsHeartbeatCount > 0) {
+    tft.printf("RX1 31250 OK (%lu HB)",
+               static_cast<unsigned long>(trsHeartbeatCount % 1000));
+  } else {
+    tft.print("RX1 PIN0: WAIT 31250");
+  }
 
   tft.fillRect(162, 178, 155, 59, COL_PANEL_SLATE);
   tft.drawRect(162, 178, 155, 59, COL_JP8_CYAN);
@@ -3644,6 +3677,7 @@ void setup() {
   panelI2c.begin();
   faderMuxReady = (JP8_ENABLE_STAGE2_PANEL != 0);
 
+  pinMode(0, INPUT_PULLUP);
   Serial1.addMemoryForRead(serial1RxBuffer, sizeof(serial1RxBuffer));
   Serial1.addMemoryForWrite(serial1TxBuffer, sizeof(serial1TxBuffer));
   trsMidi.setHandleNoteOn(handleNoteOn);
@@ -3651,9 +3685,15 @@ void setup() {
   trsMidi.setHandleControlChange(handleControlChange);
   trsMidi.setHandlePitchBend(handlePitchBend);
   trsMidi.setHandleProgramChange(handleProgramChange);
+  trsMidi.setHandleAfterTouchChannel(handleAfterTouchChannel);
+  trsMidi.setHandleClock(handleMidiClock);
+  trsMidi.setHandleActiveSensing(handleActiveSensing);
   trsMidi.begin(MIDI_CHANNEL_OMNI);
   trsMidi.turnThruOff();
-  pinMode(0, INPUT_PULLUP);
+#if defined(__IMXRT1062__)
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B0_03 =
+      IOMUXC_PAD_PKE | IOMUXC_PAD_PUE | IOMUXC_PAD_PUS(3) | IOMUXC_PAD_HYS | IOMUXC_PAD_DSE(6);
+#endif
   delay(5);
   while (Serial1.available() > 0) { Serial1.read(); }
 
@@ -3662,6 +3702,7 @@ void setup() {
   usbMIDI.setHandleControlChange(handleControlChange);
   usbMIDI.setHandlePitchChange(handlePitchBend);
   usbMIDI.setHandleProgramChange(handleProgramChange);
+  usbMIDI.setHandleAfterTouchChannel(handleAfterTouchChannel);
 
   loadPatchFromSdOrFactory(0);
   std::snprintf(statusBanner, sizeof(statusBanner), "JUPITER-8 DSP ENGINE ONLINE");
@@ -3674,6 +3715,7 @@ elapsedMillis autoSweepTimer;
 elapsedMillis panelPollTimer;
 elapsedMillis faderScanTimer;
 elapsedMillis tuneDebounceTimer;
+elapsedMillis tx1LoopbackBeaconTimer;
 bool lastTuneBtnState = HIGH;
 uint8_t autoTestStep = 0;
 bool autoTestNoteGate = false;
@@ -3682,6 +3724,11 @@ float autoSweepPhase = 0.0f;
 void loop() {
   int serialBudget = 16;
   while (serialBudget-- > 0 && trsMidi.read()) {}
+
+  if (trsMidiPacketCount == 0 && tx1LoopbackBeaconTimer >= 500) {
+    tx1LoopbackBeaconTimer = 0;
+    Serial1.write(0xFE);
+  }
 
   int usbBudget = 16;
   while (usbBudget-- > 0 && usbMIDI.read()) {}

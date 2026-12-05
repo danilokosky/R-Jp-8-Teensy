@@ -79,6 +79,19 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
     const runOutput = execFileSync(outBin, [], { encoding: 'utf8' });
     assert.ok(runOutput.includes('[OK] JP-8 C++17 DSP Engine'));
     assert.ok(runOutput.includes('Desktop Pro Control Surface'));
+
+    // Verify Teensy 4.1 Pin 0 (RX1 / LPUART6_RX) IOMUXC ordering and live TRS MIDI telemetry in src/main.cpp
+    const mainCpp = files.find((f) => f.path === 'src/main.cpp')?.content ?? '';
+    const pinMode0Idx = mainCpp.indexOf('pinMode(0, INPUT_PULLUP);');
+    const trsBeginIdx = mainCpp.indexOf('trsMidi.begin(MIDI_CHANNEL_OMNI);');
+    assert.ok(pinMode0Idx > 0 && trsBeginIdx > 0, 'pinMode(0) and trsMidi.begin must exist in src/main.cpp');
+    assert.ok(
+      pinMode0Idx < trsBeginIdx,
+      'pinMode(0, INPUT_PULLUP) must be called BEFORE trsMidi.begin() so LPUART6_RX (ALT2) mux is not overwritten to GPIO (ALT5)'
+    );
+    assert.ok(mainCpp.includes('IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B0_03'));
+    assert.ok(mainCpp.includes('RX1 OK! CH:%u PKT:%lu'));
+    assert.ok(mainCpp.includes('Serial1.write(0xFE);'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

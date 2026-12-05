@@ -21,13 +21,18 @@ interface Props {
 }
 
 export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord }) => {
-  const [activeTab, setActiveTab] = useState<'dac_audit' | 'tft_report' | 'android_audio'>('dac_audit');
+  const [activeTab, setActiveTab] = useState<'trs_midi' | 'dac_audit' | 'tft_report' | 'android_audio'>('trs_midi');
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({
-    xsmt_high: false,
-    gnd_star: false,
+    xsmt_high: true,
+    gnd_star: true,
     i2s_dse6: true,
-    sck_pin23: false,
-    vin_5v: false,
+    sck_pin23: true,
+    vin_5v: true,
+    midi_fw_mux: true,
+    midi_trs_cable: false,
+    midi_6n138_vcc_gnd: false,
+    midi_6n138_pullup: false,
+    midi_tip_ring_polarity: false,
   });
   const [copiedSnippet, setCopiedSnippet] = useState<string | null>(null);
 
@@ -53,22 +58,33 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center flex-wrap gap-2">
               <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
-                TELA TFT 100% ESTABILIZADA (CONGELADA)
+                ÁUDIO DAC + TELA TFT 16 MHz 100% OK
               </span>
-              <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
-                REVISÃO PINO A PINO GY-PCM5102A + ANDROID OTG
+              <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 border border-orange-500/30 font-bold">
+                NOVO: REVISÃO PINO A PINO MIDI P2 TRS (LAUNCHKEY MK4 + 6N138)
               </span>
             </div>
             <h2 className="text-lg font-bold tracking-tight text-white mt-1">
-              Laudo Técnico Oficial da Tela ILI9341 & Diagnóstico Profundo do Áudio (DAC Placa Roxa + Som Nativo Android)
+              Central de Revisão Hardware: MIDI P2 TRS (Launchkey MK4 + 6N138), DAC GY-PCM5102A &amp; Tela TFT Turbo
             </h2>
           </div>
         </div>
 
         {/* Navigation Tabs */}
         <div className="flex flex-wrap items-center gap-1.5 bg-zinc-900/90 p-1 rounded-lg border border-zinc-800">
+          <button
+            onClick={() => setActiveTab('trs_midi')}
+            className={`px-3 py-1.5 rounded text-xs font-mono font-bold transition-all flex items-center gap-1.5 ${
+              activeTab === 'trs_midi'
+                ? 'bg-orange-500 text-zinc-950 shadow'
+                : 'text-zinc-300 hover:text-white hover:bg-zinc-800'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            1. MIDI P2 TRS (Launchkey MK4 + 6N138)
+          </button>
           <button
             onClick={() => setActiveTab('dac_audit')}
             className={`px-3 py-1.5 rounded text-xs font-mono font-bold transition-all flex items-center gap-1.5 ${
@@ -78,7 +94,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             }`}
           >
             <Volume2 className="w-3.5 h-3.5" />
-            1. Revisão Pino a Pino DAC (Placa Roxa)
+            2. DAC Placa Roxa (OK)
           </button>
           <button
             onClick={() => setActiveTab('android_audio')}
@@ -89,7 +105,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" />
-            2. Correção Som Nativo no Android (Anti-Mute OTG)
+            3. Som Nativo Android
           </button>
           <button
             onClick={() => setActiveTab('tft_report')}
@@ -100,7 +116,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            3. Laudo Técnico: Estabilização da Tela TFT
+            4. Laudo Tela TFT 30-45 FPS (OK)
           </button>
         </div>
       </div>
@@ -806,6 +822,427 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
                 disso, você pode ajustar a frequência SPI da tela em tempo real sem recompilar enviando o{' '}
                 <code className="font-mono text-amber-300">MIDI CC 119</code> com valor de `3` (3 MHz) até `28` (28 MHz)!
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1 (DEFAULT): REVISÃO PINO A PINO DO MIDI P2 TRS (NOVATION LAUNCHKEY MK4 + 6N138 + TEENSY PINO 0 RX1) */}
+      {activeTab === 'trs_midi' && (
+        <div className="p-5 space-y-6">
+          {/* Critical Firmware Bug Discovery & Fix Banner */}
+          <div className="bg-red-950/35 border-2 border-red-500/50 rounded-xl p-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+              <div className="space-y-2 text-xs text-zinc-200 leading-relaxed">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-mono text-[10px] font-bold">
+                    CAUSA #1 ENCONTRADA NO FIRMWARE E JÁ CORRIGIDA!
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono text-[10px] font-bold">
+                    PINO 0 (RX1 / LPUART6_RX) RECONECTADO
+                  </span>
+                </div>
+                <p className="font-bold text-white text-sm">
+                  Por que a Teensy 4.1 não estava recebendo NENHUM sinal no Pino 0 (`RX1`), mesmo com o circuito ligado?
+                </p>
+                <p>
+                  No firmware anterior, dentro do <code className="font-mono text-amber-300">setup()</code>, a linha{' '}
+                  <code className="font-mono text-red-300">pinMode(0, INPUT_PULLUP);</code> estava sendo chamada{' '}
+                  <strong>DEPOIS</strong> de <code className="font-mono text-amber-300">trsMidi.begin(MIDI_CHANNEL_OMNI);</code>!
+                  No processador <strong>NXP i.MX RT1062 da Teensy 4.1</strong>, chamar{' '}
+                  <code className="font-mono text-red-300">pinMode(0, INPUT_PULLUP)</code> <em>após</em>{' '}
+                  <code className="font-mono">Serial1.begin(31250)</code> sobrescreve o multiplexador físico do Pino 0 (
+                  <code className="font-mono">IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B0_03</code>) do modo{' '}
+                  <code className="font-mono text-emerald-300">ALT2 (LPUART6_RX / Serial1)</code> de volta para{' '}
+                  <code className="font-mono text-red-300">ALT5 (GPIO1_IO03 digital comum)</code> —{' '}
+                  <strong>desconectando fisicamente o Pino 0 do receptor UART hardware dentro do chip!</strong>
+                </p>
+                <p className="text-emerald-300 font-semibold">
+                  ✓ Correção já aplicada no código: Movemos <code className="font-mono">pinMode(0, INPUT_PULLUP)</code> para{' '}
+                  <strong>ANTES</strong> de <code className="font-mono">trsMidi.begin(MIDI_CHANNEL_OMNI)</code> e, após o{' '}
+                  <code className="font-mono">begin()</code>, programamos diretamente apenas o registrador{' '}
+                  <code className="font-mono">IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B0_03</code> (mantendo o MUX travado em{' '}
+                  <code className="font-mono">ALT2 = Serial1 RX1</code> com Pull-Up interno + Histerese Schmitt Trigger)!
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* 1:1 Visual SVG Diagram: Launchkey MK4 -> Cabo P2 TRS -> Jack P2 -> 6N138 (DIP-8) -> Teensy 4.1 Pino 0 */}
+          <div className="bg-zinc-900/95 border border-zinc-800 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-mono uppercase tracking-widest text-orange-400 font-bold">
+                  MAPA VISUAL 1:1 DE BANCADA (PADRÃO TRS MIDI TYPE-A — NOVATION LAUNCHKEY MK4)
+                </span>
+                <h3 className="text-sm font-bold text-white">
+                  Ligação Pino a Pino: Jack P2 TRS 3.5mm &rarr; Optoacoplador 6N138 (8 Pinos DIP) &rarr; Teensy 4.1 (Pino 0 RX1)
+                </h3>
+              </div>
+              <span className="text-[11px] font-mono px-2.5 py-1 rounded bg-orange-500/15 text-orange-300 border border-orange-500/30">
+                31.250 bps • Isolamento Óptico 6N138
+              </span>
+            </div>
+
+            <div className="w-full overflow-x-auto bg-zinc-950 border border-zinc-800 rounded-lg p-3">
+              <svg viewBox="0 0 920 340" className="w-full min-w-[760px] h-auto">
+                {/* Background Grid */}
+                <rect x="0" y="0" width="920" height="340" fill="#090a0f" rx="8" />
+
+                {/* 1. NOVATION LAUNCHKEY MK4 + PLUGUE P2 TRS 3.5MM */}
+                <rect x="16" y="24" width="230" height="292" rx="8" fill="#12141d" stroke="#f97316" strokeWidth="1.5" />
+                <text x="30" y="48" fill="#f97316" fontSize="12" fontFamily="monospace" fontWeight="bold">
+                  1. PLUGUE P2 ESTÉREO (TRS)
+                </text>
+                <text x="30" y="65" fill="#a1a1aa" fontSize="10" fontFamily="monospace">
+                  Saída &quot;MIDI OUT&quot; Launchkey MK4
+                </text>
+                <text x="30" y="80" fill="#34d399" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  Padrão TRS Type-A (MMA Oficial)
+                </text>
+
+                {/* TRS Plug Visual Drawing */}
+                {/* Sleeve */}
+                <rect x="34" y="198" width="75" height="28" fill="#52525b" stroke="#a1a1aa" strokeWidth="1.5" />
+                <text x="45" y="216" fill="#ffffff" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  SLEEVE (Corpo)
+                </text>
+                {/* Black insulator 1 */}
+                <rect x="109" y="198" width="6" height="28" fill="#09090b" />
+                {/* Ring */}
+                <rect x="115" y="138" width="52" height="26" fill="#f59e0b" stroke="#fef08a" strokeWidth="1.5" />
+                <text x="122" y="155" fill="#09090b" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  RING (Anel)
+                </text>
+                {/* Black insulator 2 */}
+                <rect x="167" y="138" width="6" height="26" fill="#09090b" />
+                {/* Tip */}
+                <polygon points="173,166 212,166 226,179 212,192 173,192" fill="#38bdf8" stroke="#bae6fd" strokeWidth="1.5" />
+                <text x="179" y="183" fill="#09090b" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  TIP (Ponta)
+                </text>
+
+                {/* Labels inside Box 1 */}
+                <text x="30" y="115" fill="#fbbf24" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  • RING (Anel do meio) = Pino 4 DIN
+                </text>
+                <text x="30" y="129" fill="#d4d4d8" fontSize="10" fontFamily="monospace">
+                  Fonte de Corrente (+3.3V/+5V MIDI)
+                </text>
+                <text x="30" y="252" fill="#38bdf8" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  • TIP (Ponta do P2) = Pino 5 DIN
+                </text>
+                <text x="30" y="266" fill="#d4d4d8" fontSize="10" fontFamily="monospace">
+                  Pulso de Dados MIDI (Sink 31.250)
+                </text>
+                <text x="30" y="292" fill="#a1a1aa" fontSize="10" fontFamily="monospace">
+                  • SLEEVE (Corpo) = Blindagem (Isolado)
+                </text>
+
+                {/* Wire from RING -> 220 Ohm Resistor -> 6N138 Pin 2 */}
+                <line x1="167" y1="151" x2="275" y2="151" stroke="#f59e0b" strokeWidth="3" />
+                {/* 220 Ohm Resistor Box */}
+                <rect x="275" y="139" width="68" height="24" rx="4" fill="#27272a" stroke="#f59e0b" strokeWidth="2" />
+                <text x="287" y="155" fill="#fde047" fontSize="11" fontFamily="monospace" fontWeight="bold">
+                  220 Ω
+                </text>
+                <line x1="343" y1="151" x2="390" y2="151" stroke="#f59e0b" strokeWidth="3" />
+
+                {/* Wire from TIP -> 6N138 Pin 3 */}
+                <line x1="226" y1="179" x2="310" y2="179" stroke="#38bdf8" strokeWidth="3" />
+                <line x1="310" y1="179" x2="310" y2="195" stroke="#38bdf8" strokeWidth="3" />
+                <line x1="310" y1="195" x2="390" y2="195" stroke="#38bdf8" strokeWidth="3" />
+
+                {/* Optional 1N4148 Protection Diode note */}
+                <text x="260" y="225" fill="#94a3b8" fontSize="9.5" fontFamily="monospace">
+                  DICA: Se inverter TIP e RING
+                </text>
+                <text x="260" y="238" fill="#fb923c" fontSize="9.5" fontFamily="monospace" fontWeight="bold">
+                  na protoboard, o LED do 6N138
+                </text>
+                <text x="260" y="251" fill="#fb923c" fontSize="9.5" fontFamily="monospace" fontWeight="bold">
+                  não acende! Teste inverter os 2!
+                </text>
+
+                {/* 2. OPTOACOPLADOR 6N138 (DIP-8 VISTA POR CIMA) */}
+                <rect x="390" y="72" width="185" height="196" rx="6" fill="#18181b" stroke="#e4e4e7" strokeWidth="2" />
+                {/* Top Half-Moon Notch */}
+                <path d="M 465 72 A 17 17 0 0 0 499 72" fill="#090a0f" stroke="#e4e4e7" strokeWidth="2" />
+                <circle cx="412" cy="92" r="4" fill="#f97316" />
+                <text x="435" y="96" fill="#ffffff" fontSize="13" fontFamily="monospace" fontWeight="bold">
+                  6N138 (DIP-8)
+                </text>
+                <text x="422" y="254" fill="#a1a1aa" fontSize="9.5" fontFamily="monospace">
+                  Vista de Cima (Meia-Lua ↑)
+                </text>
+
+                {/* Left Pins 1..4 */}
+                {/* Pin 1 */}
+                <rect x="376" y="102" width="14" height="10" fill="#71717a" />
+                <text x="398" y="111" fill="#71717a" fontSize="10" fontFamily="monospace">
+                  1: NC (Livre)
+                </text>
+                {/* Pin 2 */}
+                <rect x="376" y="146" width="14" height="10" fill="#f59e0b" />
+                <text x="398" y="155" fill="#fde047" fontSize="10.5" fontFamily="monospace" fontWeight="bold">
+                  2: ÂNODO (+) LED
+                </text>
+                {/* Pin 3 */}
+                <rect x="376" y="190" width="14" height="10" fill="#38bdf8" />
+                <text x="398" y="199" fill="#7dd3fc" fontSize="10.5" fontFamily="monospace" fontWeight="bold">
+                  3: CÁTODO (-) LED
+                </text>
+                {/* Pin 4 */}
+                <rect x="376" y="226" width="14" height="10" fill="#71717a" />
+                <text x="398" y="235" fill="#71717a" fontSize="10" fontFamily="monospace">
+                  4: NC (Livre)
+                </text>
+
+                {/* Right Pins 8..5 */}
+                {/* Pin 8 (VCC 3.3V) */}
+                <rect x="575" y="102" width="14" height="10" fill="#ef4444" />
+                <text x="502" y="111" fill="#fca5a5" fontSize="10.5" fontFamily="monospace" fontWeight="bold">
+                  VCC (+3.3V) :8
+                </text>
+                {/* Pin 7 (VE) */}
+                <rect x="575" y="146" width="14" height="10" fill="#a855f7" />
+                <text x="502" y="155" fill="#d8b4fe" fontSize="10" fontFamily="monospace">
+                  VE (Base) :7
+                </text>
+                {/* Pin 6 (VO -> RX1 Pin 0) */}
+                <rect x="575" y="190" width="14" height="10" fill="#10b981" />
+                <text x="495" y="199" fill="#6ee7b7" fontSize="10.5" fontFamily="monospace" fontWeight="bold">
+                  VO (Saída RX) :6
+                </text>
+                {/* Pin 5 (GND) */}
+                <rect x="575" y="226" width="14" height="10" fill="#a1a1aa" />
+                <text x="515" y="235" fill="#e4e4e7" fontSize="10.5" fontFamily="monospace" fontWeight="bold">
+                  GND (0V) :5
+                </text>
+
+                {/* Connections from Right Side of 6N138 to Teensy 4.1 */}
+                {/* Pin 8 -> +3.3V Rail */}
+                <line x1="589" y1="107" x2="720" y2="107" stroke="#ef4444" strokeWidth="3" />
+                {/* Pull-up Resistor 470 Ohm / 1k Ohm between +3.3V (Pin 8 line) and Pin 6 (VO line) */}
+                <line x1="650" y1="107" x2="650" y2="128" stroke="#10b981" strokeWidth="2.5" />
+                <rect x="620" y="128" width="60" height="42" rx="4" fill="#064e3b" stroke="#10b981" strokeWidth="2" />
+                <text x="630" y="146" fill="#6ee7b7" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  470 Ω
+                </text>
+                <text x="626" y="161" fill="#a7f3d0" fontSize="9" fontFamily="monospace">
+                  (ou 1kΩ)
+                </text>
+                <line x1="650" y1="170" x2="650" y2="195" stroke="#10b981" strokeWidth="2.5" />
+
+                {/* Pin 6 (VO) -> Teensy Pin 0 (RX1) */}
+                <line x1="589" y1="195" x2="720" y2="195" stroke="#10b981" strokeWidth="3.5" />
+
+                {/* Pin 7 (VE) -> 4.7k/10k to GND (optional/recommended) */}
+                <line x1="589" y1="151" x2="612" y2="151" stroke="#a855f7" strokeWidth="2" strokeDasharray="3,2" />
+                <text x="592" y="285" fill="#c084fc" fontSize="9.5" fontFamily="monospace">
+                  *Pino 7 (VE): resistor 4.7kΩ~10kΩ p/ GND (ou deixar aberto)
+                </text>
+
+                {/* Pin 5 (GND) -> Teensy GND */}
+                <line x1="589" y1="231" x2="720" y2="231" stroke="#9ca3af" strokeWidth="3" />
+
+                {/* 3. TEENSY 4.1 */}
+                <rect x="720" y="42" width="184" height="256" rx="8" fill="#0f172a" stroke="#10b981" strokeWidth="2" />
+                <text x="738" y="68" fill="#10b981" fontSize="13" fontFamily="monospace" fontWeight="bold">
+                  3. TEENSY 4.1
+                </text>
+                <text x="738" y="84" fill="#94a3b8" fontSize="10" fontFamily="monospace">
+                  UART Hardware Serial1
+                </text>
+
+                {/* 3.3V Pin on Teensy */}
+                <rect x="720" y="96" width="150" height="24" fill="#7f1d1d" />
+                <text x="730" y="112" fill="#fecaca" fontSize="11" fontFamily="monospace" fontWeight="bold">
+                  Pino 3.3V (Alimentação)
+                </text>
+
+                {/* Pin 0 (RX1) on Teensy */}
+                <rect x="720" y="182" width="168" height="26" fill="#065f46" stroke="#34d399" strokeWidth="1.5" />
+                <text x="730" y="199" fill="#ecfdf5" fontSize="11" fontFamily="monospace" fontWeight="bold">
+                  Pino 0 (RX1 • 31250)
+                </text>
+
+                {/* Pin 5 GND on Teensy */}
+                <rect x="720" y="219" width="150" height="24" fill="#27272a" />
+                <text x="730" y="235" fill="#e4e4e7" fontSize="11" fontFamily="monospace" fontWeight="bold">
+                  Pino GND (0V Comum)
+                </text>
+
+                {/* Pin 1 (TX1 Loopback Beacon) */}
+                <rect x="720" y="256" width="168" height="28" fill="#1e293b" stroke="#38bdf8" strokeWidth="1" strokeDasharray="3,2" />
+                <text x="728" y="274" fill="#7dd3fc" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                  Pino 1 (TX1 Autoteste)
+                </text>
+              </svg>
+            </div>
+          </div>
+
+          {/* 4 Common Causes & Step-by-Step Verification Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Passo 1: Teste Loopback de 3 Segundos (Pino 1 -> Pino 0) */}
+            <div className="bg-zinc-900 border border-cyan-500/40 rounded-lg p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                  TESTE #1 (3 SEGUNDOS NA PROTOBOARD)
+                </span>
+                <span className="text-[11px] font-mono text-cyan-400 font-bold">Pino 1 (TX1) &rarr; Pino 0 (RX1)</span>
+              </div>
+              <h4 className="text-sm font-bold text-white">
+                Autoteste de Loopback: Confirmar que o Pino 0 da Teensy está lendo 31.250 bps
+              </h4>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                No firmware novo que acabamos de gerar, o <strong>Pino 1 (`TX1`)</strong> da Teensy 4.1 emite
+                automaticamente um pulso MIDI <code className="font-mono text-cyan-300">0xFE (Active Sensing)</code> a{' '}
+                <strong>31.250 bps</strong> a cada 500 ms.
+              </p>
+              <div className="bg-cyan-950/40 border border-cyan-500/30 rounded p-2.5 text-xs text-cyan-100">
+                <strong>COMO TESTAR AGORA:</strong> Encoste um fio jumper diretamente entre o{' '}
+                <strong>Pino 1 (`TX1`)</strong> e o <strong>Pino 0 (`RX1`)</strong> da Teensy 4.1. Olhe para o canto
+                inferior esquerdo da tela TFT: o texto mudará imediatamente de{' '}
+                <code className="font-mono text-zinc-300">RX1 PIN0: WAIT 31250</code> para{' '}
+                <code className="font-mono text-cyan-300 font-bold">RX1 31250 OK (1 HB, 2 HB...)</code>! Isso prova em 3
+                segundos que o receptor UART da Teensy está 100% ativo.
+              </div>
+            </div>
+
+            {/* Passo 2: Resistor de Pull-Up 470R / 1k no Pino 6 do 6N138 */}
+            <div className="bg-zinc-900 border border-emerald-500/40 rounded-lg p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  VERIFICAÇÃO #2 (OPTOACOPLADOR 6N138)
+                </span>
+                <span className="text-[11px] font-mono text-emerald-400 font-bold">Pinos 5, 6, 8 do 6N138</span>
+              </div>
+              <h4 className="text-sm font-bold text-white">
+                O Pino 6 (`VO`) do 6N138 é Coletor-Aberto e exige Pull-Up de `470 Ω` (ou `1 kΩ`) para `+3.3V`!
+              </h4>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                O transistor interno do <strong>6N138</strong> (pino 6) só consegue puxar a tensão para{' '}
+                <code className="font-mono">0V (GND)</code> quando o LED infravermelho acende; ele{' '}
+                <strong>não fornece 3.3V sozinho</strong>! Sem o resistor externo de{' '}
+                <code className="font-mono text-emerald-300">470 Ω</code> (ou <code className="font-mono">1 kΩ</code>)
+                entre o <strong>Pino 6 (`VO`)</strong> e o <strong>`+3.3V` (Pino 8)</strong>, a onda quadrada de 31.250
+                bps fica deformada (sobe devagar demais) e a UART descarta os bytes por erro de <em>Framing</em>.
+              </p>
+              <div className="bg-emerald-950/40 border border-emerald-500/30 rounded p-2.5 text-xs text-emerald-100 font-mono">
+                • <strong>Pino 8 do 6N138</strong> &rarr; <strong>+3.3V</strong> da Teensy 4.1
+                <br />• <strong>Pino 5 do 6N138</strong> &rarr; <strong>GND</strong> da Teensy 4.1
+                <br />• <strong>Pino 6 do 6N138</strong> &rarr; <strong>Pino 0 (RX1)</strong> + Resistor{' '}
+                <strong>470 Ω (ou 1 kΩ)</strong> para o <strong>+3.3V</strong>
+              </div>
+            </div>
+
+            {/* Passo 3: Polaridade TIP vs RING no Jack P2 Fêmea */}
+            <div className="bg-zinc-900 border border-orange-500/40 rounded-lg p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 border border-orange-500/30">
+                  VERIFICAÇÃO #3 (CAUSA FÍSICA MAIS COMUM)
+                </span>
+                <span className="text-[11px] font-mono text-orange-400 font-bold">Pinos 2 e 3 do 6N138</span>
+              </div>
+              <h4 className="text-sm font-bold text-white">
+                Inversão entre `TIP` (Ponta) e `RING` (Anel) no Conector P2 Fêmea da Protoboard
+              </h4>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                O <strong>Novation Launchkey MK4</strong> usa o padrão oficial <strong>TRS MIDI Type-A</strong> na saída{' '}
+                <code className="font-mono">MIDI OUT</code> P2 traseira: o <strong>RING (Anel do meio)</strong> manda o{' '}
+                <code className="font-mono">+3.3V/+5V</code> (deve passar pelo resistor de <code className="font-mono">220 Ω</code>{' '}
+                e entrar no <strong>Pino 2 do 6N138</strong>), e o <strong>TIP (Ponta)</strong> recebe o pulso negativo de
+                dados (deve ir direto no <strong>Pino 3 do 6N138</strong>).
+              </p>
+              <div className="bg-orange-950/40 border border-orange-500/30 rounded p-2.5 text-xs text-orange-100">
+                <strong>TESTE IMEDIATO:</strong> Nos conectores P2 fêmea de protoboard, os pinos da ponta (`TIP`) e do
+                anel (`RING`) são muito fáceis de inverter. Como os pinos 2 e 3 do 6N138 são um <strong>LED</strong> (que
+                só conduz do Pino 2 `+` para o Pino 3 `-`), se ainda não aparecer sinal ao tocar no Launchkey MK4,{' '}
+                <strong>inverta os dois fios que vêm do jack P2 nos pinos 2 e 3 do 6N138!</strong> (Não há risco de
+                queimar nada).
+              </div>
+            </div>
+
+            {/* Passo 4: Cabo P2 Estéreo (TRS) vs Mono (TS) & Saída Correta no Launchkey MK4 */}
+            <div className="bg-zinc-900 border border-amber-500/40 rounded-lg p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  VERIFICAÇÃO #4 (CABO P2 E MULTÍMETRO)
+                </span>
+                <span className="text-[11px] font-mono text-amber-400 font-bold">Cabo TRS (2 anéis pretos)</span>
+              </div>
+              <h4 className="text-sm font-bold text-white">
+                Confirme que o cabo P2-P2 é Estéreo (`TRS`, 3 contatos metálicos)
+              </h4>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                Como o padrão TRS MIDI Type-A usa a <strong>Ponta (`TIP`)</strong> e o <strong>Anel (`RING`)</strong> para
+                formar o loop de corrente de 5 mA (sem usar o `SLEEVE/GND`), o cabo P2 precisa obrigatoriamente ser{' '}
+                <strong>Estéreo (TRS — com 2 listras isolantes pretas na ponta)</strong>. Um cabo P2 mono (1 listra preta)
+                coloca o `RING` em curto com o `GND` e bloqueia 100% da comunicação!
+              </p>
+              <div className="bg-zinc-950 border border-zinc-800 rounded p-2.5 text-xs text-zinc-300 font-mono">
+                <strong>Medição com Multímetro (DC Volts em relação ao GND da Teensy):</strong>
+                <br />• <strong>Pino 8 do 6N138:</strong> <code className="text-emerald-400">3.30 V</code> fixos
+                <br />• <strong>Pino 5 do 6N138:</strong> <code className="text-emerald-400">0.00 V</code> fixos
+                <br />• <strong>Pino 6 do 6N138 (`Pino 0 RX1`):</strong> <code className="text-emerald-400">3.25V ~ 3.30V</code>{' '}
+                em repouso (oscila levemente para ~3.1V no multímetro enquanto você segura ou toca várias teclas rápidas
+                no Launchkey MK4).
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive Checklist */}
+          <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-4 space-y-3">
+            <h4 className="text-xs font-mono uppercase tracking-wider text-orange-400 font-bold">
+              Checklist Rápido de Bancada — MIDI P2 TRS (Launchkey MK4 &rarr; 6N138 &rarr; Teensy Pino 0)
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {[
+                {
+                  key: 'midi_fw_mux',
+                  label:
+                    'Firmware Novo Gravado na Teensy 4.1 (corrige pinMode(0) antes de trsMidi.begin() e ativa RX1 PIN0 na tela TFT)',
+                },
+                {
+                  key: 'midi_trs_cable',
+                  label:
+                    'Cabo P2 Estéreo (TRS, 2 anéis pretos) conectado na saída traseira "MIDI OUT" do Novation Launchkey MK4',
+                },
+                {
+                  key: 'midi_6n138_vcc_gnd',
+                  label:
+                    'Optoacoplador 6N138 alimentado: Pino 8 no +3.3V da Teensy e Pino 5 no GND da Teensy (meia-lua para cima)',
+                },
+                {
+                  key: 'midi_6n138_pullup',
+                  label:
+                    'Pino 6 do 6N138 ligado no Pino 0 (RX1) da Teensy COM resistor de Pull-Up de 470 Ω (ou 1 kΩ) para o +3.3V',
+                },
+                {
+                  key: 'midi_tip_ring_polarity',
+                  label:
+                    'Pino 2 do 6N138 vindo do RING (via 220 Ω) e Pino 3 vindo do TIP (se não acender, inverter os 2 fios do P2!)',
+                },
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  onClick={() => toggleCheck(item.key)}
+                  className={`text-left p-2.5 rounded-lg border text-xs font-mono transition-all flex items-start gap-2.5 ${
+                    checkedItems[item.key]
+                      ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                  }`}
+                >
+                  <CheckCircle2
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      checkedItems[item.key] ? 'text-emerald-400' : 'text-zinc-600'
+                    }`}
+                  />
+                  <span>{item.label}</span>
+                </button>
+              ))}
             </div>
           </div>
         </div>

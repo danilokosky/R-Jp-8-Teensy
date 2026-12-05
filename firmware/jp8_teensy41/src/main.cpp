@@ -714,7 +714,9 @@ static char statusBanner[36] = "ROLAND JUPITER-8 READY";
 static uint8_t lastMovedCC = 74;
 static uint8_t lastMovedVal = 96;
 static uint8_t lastMidiNote = 60;
+static uint8_t lastMidiChannel = 1;
 static uint32_t trsMidiPacketCount = 0;
+static uint32_t trsHeartbeatCount = 0;
 static uint8_t scopePhaseOffset = 0;
 static bool uiDirty = true;
 
@@ -825,14 +827,15 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   if (channel < 1 || channel > 16 || note > 127 || velocity > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel() && channel != 10) return;
   trsMidiPacketCount++;
+  lastMidiChannel = channel;
   if (velocity == 0) {
     jp8Synth.noteOff(note);
     uiDirty = true;
     return;
   }
   lastMidiNote = note;
-  std::snprintf(statusBanner, sizeof(statusBanner), "MIDI NOTE %u VEL %u",
-                static_cast<unsigned>(note), static_cast<unsigned>(velocity));
+  std::snprintf(statusBanner, sizeof(statusBanner), "CH%u NOTE %u VEL %u",
+                static_cast<unsigned>(channel), static_cast<unsigned>(note), static_cast<unsigned>(velocity));
   if (channel == 10 && note >= 36 && note <= 43) {
     const uint8_t padIndex = note - 36;
     if (padIndex < 5) {
@@ -1032,10 +1035,31 @@ void handleProgramChange(uint8_t channel, uint8_t program) {
   if (channel < 1 || channel > 16 || program > 127) return;
   if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
+  lastMidiChannel = channel;
   loadPatchFromSdOrFactory(program % 64);
   surface.selectPage(jp8::JP8Page::PATCH);
   uiDirty = true;
   sendUsbWorkstationTelemetry();
+}
+
+void handleAfterTouchChannel(uint8_t channel, uint8_t pressure) {
+  if (channel < 1 || channel > 16 || pressure > 127) return;
+  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
+  trsMidiPacketCount++;
+  lastMidiChannel = channel;
+  uiDirty = true;
+}
+
+void handleMidiClock() {
+  trsHeartbeatCount++;
+  if ((trsHeartbeatCount & 0x1Fu) == 1u) {
+    uiDirty = true;
+  }
+}
+
+void handleActiveSensing() {
+  trsHeartbeatCount++;
+  uiDirty = true;
 }
 
 // --- Utilitário Gráfico: Desenha Fader Vertical Estilo Roland Jupiter-8 ---
@@ -1475,10 +1499,19 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.setCursor(8, 198);
   tft.printf("%-12.12s", surface.activeParamLabel());
 
-  tft.setTextColor(COL_TEXT_MUTED, COL_PANEL_SLATE);
+  tft.setTextColor(trsMidiPacketCount > 0 ? COL_JP8_EMERALD : (trsHeartbeatCount > 0 ? COL_JP8_CYAN : COL_TEXT_MUTED), COL_PANEL_SLATE);
   tft.setTextSize(1);
   tft.setCursor(8, 224);
-  tft.print("TRS P2 + USB MIDI READY");
+  if (trsMidiPacketCount > 0) {
+    tft.printf("RX1 OK! CH:%u PKT:%lu",
+               static_cast<unsigned>(lastMidiChannel),
+               static_cast<unsigned long>(trsMidiPacketCount % 10000));
+  } else if (trsHeartbeatCount > 0) {
+    tft.printf("RX1 31250 OK (%lu HB)",
+               static_cast<unsigned long>(trsHeartbeatCount % 1000));
+  } else {
+    tft.print("RX1 PIN0: WAIT 31250");
+  }
 
   // Card Direito: ENC 2 (VALOR FORMATADO + BARRA DE PROGRESSO)
   tft.fillRect(162, 178, 155, 59, COL_PANEL_SLATE);
@@ -1613,6 +1646,12 @@ void setup() {
   faderMuxReady = (JP8_ENABLE_STAGE2_PANEL != 0);
 
   // 4. MIDI Primário TRS 3.5mm (P2) Type-A no Serial1 (RX1=Pino 0, TX1=Pino 1)
+  // CRÍTICO no NXP i.MX RT1062 (Teensy 4.1):
+  // pinMode(0, INPUT_PULLUP) DEVE ser chamado ANTES de trsMidi.begin()/Serial1.begin(31250)!
+  // Se pinMode(0, ...) for chamado DEPOIS de Serial1.begin(), o core Teensyduino sobrescreve
+  // o registrador IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B0_03 para ALT5 (GPIO digital), desconectando
+  // fisicamente o Pino 0 do receptor UART hardware LPUART6_RX (ALT2)!
+  pinMode(0, INPUT_PULLUP);
   Serial1.addMemoryForRead(serial1RxBuffer, sizeof(serial1RxBuffer));
   Serial1.addMemoryForWrite(serial1TxBuffer, sizeof(serial1TxBuffer));
   trsMidi.setHandleNoteOn(handleNoteOn);
@@ -1620,9 +1659,17 @@ void setup() {
   trsMidi.setHandleControlChange(handleControlChange);
   trsMidi.setHandlePitchBend(handlePitchBend);
   trsMidi.setHandleProgramChange(handleProgramChange);
+  trsMidi.setHandleAfterTouchChannel(handleAfterTouchChannel);
+  trsMidi.setHandleClock(handleMidiClock);
+  trsMidi.setHandleActiveSensing(handleActiveSensing);
   trsMidi.begin(MIDI_CHANNEL_OMNI);
   trsMidi.turnThruOff();
-  pinMode(0, INPUT_PULLUP);
+#if defined(__IMXRT1062__)
+  // Mantém o MUX do Pino 0 em ALT2 (LPUART6_RX) configurado por Serial1.begin(31250),
+  // reforçando apenas o PAD Control com Pull-Up interno de 22k + Histerese Schmitt Trigger:
+  IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B0_03 =
+      IOMUXC_PAD_PKE | IOMUXC_PAD_PUE | IOMUXC_PAD_PUS(3) | IOMUXC_PAD_HYS | IOMUXC_PAD_DSE(6);
+#endif
   delay(5);
   while (Serial1.available() > 0) { Serial1.read(); }
 
@@ -1632,6 +1679,7 @@ void setup() {
   usbMIDI.setHandleControlChange(handleControlChange);
   usbMIDI.setHandlePitchChange(handlePitchBend);
   usbMIDI.setHandleProgramChange(handleProgramChange);
+  usbMIDI.setHandleAfterTouchChannel(handleAfterTouchChannel);
 
   // 6. Carrega Preset A1: Imperial Jupiter Brass e renderiza o Framebuffer completo
   loadPatchFromSdOrFactory(0);
@@ -1645,6 +1693,7 @@ elapsedMillis autoSweepTimer;
 elapsedMillis panelPollTimer;
 elapsedMillis faderScanTimer;
 elapsedMillis tuneDebounceTimer;
+elapsedMillis tx1LoopbackBeaconTimer;
 bool lastTuneBtnState = HIGH;
 uint8_t autoTestStep = 0;
 bool autoTestNoteGate = false;
@@ -1654,6 +1703,13 @@ void loop() {
   // Prioridade #1: Leitura UART Hardware Serial1 (TRS 3.5mm P2 @ 31.250 bps)
   int serialBudget = 16;
   while (serialBudget-- > 0 && trsMidi.read()) {}
+
+  // Pulso de Autoteste Hardware 31.250 bps no Pino 1 (TX1 -> Active Sensing 0xFE a cada 500 ms):
+  // Permite testar o Pino 0 (RX1) na bancada ligando apenas 1 fio do Pino 1 ao Pino 0!
+  if (trsMidiPacketCount == 0 && tx1LoopbackBeaconTimer >= 500) {
+    tx1LoopbackBeaconTimer = 0;
+    Serial1.write(0xFE);
+  }
 
   // Prioridade #2: USB MIDI Device (simultâneo com TRS P2)
   int usbBudget = 16;
