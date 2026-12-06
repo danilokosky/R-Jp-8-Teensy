@@ -71,8 +71,8 @@ int main() {
   assert(surface.activePage() == jp8::JP8Page::VCO);
   surface.pressParamEncoder(); // Pula para Sub-página B (idx 4)
   assert(surface.selectedParamIndex() == 4);
-  surface.turnParamEncoder(2); // idx 6 = VCO2 FINE
-  assert(surface.selectedParamIndex() == 6);
+  surface.turnParamEncoder(1); // idx 5 = VCO2 FINE TUNE (K6)
+  assert(surface.selectedParamIndex() == 5);
   const float fineBefore = surface.parameters().vco2FineCents;
   surface.pressValueEncoder(); // Liga Fine Mode (passo 0.5c)
   assert(surface.isFineMode() == true);
@@ -112,23 +112,23 @@ int main() {
   rec.vcfResonance += 1.0f; // Corrompe payload -> checksum deve falhar!
   assert(rec.verifyChecksum() == false);
 
-  // 6. Testar Mapeamento Contextual por Página do Launchkey MK4 (8 Knobs CC 21..28 + 6 Botões R1..R6 + Fader 9 Master Vol)
+  // 6. Testar Mapeamento Contextual por Página do Launchkey MK4 (8 Sliders K1..K8 CC 21..28 + 6 Switches R1..R6 + Fader 9 Master Vol)
   surface.selectPage(jp8::JP8Page::VCO);
-  assert(surface.applyContextualKnob(3, 127) == true); // Knob 4 (CC 24) na tela VCO -> X-MOD Depth = 10.0
+  assert(surface.applyContextualKnob(2, 127) == true); // Slider K3 (CC 23) na tela VCO -> X-MOD Depth = 10.0
   assert(std::fabs(surface.parameters().crossModDepth - 10.0f) < 0.05f);
-  assert(surface.selectedParamIndex() == 3);
+  assert(surface.selectedParamIndex() == 2);
 
   bool rightPadChanged = false;
   char bannerBuf[40] = {0};
   const bool prevSync = surface.parameters().hardSync;
-  surface.applyContextualRightPad(1, rightPadChanged, bannerBuf, sizeof(bannerBuf)); // R1 (Pad 8 / CC 51) em VCO -> Toggle Hard Sync
+  surface.applyContextualRightPad(5, rightPadChanged, bannerBuf, sizeof(bannerBuf)); // Switch R5 (Pad 15 / CC 42) em VCO -> Toggle Hard Sync
   assert(rightPadChanged == true);
   assert(surface.parameters().hardSync != prevSync);
 
   surface.selectPage(jp8::JP8Page::VCF);
-  assert(surface.applyContextualKnob(0, 127) == true); // Knob 1 (CC 21) na tela VCF -> Cutoff máximo
+  assert(surface.applyContextualKnob(1, 127) == true); // Slider K2 (CC 22) na tela VCF -> IR3109 Cutoff máximo
   assert(surface.parameters().vcfCutoffHz > 15000.0f);
-  assert(surface.selectedParamIndex() == 0);
+  assert(surface.selectedParamIndex() == 1);
 
   surface.setMasterVolumeNorm(0.65f); // Fader 9 (CC 79) -> Volume Geral Master VCA
   assert(std::fabs(surface.parameters().vcaLevel - 0.65f) < 0.001f);

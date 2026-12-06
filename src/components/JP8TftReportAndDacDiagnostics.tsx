@@ -1340,137 +1340,149 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
               </div>
             </div>
 
-            {/* 2. MAPA CONTEXTUAL DE CADA UMA DAS 6 TELAS (KNOBS 1..8 + PADS DIREITOS R1..R6) */}
+            {/* 2. MAPA CONTEXTUAL DE CADA UMA DAS 6 TELAS (KNOBS K1..K8 = 100% SLIDERS + PADS DIREITOS R1..R6 = 100% SWITCHES) */}
             <div className="space-y-3">
               <div className="text-xs font-mono font-bold text-amber-300 uppercase">
-                2. Mapa Contextual por Tela: O que os 8 Knobs (CC 21 a CC 28) e os 6 Pads da Direita (R1 a R6) fazem em cada Página
+                2. Mapa Contextual por Tela: K1..K8 (CC 21..28) = 100% Sliders Deslizantes Contínuos &bull; 6 Pads da Direita (R1..R6) = 100% Switches Discretos
               </div>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 {[
                   {
                     screen: 'TELA 1: VCO (Ativada pelo Pad 1 / CC 44)',
-                    badge: 'OSCILADORES DUAL VCO',
+                    badge: '8 SLIDERS VCO + 6 SWITCHES VCO',
                     border: 'border-orange-500/40',
                     knobs: [
-                      'K1 (CC 21): VCO-1 Wave (SAW/PULSE/SQR/TRI/NOISE)',
-                      'K2 (CC 22): VCO-1 Range (16\' / 8\' / 4\' / 2\')',
-                      'K3 (CC 23): VCO-1 Pulse Width (PWM 5%..95%)',
-                      'K4 (CC 24): X-MOD Depth (Cross-Mod VCO2 → VCO1)',
-                      'K5 (CC 25): VCO-2 Wave (SAW/PULSE/SQR/TRI/NOISE)',
-                      'K6 (CC 26): VCO-2 Range (16\' / 8\' / 4\' / 2\')',
-                      'K7 (CC 27): VCO-2 Fine Detune (-50..+50 cents)',
-                      'K8 (CC 28): Source Mix Balanço VCO-1 / VCO-2',
+                      'K1 (CC 21) [PW1]: VCO-1 Pulse Width Slider (5% .. 95%)',
+                      'K2 (CC 22) [PWM]: VCO-1 PWM Depth Slider (0.0 .. 10.0)',
+                      'K3 (CC 23) [XMD]: Cross-Mod Depth Slider VCO2 → VCO1 (0.0 .. 10.0)',
+                      'K4 (CC 24) [LFO]: VCO-1 LFO Mod Depth Slider (0.0 .. 10.0)',
+                      'K5 (CC 25) [ENV]: VCO-1 Env-1 Mod Depth Slider (0.0 .. 10.0)',
+                      'K6 (CC 26) [DET]: VCO-2 Fine Tune / Detune Slider (-50 .. +50 cents)',
+                      'K7 (CC 27) [PW2]: VCO-2 Pulse Width Slider (5% .. 95%)',
+                      'K8 (CC 28) [MIX]: Source Mix Slider (VCO-1 ↔ VCO-2)',
                     ],
                     rightPads: [
-                      'R1 (Pad 8 / CC 51): Liga/Desliga HARD SYNC (VCO2 → VCO1)',
-                      'R2 (Pad 7 / CC 50): Cicla Onda VCO-1',
-                      'R3 (Pad 6 / CC 49): Cicla Onda VCO-2',
-                      'R4 (Pad 16 / CC 43): Liga/Desliga VCO-2 Low Freq (LFO Mode)',
-                      'R5 (Pad 15 / CC 42): Zera Detune VCO-2 (0.0 cents)',
-                      'R6 (Pad 14 / CC 41): Centraliza Source Mix 50% / 50%',
+                      'R1 (Pad 8 / CC 51): Switch VCO-1 Wave (TRI / SAW / PULSE / SQR / NOISE)',
+                      'R2 (Pad 7 / CC 50): Switch VCO-1 Range (16\' / 8\' / 4\' / 2\')',
+                      'R3 (Pad 6 / CC 49): Switch VCO-2 Wave (TRI / SAW / PULSE / SQR / NOISE)',
+                      'R4 (Pad 16 / CC 43): Switch VCO-2 Range (16\' / 8\' / 4\' / 2\')',
+                      'R5 (Pad 15 / CC 42): Switch VCO-2 HARD SYNC (ON / OFF)',
+                      'R6 (Pad 14 / CC 41): Switch VCO-2 Low-Freq Sub / LFO Mode (ON / OFF)',
                     ],
                   },
                   {
                     screen: 'TELA 2: VCF (Ativada pelo Pad 2 / CC 45)',
-                    badge: 'FILTRO ROLAND IR3109 + HPF',
+                    badge: '8 SLIDERS IR3109/VCA + 6 SWITCHES VCF',
                     border: 'border-cyan-500/40',
                     knobs: [
-                      'K1 (CC 21): IR3109 VCF Cutoff (20 Hz .. 20 kHz)',
-                      'K2 (CC 22): VCF Resonance (0.0 .. 10.0 Auto-Osc)',
-                      'K3 (CC 23): VCF Env Mod Depth (0% .. 100%)',
-                      'K4 (CC 24): HPF Cutoff Passa-Altas (20 .. 2000 Hz)',
-                      'K5 (CC 25): Slope Filtro (-24 dB/oct ↔ -12 dB/oct)',
-                      'K6 (CC 26): Env Polarity (Normal + ↔ Inverted -)',
-                      'K7 (CC 27): Env Source (ENV-1 ↔ ENV-2)',
-                      'K8 (CC 28): VCF Key Follow (0% .. 100%)',
+                      'K1 (CC 21) [HPF]: HPF Cutoff Passa-Altas Slider (20 Hz .. 1480 Hz)',
+                      'K2 (CC 22) [CUT]: IR3109 VCF Cutoff Slider (30 Hz .. 18 kHz)',
+                      'K3 (CC 23) [RES]: IR3109 VCF Resonance Slider (0.0 .. 10.0)',
+                      'K4 (CC 24) [ENV]: VCF Env Mod Depth Slider (0.0 .. 10.0)',
+                      'K5 (CC 25) [LFO]: VCF LFO Mod Depth Slider (0.0 .. 10.0)',
+                      'K6 (CC 26) [KEY]: VCF Key Follow Slider (0% .. 120%)',
+                      'K7 (CC 27) [VCA]: VCA Level Trim Slider (5% .. 100%)',
+                      'K8 (CC 28) [TRM]: VCA LFO Mod Tremolo Slider (0.0 .. 10.0)',
                     ],
                     rightPads: [
-                      'R1 (Pad 8 / CC 51): Alterna Slope -24 dB (4-Pole) ↔ -12 dB (2-Pole)',
-                      'R2 (Pad 7 / CC 50): Inverte Polaridade do Envelope no Filtro (+ / -)',
-                      'R3 (Pad 6 / CC 49): Alterna Fonte do Envelope (ENV-1 ↔ ENV-2)',
-                      'R4..R6 (CC 43..41): Reservados (Sem Ação nesta tela)',
+                      'R1 (Pad 8 / CC 51): Switch IR3109 Slope (-24 dB 4-Pole ↔ -12 dB 2-Pole)',
+                      'R2 (Pad 7 / CC 50): Switch VCF Env Polarity (NORM + ↔ INV -)',
+                      'R3 (Pad 6 / CC 49): Switch VCF Env Source (ENV-1 ↔ ENV-2)',
+                      'R4 (Pad 16 / CC 43): Switch VCF Key Follow (0% ↔ 100%)',
+                      'R5 (Pad 15 / CC 42): Switch HPF Bass-Cut (20 Hz ↔ 180 Hz)',
+                      'R6 (Pad 14 / CC 41): Switch VCF Sweet-Spot Reset (1800 Hz / RES 2.5)',
                     ],
                   },
                   {
                     screen: 'TELA 3: ENV (Ativada pelo Pad 3 / CC 46)',
-                    badge: 'DUAL ADSR (ENV-1 & ENV-2)',
+                    badge: '8 SLIDERS ADSR (ENV1+ENV2) + 6 SWITCHES ENV',
                     border: 'border-emerald-500/40',
                     knobs: [
-                      'K1 (CC 21): Attack do Envelope Ativo (1 ms .. 5 s)',
-                      'K2 (CC 22): Decay do Envelope Ativo (5 ms .. 8 s)',
-                      'K3 (CC 23): Sustain do Envelope Ativo (0% .. 100%)',
-                      'K4 (CC 24): Release do Envelope Ativo (5 ms .. 10 s)',
-                      'K5 (CC 25): VCF Key Follow (0% .. 100%)',
-                      'K6 (CC 26): Source Mix VCO-1 / VCO-2',
-                      'K7 (CC 27): ENV-1 Attack Direto (Acesso Rápido)',
-                      'K8 (CC 28): ENV-2 Release Direto (Acesso Rápido)',
+                      'K1 (CC 21) [A1]: ENV-1 Attack Slider (1 ms .. 2500 ms)',
+                      'K2 (CC 22) [D1]: ENV-1 Decay Slider (10 ms .. 4000 ms)',
+                      'K3 (CC 23) [S1]: ENV-1 Sustain Slider (0% .. 100%)',
+                      'K4 (CC 24) [R1]: ENV-1 Release Slider (10 ms .. 4000 ms)',
+                      'K5 (CC 25) [A2]: ENV-2 Attack Slider (1 ms .. 2500 ms)',
+                      'K6 (CC 26) [D2]: ENV-2 Decay Slider (10 ms .. 4000 ms)',
+                      'K7 (CC 27) [S2]: ENV-2 Sustain Slider (0% .. 100%)',
+                      'K8 (CC 28) [R2]: ENV-2 Release Slider (10 ms .. 4000 ms)',
                     ],
                     rightPads: [
-                      'R1 (Pad 8 / CC 51): Alterna Edição entre ENV-1 (VCF/Pitch) ↔ ENV-2 (VCA)',
-                      'R2 (Pad 7 / CC 50): Seleciona Direto ENV-1',
-                      'R3 (Pad 6 / CC 49): Seleciona Direto ENV-2',
-                      'R4 (Pad 16 / CC 43): Carrega Curva Fast Brass Punch ADSR',
-                      'R5 (Pad 15 / CC 42): Carrega Curva Blade Runner Slow Pad ADSR',
-                      'R6 (Pad 14 / CC 41): Carrega Curva Percussive Pluck ADSR',
+                      'R1 (Pad 8 / CC 51): Switch ENV-1 Key Follow (ON / OFF)',
+                      'R2 (Pad 7 / CC 50): Switch ENV-2 Key Follow (ON / OFF)',
+                      'R3 (Pad 6 / CC 49): Switch Foco do Gráfico ADSR (ENV-1 ↔ ENV-2)',
+                      'R4 (Pad 16 / CC 43): Switch VCF Env Source (ENV-1 ↔ ENV-2)',
+                      'R5 (Pad 15 / CC 42): Switch Macro ADSR Snappy Brass / Pluck',
+                      'R6 (Pad 14 / CC 41): Switch Macro ADSR Lush Strings / Pad',
                     ],
                   },
                   {
                     screen: 'TELA 4: MOD (Ativada pelo Pad 9 / CC 36)',
-                    badge: 'LFO, VOICING & UNISON',
+                    badge: '8 SLIDERS LFO/GLIDE/UNISON + 6 SWITCHES MOD',
                     border: 'border-purple-500/40',
                     knobs: [
-                      'K1 (CC 21): LFO Waveform (SIN / TRI / SAW / SQR / S&H)',
-                      'K2 (CC 22): LFO Rate (0.1 Hz .. 30 Hz)',
-                      'K3 (CC 23): LFO Delay Time (0.0 s .. 3.0 s)',
-                      'K4 (CC 24): VCF LFO Mod Depth',
-                      'K5 (CC 25): Key Assign Mode (POLY-1 / POLY-2 / UNISON / SOLO)',
-                      'K6 (CC 26): Unison Detune Spread (0 .. 50 cents)',
-                      'K7 (CC 27): Portamento Glide Time (0.0 s .. 2.0 s)',
-                      'K8 (CC 28): Pitch Bend Range (0 .. 12 semitons)',
+                      'K1 (CC 21) [RAT]: LFO Rate Slider (0.1 Hz .. 30.0 Hz)',
+                      'K2 (CC 22) [DLY]: LFO Delay Time Slider (0.0 s .. 3.0 s)',
+                      'K3 (CC 23) [VCO]: VCO LFO Mod Depth Slider (0.0 .. 10.0)',
+                      'K4 (CC 24) [VCF]: VCF LFO Mod Depth Slider (0.0 .. 10.0)',
+                      'K5 (CC 25) [VCA]: VCA LFO Mod Depth Slider (0.0 .. 10.0)',
+                      'K6 (CC 26) [PWM]: VCO-1 PWM Depth Slider (0.0 .. 10.0)',
+                      'K7 (CC 27) [GLD]: Portamento Glide Time Slider (0 .. 1500 ms)',
+                      'K8 (CC 28) [UNI]: Unison Detune Spread Slider (0 .. 50 cents)',
                     ],
                     rightPads: [
-                      'R1 (Pad 8 / CC 51): Cicla Modo de Voz (POLY-1 → POLY-2 → UNISON → SOLO)',
-                      'R2 (Pad 7 / CC 50): Cicla Onda do LFO (SIN → TRI → SAW → SQR → S&H)',
-                      'R3 (Pad 6 / CC 49): Liga/Desliga UNISON 8-VOZES instantâneo',
-                      'R4 (Pad 16 / CC 43): Liga/Desliga Portamento Glide',
-                      'R5..R6 (CC 42..41): Reservados',
+                      'R1 (Pad 8 / CC 51): Switch LFO Waveform (SINE / TRI / SAW / SQR / S&H)',
+                      'R2 (Pad 7 / CC 50): Switch Key Assign Mode (POLY-1 / POLY-2 / UNISON / SOLO)',
+                      'R3 (Pad 6 / CC 49): Switch Direto UNISON 8-Vozes ↔ POLY-1',
+                      'R4 (Pad 16 / CC 43): Switch Portamento Glide ON/OFF (0 ms ↔ 180 ms)',
+                      'R5 (Pad 15 / CC 42): Switch LFO Delay ON/OFF (0.0 s ↔ 0.8 s)',
+                      'R6 (Pad 14 / CC 41): Switch Pitch Bend Range (+/-2 ST → 7 ST → 12 ST)',
                     ],
                   },
                   {
                     screen: 'TELA 5: PATCH (Ativada pelo Pad 10 / CC 37)',
-                    badge: '64 SLOTS A1..H8 & MICROSD',
+                    badge: '8 SLIDERS SLOT/MACROS + 6 SWITCHES MICROSD',
                     border: 'border-amber-500/40',
                     knobs: [
-                      'K1 (CC 21): Navega nos 64 Slots Completos (A1 .. H8)',
-                      'K2 (CC 22): Seleciona Banco A .. H',
-                      'K3 (CC 23): Seleciona Patch 1 .. 8 dentro do Banco',
-                      'K4..K8 (CC 24..28): Sem efeito para evitar alterar o timbre ao navegar',
+                      'K1 (CC 21) [SLT]: Varre os 64 Slots Completos (A1 .. H8)',
+                      'K2 (CC 22) [BNK]: Varre o Banco A .. H',
+                      'K3 (CC 23) [NUM]: Varre o Patch 1 .. 8 dentro do Banco',
+                      'K4 (CC 24) [CUT]: Macro VCF Cutoff Slider (30 Hz .. 18 kHz)',
+                      'K5 (CC 25) [RES]: Macro VCF Resonance Slider (0.0 .. 10.0)',
+                      'K6 (CC 26) [ENV]: Macro VCF Env Mod Slider (0.0 .. 10.0)',
+                      'K7 (CC 27) [MIX]: Macro Source Mix Slider (VCO-1 ↔ VCO-2)',
+                      'K8 (CC 28) [REL]: Macro ENV-2 Release Slider (10 ms .. 4000 ms)',
                     ],
                     rightPads: [
-                      'R1 (Pad 8 / CC 51): SAVE PATCH TO MICROSD (Grava Timbre no Cartão SD)',
-                      'R2 (Pad 7 / CC 50): Alterna Modo COMPARE (Timbre Editado ↔ Original)',
-                      'R3 (Pad 6 / CC 49): Preset Anterior (SLOT - 1)',
-                      'R4 (Pad 16 / CC 43): Próximo Preset (SLOT + 1)',
-                      'R5 (Pad 15 / CC 42): Carrega A1 Imperial Jupiter Brass',
-                      'R6 (Pad 14 / CC 41): Carrega A3 Blade Runner CS/JP Pad',
+                      'R1 (Pad 8 / CC 51): Switch LOAD PATCH (Carrega Slot A1..H8)',
+                      'R2 (Pad 7 / CC 50): Switch SAVE PATCH SD (Salva no Cartão MicroSD)',
+                      'R3 (Pad 6 / CC 49): Switch COMPARE (Alterna Editado ↔ Salvo)',
+                      'R4 (Pad 16 / CC 43): Switch NEXT PATCH (+1 Slot)',
+                      'R5 (Pad 15 / CC 42): Switch PREV PATCH (-1 Slot)',
+                      'R6 (Pad 14 / CC 41): Switch NEXT BANK (+8 Slots)',
                     ],
                   },
                   {
                     screen: 'TELA 6: SYS (Ativada pelo Pad 11 / CC 38)',
-                    badge: 'COMPU-TUNE 14-BIT & SISTEMA',
+                    badge: '8 SLIDERS PERFORMANCE/TRIM + 6 SWITCHES SISTEMA',
                     border: 'border-red-500/40',
                     knobs: [
-                      'K1 (CC 21): Modo Fader (CATCH Anti-Salto ↔ JUMP Direto)',
-                      'K2 (CC 22): Canal MIDI Rx (OMNI / Ch 1..16)',
-                      'K3 (CC 23): Volume Geral Master VCA (0% .. 100%)',
-                      'K4 (CC 24): Passo Encoder (COARSE Grosso ↔ FINE Fino)',
+                      'K1 (CC 21) [VOL]: Master VCA Level Slider (5% .. 100%)',
+                      'K2 (CC 22) [UNI]: Unison Spread Detune Slider (0 .. 50 cents)',
+                      'K3 (CC 23) [BND]: Pitch Bend Range Slider (+/-1 .. 12 semitons)',
+                      'K4 (CC 24) [GLD]: Portamento Glide Time Slider (0 .. 1500 ms)',
+                      'K5 (CC 25) [PWM]: VCO-1 PWM Depth Slider (0.0 .. 10.0)',
+                      'K6 (CC 26) [TRM]: VCA LFO Tremolo Slider (0.0 .. 10.0)',
+                      'K7 (CC 27) [HPF]: HPF Bass Trim Slider (20 Hz .. 1480 Hz)',
+                      'K8 (CC 28) [DFT]: VCO-2 Analog Drift Trim Slider (-50 .. +50 cents)',
                     ],
                     rightPads: [
-                      'R1 (Pad 8 / CC 51): Dispara Calibração Automática COMPU-TUNE 14-Bit',
-                      'R2 (Pad 7 / CC 50): Alterna Modo Fader CATCH ↔ JUMP',
-                      'R3 (Pad 6 / CC 49): Alterna Resolução FINE ↔ COARSE',
-                      'R4 (Pad 16 / CC 43): MIDI PANIC (All Notes Off nas 8 Vozes)',
-                      'R5..R6 (CC 42..41): Reservados',
+                      'R1 (Pad 8 / CC 51): Switch COMPU-TUNE 14-Bit Auto-Calibration',
+                      'R2 (Pad 7 / CC 50): Switch Fader Mode (CATCH Anti-Salto ↔ JUMP)',
+                      'R3 (Pad 6 / CC 49): Switch ALL NOTES OFF (MIDI Panic nas 8 Vozes)',
+                      'R4 (Pad 16 / CC 43): Switch Encoder Step (COARSE ↔ FINE)',
+                      'R5 (Pad 15 / CC 42): Switch Test Chord Audition (Play / Stop)',
+                      'R6 (Pad 14 / CC 41): Switch Reset Analog Drift (+9.0 cents)',
                     ],
                   },
                 ].map((m) => (
@@ -1483,7 +1495,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] font-mono">
                       <div>
-                        <div className="text-amber-300 font-bold mb-1">8 Knobs (CC 21..28):</div>
+                        <div className="text-amber-300 font-bold mb-1">8 Sliders K1..K8 (CC 21..28):</div>
                         <ul className="space-y-0.5 text-zinc-300">
                           {m.knobs.map((k) => (
                             <li key={k}>• {k}</li>
@@ -1491,7 +1503,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
                         </ul>
                       </div>
                       <div>
-                        <div className="text-cyan-300 font-bold mb-1">6 Pads Direita (R1..R6):</div>
+                        <div className="text-cyan-300 font-bold mb-1">6 Switches Direita (R1..R6):</div>
                         <ul className="space-y-0.5 text-zinc-300">
                           {m.rightPads.map((r) => (
                             <li key={r}>• {r}</li>
