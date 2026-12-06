@@ -352,59 +352,98 @@ int main() {
   assert(fxTailStereoDiff > 0.02f);                   // Confirma profundidade 3D True Stereo real (L != R)
   assert(fxTailLate < fxTailEarly);                   // Confirma decaimento estável sem microfonia / realimentação infinita!
 
-  // 8. Testar Cenário Crítico Pré-Efeito: Acorde em Dó Maior (C4: 60, 64, 67, 72) com VCF em 710 Hz
-  //    + Adição de Notas Graves de Base (C2 = 36 + C3 = 48):
-  //    Garante volume estável e bem encorpado com ZERO ruídos de pipocas/intermodulação (3ª diferença Jerk limpa)!
-  JP8Parameters warm710 = makeFactoryPresetBank(0);
-  warm710.vcfCutoffHz = 710.0f;
-  warm710.vcfResonance = 2.0f;
-  warm710.vcfEnvMod = 0.0f;
-  warm710.delayEnabled = false;
-  warm710.reverbEnabled = false;
-  engine.setParameters(warm710);
-  engine.allNotesOff();
-  for (int s = 0; s < 22050; ++s) {
-    float l = 0.0f, r = 0.0f;
-    engine.processSampleStereo(l, r);
-  }
-
-  // Toca acorde em C4 (C4, E4, G4, C5)
-  engine.noteOn(60, 0.92f);
-  engine.noteOn(64, 0.90f);
-  engine.noteOn(67, 0.90f);
-  engine.noteOn(72, 0.90f);
-  for (int s = 0; s < 4410; ++s) {
-    float l = 0.0f, r = 0.0f;
-    engine.processSampleStereo(l, r);
-  }
-
-  // Adiciona C2 (36) e C3 (48) para dar corpo base ao arranjo
-  engine.noteOn(36, 0.95f);
-  engine.noteOn(48, 0.95f);
-
-  float c4BassPeak = 0.0f;
-  float c4BassMaxJerk = 0.0f;
-  int severePopCount = 0;
-  float lHist[3] = {0.0f, 0.0f, 0.0f};
-  float rHist[3] = {0.0f, 0.0f, 0.0f};
-  for (int s = 0; s < 44100; ++s) {
-    float l = 0.0f, r = 0.0f;
-    engine.processSampleStereo(l, r);
-    c4BassPeak = std::max(c4BassPeak, std::max(std::fabs(l), std::fabs(r)));
-    if (s >= 3) {
-      const float jerkL = std::fabs(l - 3.0f * lHist[0] + 3.0f * lHist[1] - lHist[2]);
-      const float jerkR = std::fabs(r - 3.0f * rHist[0] + 3.0f * rHist[1] - rHist[2]);
-      const float j = std::max(jerkL, jerkR);
-      c4BassMaxJerk = std::max(c4BassMaxJerk, j);
-      if (j > 0.015f) severePopCount++;
+  // 8. Testar Cenário Crítico Pré-Efeito e Pós-Efeito (Topologia Roland Service Manual OPH-123 / OPH-124 / OPH-125):
+  //    a) Acorde em Dó Maior (C4: 60, 64, 67, 72) + Graves de Base (C2 = 36 + C3 = 48) em 499 Hz (val=56) e 710 Hz (val=63)
+  //    b) Varredura Ao Vivo do Filtro VCF (subindo e descendo o Cutoff de 287 Hz -> 499 Hz -> 710 Hz -> 823 Hz -> 287 Hz)
+  //       verificando ZERO cliques de varredura e ZERO pipocos/clips em 499 Hz e 710 Hz!
+  for (int cutVal : {56, 63}) { // val=56 -> 499.24 Hz ("499 Hz" na TFT), val=63 -> 709.51 Hz ("710 Hz" na TFT)
+    JP8Parameters warmPatch = makeFactoryPresetBank(0);
+    warmPatch.vcfCutoffHz = 30.0f * std::exp2((static_cast<float>(cutVal) / 127.0f) * 9.2f);
+    warmPatch.vcfResonance = 2.4f;
+    warmPatch.vcfEnvMod = 0.0f;
+    warmPatch.delayEnabled = false;
+    warmPatch.reverbEnabled = false;
+    engine.allNotesOff();
+    for (int s = 0; s < 22050; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
     }
-    lHist[2] = lHist[1]; lHist[1] = lHist[0]; lHist[0] = l;
-    rHist[2] = rHist[1]; rHist[1] = rHist[0]; rHist[0] = r;
-  }
-  assert(c4BassPeak > 0.72f && c4BassPeak < 0.99f); // Volume estável e bem encorpado
-  assert(severePopCount == 0);                      // Zero pipocos estourando (antes: 192+ pipocos/s)
-  assert(c4BassMaxJerk < 0.012f);                   // Forma de onda 710 Hz + C2/C3 100% contínua e aveludada
+    engine.setParameters(warmPatch);
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (7th Screen FX: True-Stereo STUDIO/HALL Delay + Lexicon/Dattorro Reverb) passou em todos os testes (peak=" << peak << ", c4Bass710HzMaxJerk=" << c4BassMaxJerk << ")\n";
+    // Toca acorde em C4 (C4, E4, G4, C5)
+    engine.noteOn(60, 0.92f);
+    engine.noteOn(64, 0.90f);
+    engine.noteOn(67, 0.90f);
+    engine.noteOn(72, 0.90f);
+    for (int s = 0; s < 4410; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+    }
+
+    // Adiciona C2 (36) e C3 (48) para dar corpo base ao arranjo
+    engine.noteOn(36, 0.95f);
+    engine.noteOn(48, 0.95f);
+
+    float c4BassPeak = 0.0f;
+    float c4BassMaxJerk = 0.0f;
+    int severePopCount = 0;
+    float lHist[3] = {0.0f, 0.0f, 0.0f};
+    float rHist[3] = {0.0f, 0.0f, 0.0f};
+    for (int s = 0; s < 44100; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+      c4BassPeak = std::max(c4BassPeak, std::max(std::fabs(l), std::fabs(r)));
+      if (s >= 3) {
+        const float jerkL = std::fabs(l - 3.0f * lHist[0] + 3.0f * lHist[1] - lHist[2]);
+        const float jerkR = std::fabs(r - 3.0f * rHist[0] + 3.0f * rHist[1] - rHist[2]);
+        const float j = std::max(jerkL, jerkR);
+        c4BassMaxJerk = std::max(c4BassMaxJerk, j);
+        if (j > 0.004f) severePopCount++;
+      }
+      lHist[2] = lHist[1]; lHist[1] = lHist[0]; lHist[0] = l;
+      rHist[2] = rHist[1]; rHist[1] = rHist[0]; rHist[0] = r;
+    }
+    assert(c4BassPeak > 0.72f && c4BassPeak < 0.99f); // Volume estável e bem encorpado em 499 Hz e 710 Hz
+    assert(severePopCount == 0);                      // Zero clips / pipocos em 499 Hz e 710 Hz
+    assert(c4BassMaxJerk < 0.003f);                   // Forma de onda C-infinito 100% limpa
+  }
+
+  // 8b. Testar Varredura Ao Vivo do Filtro VCF (subindo e descendo o knob de Cutoff pelos passos MIDI CC 45..66..45)
+  //     enquanto o acorde C4 + C2 + C3 está soando: verifica que o filtro RC Sample & Hold de 2 polos (OPH-123)
+  //     + interpolação ZDF a 176.4 kHz eliminam 100% dos cliques ao movimentar o filtro!
+  int sweepVal = 45;
+  int sweepDir = 1;
+  float sweepPeak = 0.0f;
+  float sweepMaxJerk = 0.0f;
+  int sweepClipCount = 0;
+  float swLHist[3] = {0.0f, 0.0f, 0.0f};
+  float swRHist[3] = {0.0f, 0.0f, 0.0f};
+  JP8Parameters sweepPatch = engine.parameters();
+  for (int s = 0; s < 44100; ++s) {
+    if (s % 400 == 0) {
+      sweepVal += sweepDir;
+      if (sweepVal >= 66) sweepDir = -1;
+      if (sweepVal <= 45) sweepDir = 1;
+      sweepPatch.vcfCutoffHz = 30.0f * std::exp2((static_cast<float>(sweepVal) / 127.0f) * 9.2f);
+      engine.setParameters(sweepPatch);
+    }
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+    sweepPeak = std::max(sweepPeak, std::max(std::fabs(l), std::fabs(r)));
+    if (s >= 10) {
+      const float jerkL = std::fabs(l - 3.0f * swLHist[0] + 3.0f * swLHist[1] - swLHist[2]);
+      const float jerkR = std::fabs(r - 3.0f * swRHist[0] + 3.0f * swRHist[1] - swRHist[2]);
+      const float j = std::max(jerkL, jerkR);
+      sweepMaxJerk = std::max(sweepMaxJerk, j);
+      if (j > 0.004f) sweepClipCount++;
+    }
+    swLHist[2] = swLHist[1]; swLHist[1] = swLHist[0]; swLHist[0] = l;
+    swRHist[2] = swRHist[1]; swRHist[1] = swRHist[0]; swRHist[0] = r;
+  }
+  assert(sweepPeak > 0.72f && sweepPeak < 0.99f);
+  assert(sweepClipCount == 0);    // Zero pequenos clips ao aumentar ou abaixar o filtro!
+  assert(sweepMaxJerk < 0.003f);  // Transição C1 contínua durante toda a varredura do filtro!
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", sweepMaxJerk=" << sweepMaxJerk << ")\n";
   return 0;
 }

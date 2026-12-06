@@ -8,26 +8,38 @@ namespace jp8 {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// Estágio de saída Master C2-Contínuo (Transformador Analógico Master Console):
-// 100% linear (ganho = 1.0, 1ª derivada = 1.0, 2ª derivada = 0.0) até ±0.65 (-3.7 dBFS),
-// com joelho algébrico C2-contínuo (zero salto de 2ª derivada no limiar ±0.65 -> zero pipoco de intermodulação!)
+// Estágio de saída Master C4-Contínuo (Transformador Analógico Master Console OPH-125):
+// 100% linear (ganho = 1.0, 1ª derivada = 1.0, 2ª, 3ª e 4ª derivadas = 0.0) até ±0.65 (-3.7 dBFS),
+// com transição algébrica C4-contínua u / (1 + u^4)^(1/4) que elimina 100% do salto de 3ª derivada (jerk)
+// ao cruzar ±0.65 em ondas graves filtradas em 499 Hz / 710 Hz!
 inline float masterSoftClip(float x) {
   const float ax = std::fabs(x);
   if (ax <= 0.65f) return x;
   const float sign = (x >= 0.0f) ? 1.0f : -1.0f;
   const float u = (ax - 0.65f) * (1.0f / 0.345f);
-  return sign * (0.65f + 0.345f * (u / std::sqrt(1.0f + u * u)));
+  const float u2 = u * u;
+  return sign * (0.65f + 0.345f * (u / std::sqrt(std::sqrt(1.0f + u2 * u2))));
 }
 
-// Buffer Analógico Individual C-Infinito por Canal de Voz (BA662A VCA + Buffer IC30 da placa OPH124):
-// Curva racional Padé sem corte abrupto (elimina distorção cúbica pós-filtro em notas graves C2/C3)
+// Transcondutância Analógica C-Infinito do Master VCA BA662 (IC10/IC11 da Motherboard OPH-125, Service Notes Pág. 18):
+// Curva algébrica analítica C-infinito de 0.985 * tanh(x) do par diferencial bipolar sem NENHUM limiar piecewise (if/else),
+// eliminando 100% da quina de 3ª derivada em ±0.65 e os clips em 499 Hz / 710 Hz!
+inline float oph125Ba662MasterVca(float x) {
+  const float x2 = x * x;
+  const float num = x * (1.0f + 0.11111111f * x2);
+  const float den = std::sqrt(1.0f + x2 * (0.88888889f + x2 * (0.22222222f + 0.01234568f * x2)));
+  return 0.985f * (num / den);
+}
+
+// Buffer Analógico Individual C-Infinito por Canal de Voz (BA662A VCA + Buffer IC30 da placa OPH-124):
+// Curva transcondutância OTA suave que regula o teto individual de cada cartão de voz antes do barramento OPH-125
 inline float voiceChannelSat(float x) {
   const float x2 = x * x;
-  return x * (27.0f + x2) / (27.0f + 3.0f * x2);
+  return x * (1.0f + 0.10f * x2) / (1.0f + 0.34f * x2 + 0.035f * x2 * x2);
 }
 
-// Saturação analógica suave do OTA de ressonância BA662 (IC25A):
-// 94% linear na faixa de sinal normal (±1.0), saturando suavemente em ±2.25 apenas na auto-oscilação
+// Saturação analógica suave do par diferencial OTA (BA662 IC25A / IR3109 IC27A):
+// 94% linear na faixa de sinal normal (±1.0), saturando suavemente em ±2.25 apenas em picos altos
 inline float fastOtaClip(float x) {
   x = std::clamp(x, -2.25f, 2.25f);
   return x - (x * x * x) * 0.06584362f;
@@ -47,6 +59,21 @@ inline float fastExp2(float x) {
   const int expBits = static_cast<int>(xi) + 127;
   scale.u = static_cast<uint32_t>(std::clamp(expBits, 1, 254)) << 23;
   return scale.f * poly;
+}
+
+// Logaritmo base-2 rápido em hardware FPU (IEEE-754 bit-extraction + polinômio minimax)
+inline float fastLog2(float x) {
+  x = std::max(x, 1e-6f);
+  union {
+    float f;
+    uint32_t u;
+  } bits;
+  bits.f = x;
+  const int exp2Val = static_cast<int>((bits.u >> 23) & 0xFFu) - 127;
+  bits.u = (bits.u & 0x007FFFFFu) | 0x3F800000u;
+  const float m = bits.f - 1.0f;
+  const float poly = m * (1.44269504f - m * (0.72134752f - m * (0.48089835f - m * 0.36067376f)));
+  return static_cast<float>(exp2Val) + poly;
 }
 
 // Tangente Padé rápida para o integrador TPT ZDF do filtro IR3109: tan(pi * fNorm), fNorm in [0.0002, 0.25]
@@ -100,9 +127,6 @@ struct EnvelopeState {
   float relCoef = 0.0005f;
 
   void trigger(bool smoothRetrig = false) {
-    // Se a voz já está soando acima de 22%, faz descarga RC analógica suave de ~0.7 ms (RETRIG_DIP)
-    // antes do novo ATTACK: garante 100% de continuidade sem micro-clip e sem pulso DC ("pipoco"),
-    // mantendo o punch de ataque completo em notas repetidas!
     if (smoothRetrig && level > 0.22f) {
       stage = RETRIG_DIP;
     } else {
@@ -115,7 +139,6 @@ struct EnvelopeState {
   }
 
   // Pré-calcula coeficientes RC autênticos do IR3R01 + 555 Timer PWM Key-Follow (Pág. 14, 16 e 29)
-  // Mantém 100% da dinâmica exponencial natural do Jupiter-8 sem cortar o corpo das notas!
   void updateCoefficients(float attSec, float decSec, float relSec,
                           bool keyFollow, uint8_t midiNote, float sr) {
     const float kfScale = keyFollow
@@ -135,7 +158,6 @@ struct EnvelopeState {
         level = 0.0f;
         break;
       case RETRIG_DIP:
-        // Descarga RC rápida e 100% contínua (~0.7 ms) para re-articular notas repetidas sem clique
         level += 0.065f * (0.12f - level);
         if (level <= 0.20f) {
           stage = ATTACK;
@@ -159,9 +181,6 @@ struct EnvelopeState {
         level = sus;
         break;
       case RELEASE: {
-        // Descarga RC exponencial 100% natural do IR3R01 até -62 dB (0.0008f),
-        // seguida de micro-rampa linear suave nos últimos -62 dB -> -100 dB (~5 ms)
-        // para liberar a voz com derivada zero sem cortar a dinâmica!
         level += relCoef * (0.0f - level);
         if (level < 0.0008f) {
           level -= 0.0000035f;
@@ -176,7 +195,6 @@ struct EnvelopeState {
     return level;
   }
 
-  // Compatibilidade legada p/ testes unitários que chamam process() diretamente
   float process(float attSec, float decSec, float sus, float relSec,
                 bool keyFollow, uint8_t midiNote, float sr) {
     updateCoefficients(attSec, decSec, relSec, keyFollow, midiNote, sr);
@@ -189,7 +207,7 @@ struct VoiceState {
   bool heldBySustainPedal = false;
   uint8_t midiNote = 60;
   float velocity = 1.0f;
-  float velSmooth = 1.0f; // Suavizador de velocity (~1.2 ms) p/ eliminar degrau em notas repetidas
+  float velSmooth = 1.0f;
   float currentNotePitch = 60.0f;
   float pendingNotePitch = 60.0f;
   bool hasPendingPitch = false;
@@ -200,23 +218,22 @@ struct VoiceState {
   float basePanGainR = 0.98f;
   float panGainL = 0.98f;
   float panGainR = 0.98f;
-  float cardCutoffTol = 1.0f; // Tolerância analógica individual de cada placa de voz OPH124 (±1.8%)
+  float cardCutoffTol = 1.0f; // Tolerância analógica individual de cada placa de voz OPH-124 (±1.8%)
 
-  // Coeficientes cacheados na taxa de controle rápida (11.025 kHz = a cada 4 amostras)
+  // Coeficientes dos VCOs e HPF
   float cachedDt1Base = 0.005f;
   float cachedInvDt1Base = 200.0f;
   float cachedDt2 = 0.005f;
   float cachedInvDt2 = 200.0f;
   float cachedBasePitch1 = 60.0f;
-  float cachedVcfG = 0.25f;
-  float cachedVcfG2 = 0.0625f;
-  float cachedVcfG3 = 0.015625f;
-  float cachedInvDenom = 1.0f;
-  float cachedKRes = 1.0f;
-  float cachedBassComp = 1.35f; // Compensação integral do passband 4-polos do IR3109
-  float cachedVcfMakeup = 1.0f;
   float cachedHpfG = 0.0005f;
   float cachedWarmthG = 1.0f;
+
+  // Coeficientes contínuos do VCF IR3109 interpolados a 176.4 kHz (zero degrau de 4 amostras!)
+  float curVcfG = 0.25f;
+  float curKRes = 0.5f;
+  float curInvDenom = 1.0f;
+  float curBassComp = 1.1f;
 
   // Fases 100% Free-Running dos VCOs (NUNCA resetadas no noteOn -> zero embolo de fase nos acordes!)
   float phase1 = 0.0f;
@@ -231,10 +248,7 @@ struct VoiceState {
   float prevHpfOut = 0.0f;
   float vcfState[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 
-  // Estágio de Canal Independente por Voz (OPH-124 Voice Channel Strip):
-  // Cada voz possui seu próprio reforço de corpo grave analógico (~110 Hz), seu próprio acoplamento AC
-  // e suas próprias saídas L/R independentes, sem jamais reduzir o ganho das outras vozes!
-  float channelBassState = 0.0f;
+  // Acoplamento AC (C119 / IC30 BA662A) e Saídas Estéreo do Cartão de Voz OPH-124
   float channelDcIn = 0.0f;
   float channelDcOut = 0.0f;
   float channelOutL = 0.0f;
@@ -267,33 +281,34 @@ class JP8DspEngine {
 public:
   static constexpr float kBaseSampleRate = 44100.0f;
   static constexpr float kFilterSampleRate = kBaseSampleRate * static_cast<float>(Oversample);
-  // Ganho Fixo Independente por Canal de Voz (ZERO auto-ducking!):
-  // 1 voz soa forte e encorpada; 2, 4 e 8 vozes somam construtivamente ficando cada vez mais potentes!
-  static constexpr float kVoiceChannelFixedGain = 0.56f;
+  // Ganho Fixo Calibrado do VCA BA662A (IC30 OPH-124) -> Barramento Somador M5218L (IC12 OPH-125):
+  // Zero auto-ducking e zero compressor artificial pré-efeito!
+  static constexpr float kVoiceChannelFixedGain = 0.64f;
 
   JP8DspEngine() {
     initCompuTuneTables();
+    snapSampleAndHoldCvs();
   }
 
-  void setParameters(const JP8Parameters& p) { params_ = p; }
+  void setParameters(const JP8Parameters& p) {
+    params_ = p;
+    if (activeVoiceCount() == 0) {
+      snapSampleAndHoldCvs();
+    }
+  }
   const JP8Parameters& parameters() const { return params_; }
   JP8Parameters& mutableParameters() { return params_; }
 
-  // Calibração Compu-Tune em 2 pontos (Pág. 50) + Posicionamento Estéreo 3D dos 8 Canais de Voz Independentes
+  // Calibração Compu-Tune em 2 pontos (Pág. 50) + Posicionamento Estéreo Fixo dos 8 Cartões OPH-124
   void initCompuTuneTables() {
-    // Palco Estéreo 3D balanceado entre os 8 Cartões de Voz Independentes (OPH-124 #1..#8):
-    // Constant-Power Pan Law (mantém o centro grave 100% sólido enquanto abre os acordes no espaço 3D!)
     static constexpr float kVoiceCardPan[8] = {-0.26f, 0.26f, -0.14f, 0.14f, -0.34f, 0.34f, -0.07f, 0.07f};
     static constexpr float kCardCutoffTol[8] = {0.982f, 1.018f, 0.990f, 1.022f, 0.978f, 1.015f, 0.994f, 1.008f};
     for (int v = 0; v < MaxVoices; ++v) {
       voices_[v].prng = 0x9E3779B9u ^ (static_cast<uint32_t>(v + 1) * 2654435761u);
-      // Fases iniciais distribuídas pela proporção áurea (φ = 0.6180339):
-      // Garante que as 8 vozes NUNCA partam em fase travada ao tocar acordes (zero embolo no ataque!)
       voices_[v].phase1 = std::fmod(static_cast<float>(v) * 0.6180339f, 1.0f);
       voices_[v].phase2 = std::fmod(static_cast<float>(v) * 0.3819660f + 0.27f, 1.0f);
 
       const float pan = kVoiceCardPan[v & 7];
-      // Constant-power pan normalizado no centro (ganho = 1.0 em pan = 0)
       const float angle = (pan + 1.0f) * (0.25f * kPi);
       voices_[v].basePanGainL = std::cos(angle) * 1.41421356f;
       voices_[v].basePanGainR = std::sin(angle) * 1.41421356f;
@@ -544,20 +559,18 @@ public:
   }
 
   void processSampleStereo(float& outLeft, float& outRight) {
+    // 1. Placa Controladora de Módulos OPH-123 (Service Notes Pág. 12-13) + Integrador CV IC23B OPH-124 (Pág. 16):
+    //    Os multiplexadores analógicos TC4051BP (IC15..IC22) carregam os capacitores Sample & Hold de 0.01 uF
+    //    através de resistores de 100 kOhm seguidos do capacitor integrador C102 no somador uPC4558C (IC23B).
+    //    Essa filtragem RC analógica de 2 polos em cascata garante continuidade C1 (zero salto de valor e zero
+    //    salto de derivada!) quando os controles do painel (Cutoff, Resonance, EnvMod, HPF, Mix, VCA) são movidos!
+    stepSampleAndHoldCvs();
+
     const float lfoVal = stepLfo(kBaseSampleRate);
     float busL = 0.0f;
     float busR = 0.0f;
 
-    // =========================================================================
-    // CONSOLE DE 8 CANAIS DE VOZ INDEPENDENTES (Motherboard OPH-125 Summing Bus)
-    // - Cada uma das 8 vozes é processada em seu próprio canal independente
-    //   (com VCO1/VCO2, VCF 176.4 kHz, VCA BA662A c/ saturação individual,
-    //   corpo grave analógico de 110 Hz, DC blocker individual e Pan L/R próprio).
-    // - ZERO Auto-Ducking (`voiceScaleSmooth_` removido!): tocar 2, 4 ou 8 notas
-    //   NUNCA abaixa o volume das notas que já estão soando! Os canais somam
-    //   em ponto flutuante de 32 bits fazendo os acordes soarem maiores, mais
-    //   altos e mais profundos que 1 nota isolada, exatamente como no hardware!
-    // =========================================================================
+    // 2. Barramento Somador de 8 Cartões de Voz Independentes (OPH-124 #1..#8 -> OPH-125 Motherboard IC12 M5218L)
     for (int v = 0; v < MaxVoices; ++v) {
       if (!voices_[v].active) {
         voices_[v].channelOutL = 0.0f;
@@ -571,14 +584,7 @@ public:
       busR += chR;
     }
 
-    // =========================================================================
-    // TRUE STEREO DUAL-BBD DIMENSION CHORUS (2 Linhas MN3009 Independentes L & R)
-    // - High-pass de 2 Polos (12 dB/oitava em ~175 Hz) na entrada das linhas BBD:
-    //   impede que fundamentais graves de C2 (65 Hz) e C3 (130 Hz) entrem na linha
-    //   de atraso modulada e criem picos construtivos de +44% no barramento Master!
-    // - LFOs com arredondamento parabólico C1-contínuo (elimina quinas de reversão
-    //   do triângulo e degraus de interpolação fracionária).
-    // =========================================================================
+    // 3. True Stereo Dual-BBD Dimension Chorus (2 Linhas MN3009 Independentes L & R)
     chorusHpfStateL_ += 0.025f * (busL - chorusHpfStateL_);
     chorusHpfStateR_ += 0.025f * (busR - chorusHpfStateR_);
     const float hpf1L = busL - chorusHpfStateL_;
@@ -595,7 +601,6 @@ public:
 
     const float rawTri1 = 1.0f - 4.0f * std::fabs(chorusLfoPhase1_ - 0.5f);
     const float tri1 = rawTri1 * (1.5f - 0.5f * rawTri1 * rawTri1);
-    // Segunda fase defasada em 90° (quadratura estéreo real)
     float phQuad = chorusLfoPhase1_ + 0.25f;
     if (phQuad >= 1.0f) phQuad -= 1.0f;
     const float rawTriQuad = 1.0f - 4.0f * std::fabs(phQuad - 0.5f);
@@ -620,50 +625,22 @@ public:
 
     chorusWriteIdx_ = (chorusWriteIdx_ + 1u) & 0x1FFu;
 
-    // Filtro analógico de reconstrução 2-Polos BBD MN3009 (~7.5 kHz) com acoplamento cruzado Dimension-D
     bbdLpL_ += 0.65f * ((bbdL + 0.35f * bbdR) - bbdLpL_);
     bbdLpR_ += 0.65f * ((bbdR - 0.35f * bbdL) - bbdLpR_);
     bbdLp2L_ += 0.65f * (bbdLpL_ - bbdLp2L_);
     bbdLp2R_ += 0.65f * (bbdLpR_ - bbdLp2R_);
 
-    // Rampa suave anti-click (10 ms) para o Switch R3 do Chorus BBD
-    const float targetChorusGate = params_.chorusEnabled ? 0.44f : 0.0f;
+    const float targetChorusGate = params_.chorusEnabled ? 0.42f : 0.0f;
     chorusGateSmooth_ += 0.0025f * (targetChorusGate - chorusGateSmooth_);
 
-    // Sinal Master pós-Chorus (antes do nivelador de headroom e do módulo Master Effect Plus)
+    // Sinal direto do barramento somador OPH-125 (sem divisão artificial de bandas e sem compressor pré-efeito)
     float masterL = busL + chorusGateSmooth_ * bbdLp2L_;
     float masterR = busR + chorusGateSmooth_ * bbdLp2R_;
 
-    // =========================================================================
-    // NIVELADOR ANALÓGICO DE HEADROOM PRÉ-EFEITO EM 2 ESTÁGIOS C2-SUAVES:
-    // - Mantém ganho unitário 1.000 intacto até ±0.76 (1 ou 2 notas não sofrem
-    //   nenhuma atenuação e mantêm 100% do impacto!).
-    // - Quando um acorde denso (ex: C4 em 710 Hz) é somado a notas graves de base
-    //   (C2 + C3), regula o envelope de pico de forma C2-suave para a janela
-    //   linear do barramento antes dos efeitos e do masterSoftClip, eliminando
-    //   100% dos pipocos de intermodulação (IMD) sem achatar a dinâmica!
-    // =========================================================================
-    const float peakInst = std::max(std::fabs(masterL), std::fabs(masterR));
-    const float envCoef = (peakInst > masterEnvFast_) ? 0.014f : 0.00035f;
-    masterEnvFast_ += envCoef * (peakInst - masterEnvFast_);
-    float targetMasterGain = 1.0f;
-    if (masterEnvFast_ > 0.76f) {
-      const float overEnv = masterEnvFast_ - 0.76f;
-      const float compressedEnv = 0.76f + 0.17f * (overEnv / (0.42f + overEnv));
-      targetMasterGain = compressedEnv / masterEnvFast_;
-    }
-    masterGainSmooth_ += 0.008f * (targetMasterGain - masterGainSmooth_);
-    masterL *= masterGainSmooth_;
-    masterR *= masterGainSmooth_;
-
-    // =========================================================================
-    // MASTER EFFECT PLUS (7ª Tela FX — Fora da estrutura das vozes, na Master):
-    //   1. Stereo / Studio / Hall Delay (Switch R1 ON/OFF, R3 Mode, Knobs K1..K4)
-    //   2. Lexicon/Dattorro Stereo Reverb (Switch R2 ON/OFF, R4 Mode, Knobs K5..K8)
-    // =========================================================================
+    // 4. Master Effect Plus (7ª Tela FX — Delay & Reverb True Stereo na Master)
     processMasterEffectsStereo(masterL, masterR);
 
-    // Acoplamento AC Master (18 Hz) + Transformador Analógico Master C2-Contínuo (masterSoftClip)
+    // 5. Acoplamento AC Master (18 Hz) + Master VCA Analógico BA662 C-Infinito (IC10/IC11 da Motherboard OPH-125)
     const float dcCleanL = masterL - dcInL_ + 0.9974f * dcOutL_;
     dcInL_ = masterL;
     dcOutL_ = dcCleanL;
@@ -671,8 +648,8 @@ public:
     dcInR_ = masterR;
     dcOutR_ = dcCleanR;
 
-    outLeft  = masterSoftClip(dcCleanL);
-    outRight = masterSoftClip(dcCleanR);
+    outLeft  = oph125Ba662MasterVca(dcCleanL);
+    outRight = oph125Ba662MasterVca(dcCleanR);
 
     // Captura de decimação para o osciloscópio da tela TFT ILI9341
     scopeRing_[scopeWriteIdx_ & 0xFF] = outLeft;
@@ -713,7 +690,61 @@ private:
   float scopeRing_[256] = {0.0f};
   uint8_t scopeWriteIdx_ = 0;
 
-  // Estado do True Stereo Dual-BBD Dimension Chorus + Nivelador C2 Master + DC Blocker Estéreo
+  // Capacitores Sample & Hold Analógicos de 2 Polos da Placa OPH-123 (TC4051 + 0.01 uF + 100 kOhm)
+  // e Integrador CV IC23B (C102) da Placa OPH-124 (Service Notes Pág. 12, 13 e 16):
+  // Garantem suavização C1-contínua (zero clique de varredura) em todos os controles do painel!
+  float cvCutoffOct1_ = 6.54f, cvCutoffOct2_ = 6.54f; // log2(vcfCutoffHz / 30.0f) em oitavas V/Oct
+  float cvRes1_ = 2.5f,        cvRes2_ = 2.5f;
+  float cvEnvMod1_ = 4.5f,     cvEnvMod2_ = 4.5f;
+  float cvLfoMod1_ = 0.3f,     cvLfoMod2_ = 0.3f;
+  float cvHpfHz1_ = 20.0f,     cvHpfHz2_ = 20.0f;
+  float cvSourceMix1_ = 0.5f,  cvSourceMix2_ = 0.5f;
+  float cvVcaLevel1_ = 0.85f,  cvVcaLevel2_ = 0.85f;
+  float smoothCutoffHz_ = 2800.0f;
+
+  void snapSampleAndHoldCvs() {
+    const float targetOct = fastLog2(std::clamp(params_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
+    cvCutoffOct1_ = targetOct;
+    cvCutoffOct2_ = targetOct;
+    smoothCutoffHz_ = std::clamp(params_.vcfCutoffHz, 20.0f, 20000.0f);
+    cvRes1_       = params_.vcfResonance;
+    cvRes2_       = params_.vcfResonance;
+    cvEnvMod1_    = params_.vcfEnvMod;
+    cvEnvMod2_    = params_.vcfEnvMod;
+    cvLfoMod1_    = params_.vcfLfoMod;
+    cvLfoMod2_    = params_.vcfLfoMod;
+    cvHpfHz1_     = params_.hpfCutoffHz;
+    cvHpfHz2_     = params_.hpfCutoffHz;
+    cvSourceMix1_ = params_.sourceMix;
+    cvSourceMix2_ = params_.sourceMix;
+    cvVcaLevel1_  = params_.vcaLevel;
+    cvVcaLevel2_  = params_.vcaLevel;
+  }
+
+  inline void stepSampleAndHoldCvs() {
+    // Constante de tempo RC de 2 polos em cascata (tau ~ 2.2 ms por polo @ 44.1 kHz):
+    // Elimina 100% dos cliques de quantização MIDI CC ao girar o filtro para cima ou para baixo!
+    constexpr float kShCoef = 0.010f;
+    const float targetOct = fastLog2(std::clamp(params_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
+    cvCutoffOct1_ += kShCoef * (targetOct - cvCutoffOct1_);
+    cvCutoffOct2_ += kShCoef * (cvCutoffOct1_ - cvCutoffOct2_);
+    smoothCutoffHz_ = 30.0f * fastExp2(cvCutoffOct2_);
+
+    cvRes1_       += kShCoef * (params_.vcfResonance - cvRes1_);
+    cvRes2_       += kShCoef * (cvRes1_ - cvRes2_);
+    cvEnvMod1_    += kShCoef * (params_.vcfEnvMod - cvEnvMod1_);
+    cvEnvMod2_    += kShCoef * (cvEnvMod1_ - cvEnvMod2_);
+    cvLfoMod1_    += kShCoef * (params_.vcfLfoMod - cvLfoMod1_);
+    cvLfoMod2_    += kShCoef * (cvLfoMod1_ - cvLfoMod2_);
+    cvHpfHz1_     += kShCoef * (params_.hpfCutoffHz - cvHpfHz1_);
+    cvHpfHz2_     += kShCoef * (cvHpfHz1_ - cvHpfHz2_);
+    cvSourceMix1_ += kShCoef * (params_.sourceMix - cvSourceMix1_);
+    cvSourceMix2_ += kShCoef * (cvSourceMix1_ - cvSourceMix2_);
+    cvVcaLevel1_  += kShCoef * (params_.vcaLevel - cvVcaLevel1_);
+    cvVcaLevel2_  += kShCoef * (cvVcaLevel1_ - cvVcaLevel2_);
+  }
+
+  // Estado do True Stereo Dual-BBD Dimension Chorus + DC Blocker Estéreo OPH-125
   float chorusBufL_[512] = {0.0f};
   float chorusBufR_[512] = {0.0f};
   uint16_t chorusWriteIdx_ = 0;
@@ -727,9 +758,7 @@ private:
   float bbdLpR_ = 0.0f;
   float bbdLp2L_ = 0.0f;
   float bbdLp2R_ = 0.0f;
-  float chorusGateSmooth_ = 0.44f;
-  float masterEnvFast_ = 0.0f;
-  float masterGainSmooth_ = 1.0f;
+  float chorusGateSmooth_ = 0.42f;
   float dcInL_ = 0.0f, dcOutL_ = 0.0f;
   float dcInR_ = 0.0f, dcOutR_ = 0.0f;
 
@@ -747,23 +776,12 @@ private:
 
   // ===========================================================================
   // LEXICON 224 / DATTORRO MODULATED FIGURE-8 TRUE-STEREO REVERB
-  // - Zero Microfonia / Zero Ressonância Metálica:
-  //   1) Pré-Delay Estéreo (separa o ataque seco da nuvem espacial 3D)
-  //   2) 8 Difusores All-Pass de Entrada (4 L + 4 R com comprimentos primos distintos)
-  //   3) Tanque Estéreo Figure-8 com comprimentos longos fixos (~352 ms de anel total)
-  //      + Modulação LFO em Quadratura Contínua (±12 amostras fracionárias) que
-  //      destrói 100% das ondas estacionárias e impede qualquer microfonia!
-  //   4) Acoplamento Cruzado Ortogonal Antirressonante (+g em L->R, -g em R->L)
-  //   5) Shelf de Corpo Grave Analógico (90..260 Hz) FORA do loop de realimentação
-  //      (dá corpo denso e quente de console analógico sem jamais realimentar!)
-  //   6) Extração Multi-Tap True Stereo (14 taps primos decorrelacionados L/R)
   // ===========================================================================
   static constexpr uint32_t kRevPreMask = 0x3FFu; // 1024 amostras (~23 ms pré-delay estéreo)
   float revPreL_[1024] = {0.0f};
   float revPreR_[1024] = {0.0f};
   uint32_t revPreWriteIdx_ = 0;
 
-  // 4 Difusores All-Pass de Entrada por Canal (comprimentos primos distintos entre L e R)
   static constexpr int kApInL0 = 149, kApInL1 = 211, kApInL2 = 379, kApInL3 = 277;
   static constexpr int kApInR0 = 163, kApInR1 = 229, kApInR2 = 397, kApInR3 = 293;
   float revApInL0_[kApInL0] = {0.0f}, revApInL1_[kApInL1] = {0.0f}, revApInL2_[kApInL2] = {0.0f}, revApInL3_[kApInL3] = {0.0f};
@@ -771,9 +789,8 @@ private:
   int revApInIdxL0_ = 0, revApInIdxL1_ = 0, revApInIdxL2_ = 0, revApInIdxL3_ = 0;
   int revApInIdxR0_ = 0, revApInIdxR1_ = 0, revApInIdxR2_ = 0, revApInIdxR3_ = 0;
 
-  // Tanque Figure-8 Modulado (2 ramos estéreo cruzados L e R com buffers potência de 2 / primos longos)
-  static constexpr uint32_t kTankModApMask = 0x3FFu; // 1024 amostras p/ All-Pass modulado c/ interpolação fracionária
-  static constexpr uint32_t kTankDlyMask   = 0xFFFu; // 4096 amostras (~93 ms por linha, 4 linhas no anel)
+  static constexpr uint32_t kTankModApMask = 0x3FFu;
+  static constexpr uint32_t kTankDlyMask   = 0xFFFu;
   float revTankModApL_[1024] = {0.0f};
   float revTankModApR_[1024] = {0.0f};
   uint32_t revTankModIdx_ = 0;
@@ -800,7 +817,6 @@ private:
   float revLfoPhase2_ = 0.25f;
   float reverbGateSmooth_ = 0.0f;
 
-  // All-Pass Canônico de Magnitude Unitária Plana (|H(e^jw)| = 1.000 em todas as frequências -> ZERO pico de ressonância!)
   static inline float stepCanonicalAllPass(float x, float* buf, int& idx, int len, float g) {
     const float delayed = buf[idx];
     const float v = x - g * delayed;
@@ -809,7 +825,6 @@ private:
     return delayed + g * v;
   }
 
-  // Leitura fracionária linear em buffer circular com máscara (2^N - 1)
   static inline float readFractionalRing(const float* buf, uint32_t writeIdx, float delaySamples, uint32_t mask) {
     const uint32_t dInt = static_cast<uint32_t>(delaySamples);
     const float dFrac = delaySamples - static_cast<float>(dInt);
@@ -819,7 +834,6 @@ private:
   }
 
   void processMasterEffectsStereo(float& ioL, float& ioR) {
-    // 1. Rampas suaves anti-click (10 ms) para os Switches R1 (Delay ON/OFF) e R2 (Reverb ON/OFF)
     const float targetDlyGate = params_.delayEnabled ? std::clamp(params_.delayMix, 0.0f, 1.0f) : 0.0f;
     const float targetRevGate = params_.reverbEnabled ? std::clamp(params_.reverbMix, 0.0f, 1.0f) : 0.0f;
     delayGateSmooth_  += 0.0025f * (targetDlyGate - delayGateSmooth_);
@@ -832,8 +846,6 @@ private:
 
     // -------------------------------------------------------------------------
     // UNIDADE 1: TRUE-STEREO MULTI-MODE DELAY (0=STEREO, 1=STUDIO, 2=HALL)
-    // - Todos os modos são 100% True Stereo com imagem 3D larga, modulação suave
-    //   de fita/BBD e teto de feedback controlado (zero microfonia/saturação).
     // -------------------------------------------------------------------------
     if (delayGateSmooth_ > 0.0001f || params_.delayEnabled) {
       const uint8_t dMode = params_.delayMode % 3u;
@@ -841,29 +853,31 @@ private:
       const float targetSamples = clampedTime * (kBaseSampleRate * 0.5f); // clock 22.05 kHz
       delayTimeSmooth_ += 0.0012f * (targetSamples - delayTimeSmooth_);
 
-      // Modulação LFO de fita analógica em quadratura estéreo (0.42 Hz)
+      // Modulação LFO C1-contínua em quadratura estéreo (0.42 Hz)
       delayModPhase_ += 0.42f * (1.0f / kBaseSampleRate);
       if (delayModPhase_ >= 1.0f) delayModPhase_ -= 1.0f;
-      const float modTriL = 1.0f - 4.0f * std::fabs(delayModPhase_ - 0.5f);
+      const float rawTriL = 1.0f - 4.0f * std::fabs(delayModPhase_ - 0.5f);
+      const float modTriL = rawTriL * (1.5f - 0.5f * rawTriL * rawTriL);
       float phR = delayModPhase_ + 0.25f;
       if (phR >= 1.0f) phR -= 1.0f;
-      const float modTriR = 1.0f - 4.0f * std::fabs(phR - 0.5f);
+      const float rawTriR = 1.0f - 4.0f * std::fabs(phR - 0.5f);
+      const float modTriR = rawTriR * (1.5f - 0.5f * rawTriR * rawTriR);
 
-      // Spread estéreo tridimensional conforme o modo (STEREO / STUDIO / HALL):
-      //   - STEREO (0): Dual-line estéreo com razão dourada (L=1.00x, R=1.075x)
-      //   - STUDIO (1): Studio Tape Stereo com wow/flutter suave e reflexão cruzada
-      //   - HALL   (2): Wide Hall Stereo Echo com spread largo (L=0.96x, R=1.085x) e modulação profunda
       const float spreadR = (dMode == 0u) ? 1.075f : ((dMode == 1u) ? 1.045f : 1.095f);
       const float spreadL = (dMode == 2u) ? 0.965f : 1.000f;
       const float modDepth = (dMode == 0u) ? 1.5f : ((dMode == 1u) ? 4.2f : 6.8f);
 
-      const float readDistL = std::clamp(delayTimeSmooth_ * spreadL + modDepth * modTriL, 20.0f, 16000.0f);
-      const float readDistR = std::clamp(delayTimeSmooth_ * spreadR + modDepth * modTriR, 20.0f, 16000.0f);
+      // Correção de fase sub-tick (-0.5 amostra no sub-tick ímpar):
+      // Como delayWriteIdx_ avança a 22.05 kHz (a cada 2 amostras de 44.1 kHz), subtrair 0.5 amostra
+      // no sub-tick intermediário faz o ponteiro de leitura avançar continuamente +0.5 amostra por
+      // tick de 44.1 kHz, eliminando 100% do degrau sample-and-hold de 22.05 kHz!
+      const float subTickOffset = (delaySubTick_ != 0u) ? -0.5f : 0.0f;
+      const float readDistL = std::clamp(delayTimeSmooth_ * spreadL + modDepth * modTriL + subTickOffset, 20.0f, 16000.0f);
+      const float readDistR = std::clamp(delayTimeSmooth_ * spreadR + modDepth * modTriR + subTickOffset, 20.0f, 16000.0f);
 
       const float tapL = readFractionalRing(delayBufL_, delayWriteIdx_, readDistL, kDelayBufMask);
       const float tapR = readFractionalRing(delayBufR_, delayWriteIdx_, readDistR, kDelayBufMask);
 
-      // Filtro de Tone (K3: 800 Hz .. 12 kHz) + High-Pass 85 Hz suave (mantém o corpo quente sem embolar sub-grave)
       const float toneHz = std::clamp(params_.delayToneHz, 800.0f, 12000.0f);
       const float lpG = std::clamp(toneHz * (2.0f * kPi / kBaseSampleRate), 0.08f, 0.90f);
       delayLpL_ += lpG * (tapL - delayLpL_);
@@ -873,27 +887,22 @@ private:
       const float cleanTapL = delayLpL_ - delayHpL_;
       const float cleanTapR = delayLpR_ - delayHpR_;
 
-      // Avança o gravador estéreo a 22.05 kHz com matriz ortogonal anti-microfonia
       delaySubTick_ ^= 1u;
       if (delaySubTick_ == 0u) {
-        // Feedback escalonado com margem de segurança (máx 0.74 ganho de loop real) para nunca dar microfonia
         const float fb = std::clamp(params_.delayFeedback, 0.0f, 0.88f) * 0.84f;
         delayWriteIdx_ = (delayWriteIdx_ + 1u) & kDelayBufMask;
 
         if (dMode == 0u) {
-          // STEREO: True Stereo independente com leve acoplamento espacial (18%)
           const float fbL = cleanTapL * 0.92f + cleanTapR * 0.18f;
           const float fbR = cleanTapR * 0.92f - cleanTapL * 0.18f;
           delayBufL_[delayWriteIdx_] = fastOtaClip((dryInL + fbL * fb) * 0.85f);
           delayBufR_[delayWriteIdx_] = fastOtaClip((dryInR + fbR * fb) * 0.85f);
         } else if (dMode == 1u) {
-          // STUDIO: Matriz Estéreo Cruzada Studio 3D (rotação ortogonal de 35° que abre o palco sem somar em fase)
           const float fbL = cleanTapL * 0.82f + cleanTapR * 0.52f;
           const float fbR = cleanTapR * 0.82f - cleanTapL * 0.52f;
           delayBufL_[delayWriteIdx_] = fastOtaClip((dryInL + fbL * fb) * 0.85f);
           delayBufR_[delayWriteIdx_] = fastOtaClip((dryInR + fbR * fb) * 0.85f);
         } else {
-          // HALL: Ecos Estéreo Difusos de Salão (acoplamento largo 50/50 ortogonal com amortecimento suave)
           const float fbL = (cleanTapL + cleanTapR) * 0.68f;
           const float fbR = (cleanTapR - cleanTapL) * 0.68f;
           delayBufL_[delayWriteIdx_] = fastOtaClip((dryInL + fbL * fb) * 0.82f);
@@ -901,7 +910,6 @@ private:
         }
       }
 
-      // Abertura estéreo Mid/Side de +22% nos ecos para envolver o timbre seco no centro
       const float dMid  = 0.5f * (cleanTapL + cleanTapR);
       const float dSide = 0.5f * (cleanTapL - cleanTapR) * 1.25f;
       dlyWetL = (dMid + dSide) * delayGateSmooth_;
@@ -912,41 +920,32 @@ private:
 
     // -------------------------------------------------------------------------
     // UNIDADE 2: LEXICON 224 / DATTORRO MODULATED FIGURE-8 TRUE-STEREO REVERB
-    // - Modos 100% Estéreo (Switch R4: 0=STEREO, 1=STUDIO, 2=HALL)
-    // - Zero ressonância / zero microfonia, corpo médio-grave encorpado e palco 3D!
     // -------------------------------------------------------------------------
     if (reverbGateSmooth_ > 0.0001f || params_.reverbEnabled) {
       const uint8_t rMode = params_.reverbMode % 3u;
       const float sizeNorm = std::clamp(params_.reverbSize, 0.10f, 1.0f);
 
-      // 1. Entrada True Stereo (NUNCA colapsa L e R em mono!)
       const float rawInL = (dryInL + 0.38f * dlyWetL) * 0.36f;
       const float rawInR = (dryInR + 0.38f * dlyWetR) * 0.36f;
 
-      // Bloqueia apenas DC / sub-rumble abaixo de 42 Hz, preservando 100% do corpo quente (60..300 Hz)
       revInDcL_ += 0.0058f * (rawInL - revInDcL_);
       revInDcR_ += 0.0058f * (rawInR - revInDcR_);
       const float bodyInL = rawInL - revInDcL_;
       const float bodyInR = rawInR - revInDcR_;
 
-      // Suavização de banda de entrada (~9.5 kHz) como no conversor de entrada do Lexicon 224
       revInLpL_ += 0.68f * (bodyInL - revInLpL_);
       revInLpR_ += 0.68f * (bodyInR - revInLpR_);
 
-      // 2. Pré-Delay Estéreo (separa o transiente seco da nuvem reverberante para profundidade frente-fundo)
       revPreWriteIdx_ = (revPreWriteIdx_ + 1u) & kRevPreMask;
       revPreL_[revPreWriteIdx_] = revInLpL_;
       revPreR_[revPreWriteIdx_] = revInLpR_;
 
-      // Tempo de pré-delay por modo: STEREO (~7 ms), STUDIO (~14 ms), HALL (~22 ms) escalonado por Size
       const float basePreSamples = (rMode == 0u) ? 280.0f : ((rMode == 1u) ? 580.0f : 920.0f);
       const uint32_t preSamplesL = static_cast<uint32_t>( basePreSamples * (0.40f + 0.60f * sizeNorm)) & kRevPreMask;
       const uint32_t preSamplesR = static_cast<uint32_t>((basePreSamples * 1.07f) * (0.40f + 0.60f * sizeNorm)) & kRevPreMask;
       const float preOutL = revPreL_[(revPreWriteIdx_ - preSamplesL) & kRevPreMask];
       const float preOutR = revPreR_[(revPreWriteIdx_ - preSamplesR) & kRevPreMask];
 
-      // 3. Cascata de 4 Difusores All-Pass de Entrada por Canal (8 All-Passes com ganho plano unitário)
-      // Transforma qualquer ataque percussivo em uma nuvem aveludada contínua sem eco metálico
       const float apL0 = stepCanonicalAllPass(preOutL, revApInL0_, revApInIdxL0_, kApInL0, 0.70f);
       const float apL1 = stepCanonicalAllPass(apL0,    revApInL1_, revApInIdxL1_, kApInL1, 0.70f);
       const float apL2 = stepCanonicalAllPass(apL1,    revApInL2_, revApInIdxL2_, kApInL2, 0.62f);
@@ -957,36 +956,30 @@ private:
       const float apR2 = stepCanonicalAllPass(apR1,    revApInR2_, revApInIdxR2_, kApInR2, 0.62f);
       const float diffR = stepCanonicalAllPass(apR2,   revApInR3_, revApInIdxR3_, kApInR3, 0.62f);
 
-      // Reflexões Primárias Estéreo (Early Reflections) extraídas entre os estágios de difusão
       const float earlyL = 0.55f * apL1 + 0.35f * apR2;
       const float earlyR = 0.55f * apR1 + 0.35f * apL2;
 
-      // 4. LFOs em Quadratura para Modulação Contínua do Tanque Figure-8 (elimina 100% de ondas estacionárias/microfonia)
       revLfoPhase1_ += 0.57f * (1.0f / kBaseSampleRate);
       if (revLfoPhase1_ >= 1.0f) revLfoPhase1_ -= 1.0f;
       revLfoPhase2_ += 0.83f * (1.0f / kBaseSampleRate);
       if (revLfoPhase2_ >= 1.0f) revLfoPhase2_ -= 1.0f;
 
-      const float lfoTri1 = 1.0f - 4.0f * std::fabs(revLfoPhase1_ - 0.5f);
-      const float lfoTri2 = 1.0f - 4.0f * std::fabs(revLfoPhase2_ - 0.5f);
+      const float rawRevTri1 = 1.0f - 4.0f * std::fabs(revLfoPhase1_ - 0.5f);
+      const float lfoTri1 = rawRevTri1 * (1.5f - 0.5f * rawRevTri1 * rawRevTri1);
+      const float rawRevTri2 = 1.0f - 4.0f * std::fabs(revLfoPhase2_ - 0.5f);
+      const float lfoTri2 = rawRevTri2 * (1.5f - 0.5f * rawRevTri2 * rawRevTri2);
       const float modExcursion = (rMode == 0u) ? 7.5f : ((rMode == 1u) ? 10.5f : 14.0f);
 
-      // Ganho de realimentação por estágio do tanque estritamente sub-unitário (0.48 .. 0.86 por nó -> zero microfonia!)
       const float decayNorm = std::clamp(params_.reverbDecay, 0.10f, 0.95f);
       const float modeDecayBoost = (rMode == 2u) ? 0.04f : ((rMode == 1u) ? 0.02f : 0.0f);
       const float decayGain = std::clamp(0.46f + 0.38f * decayNorm + modeDecayBoost, 0.45f, 0.86f);
 
-      // Coeficiente de Damping de Alta Frequência (K7: 1 kHz .. 14 kHz)
       const float revToneHz = std::clamp(params_.reverbToneHz, 1000.0f, 14000.0f);
       const float dampG = std::clamp(revToneHz * (2.0f * kPi / kBaseSampleRate), 0.08f, 0.85f);
 
-      // 5. Ramo Esquerdo e Ramo Direito do Tanque Figure-8 com Acoplamento Ortogonal (+decayGain / -decayGain)
-      // Nota: O sinal que volta de R para L entra com sinal NEGATIVO (-decayGain), e de L para R com POSITIVO (+decayGain).
-      // Essa rotação ortogonal de 90° garante cancelamento de picos em fase e ZERO microfonia!
       const float tankInL = diffL - revTankFbR_ * decayGain;
       const float tankInR = diffR + revTankFbL_ * decayGain;
 
-      // All-Pass Modulado 1L (base 672 amostras ± modExcursion) e 1R (base 908 amostras ± modExcursion)
       revTankModIdx_ = (revTankModIdx_ + 1u) & kTankModApMask;
       const float modDlyL = readFractionalRing(revTankModApL_, revTankModIdx_, 672.0f + modExcursion * lfoTri1, kTankModApMask);
       const float modDlyR = readFractionalRing(revTankModApR_, revTankModIdx_, 908.0f + modExcursion * lfoTri2, kTankModApMask);
@@ -997,7 +990,6 @@ private:
       const float ap1OutL = modDlyL + 0.62f * vModL;
       const float ap1OutR = modDlyR + 0.62f * vModR;
 
-      // Linha de Delay Longa Modulada 1L (4019 ± mod amostras = 91.1 ms) e 1R (3823 ± mod amostras = 86.7 ms)
       revTankDlyIdx_ = (revTankDlyIdx_ + 1u) & kTankDlyMask;
       revTankDly1L_[revTankDlyIdx_] = ap1OutL;
       revTankDly1R_[revTankDlyIdx_] = ap1OutR;
@@ -1005,7 +997,6 @@ private:
       const float dly1OutL = readFractionalRing(revTankDly1L_, revTankDlyIdx_, 4019.0f + (modExcursion * 0.65f) * lfoTri2, kTankDlyMask);
       const float dly1OutR = readFractionalRing(revTankDly1R_, revTankDlyIdx_, 3823.0f - (modExcursion * 0.65f) * lfoTri1, kTankDlyMask);
 
-      // Damping Analógico de Agudos + Bloqueio DC suave (25 Hz) + Compressão Suave OTA dentro do tanque
       revTankLpL_ += dampG * (dly1OutL - revTankLpL_);
       revTankLpR_ += dampG * (dly1OutR - revTankLpR_);
       revTankDcL_ += 0.0035f * (revTankLpL_ - revTankDcL_);
@@ -1013,20 +1004,15 @@ private:
       const float dampedL = fastOtaClip((revTankLpL_ - revTankDcL_) * decayGain);
       const float dampedR = fastOtaClip((revTankLpR_ - revTankDcR_) * decayGain);
 
-      // All-Pass Interno 2L (1801 amostras) e 2R (2113 amostras)
       const float ap2OutL = stepCanonicalAllPass(dampedL, revTankAp2L_, revTankAp2IdxL_, kTankAp2LenL, 0.50f);
       const float ap2OutR = stepCanonicalAllPass(dampedR, revTankAp2R_, revTankAp2IdxR_, kTankAp2LenR, 0.50f);
 
-      // Linha de Delay Longa 2L (3571 amostras = 81.0 ms) e 2R (3163 amostras = 71.7 ms)
       revTankDly2L_[revTankDlyIdx_] = ap2OutL;
       revTankDly2R_[revTankDlyIdx_] = ap2OutR;
 
       revTankFbL_ = revTankDly2L_[(revTankDlyIdx_ - 3571u) & kTankDlyMask];
       revTankFbR_ = revTankDly2R_[(revTankDlyIdx_ - 3163u) & kTankDlyMask];
 
-      // 6. Extração Multi-Tap True Stereo (12 Taps Primos Decorrelacionados escalonados por Room Size K5)
-      // Escalonar a posição dos taps de leitura (em vez de encurtar o tanque) permite mudar o tamanho da sala
-      // (Room Size 10%..100%) mantendo o tanque longo e 100% livre de ressonância metálica!
       const float tapScale = 0.35f + 0.65f * sizeNorm;
       const uint32_t tL0 = static_cast<uint32_t>( 266.0f * tapScale) & kTankDlyMask;
       const uint32_t tL1 = static_cast<uint32_t>(2974.0f * tapScale) & kTankDlyMask;
@@ -1052,20 +1038,16 @@ private:
                         -  0.46f * revTankDly1L_[(revTankDlyIdx_ - tR3) & kTankDlyMask]
                         -  0.44f * revTankDly2L_[(revTankDlyIdx_ - tR4) & kTankDlyMask];
 
-      // Combina Reflexões Primárias (presença imediata) + Cauda Densa do Tanque Figure-8
       const float earlyWeight = (rMode == 0u) ? 0.36f : ((rMode == 1u) ? 0.28f : 0.20f);
       const float rawWetL = earlyWeight * earlyL + 0.85f * lateL;
       const float rawWetR = earlyWeight * earlyR + 0.85f * lateR;
 
-      // 7. Contorno de Corpo Analógico Quente (Warm Low-Mid Shelf 80..260 Hz FORA do loop de feedback!)
-      // Dá o peso, corpo e calor de estúdio ("corpo") na cauda do reverb sem jamais causar microfonia!
       revBodyLpL_ += 0.024f * (rawWetL - revBodyLpL_);
       revBodyLpR_ += 0.024f * (rawWetR - revBodyLpR_);
       const float bodyBoost = (rMode == 2u) ? 0.65f : ((rMode == 1u) ? 0.52f : 0.38f);
       const float bodiedL = rawWetL + bodyBoost * revBodyLpL_;
       const float bodiedR = rawWetR + bodyBoost * revBodyLpR_;
 
-      // 8. Expansor Espacial 3D True-Stereo (Mid/Side 1.38x) para envolver as 8 vozes do Jupiter-8
       const float rMid  = 0.5f * (bodiedL + bodiedR);
       const float rSide = 0.5f * (bodiedL - bodiedR) * 1.38f;
       const float revOutL = rMid + rSide;
@@ -1076,6 +1058,35 @@ private:
     }
   }
 
+  void computeTargetVcfCoeffs(const VoiceState& v, float e1, float e2, float effectiveLfo,
+                              float& outG, float& outKRes, float& outInvDenom, float& outBassComp) const {
+    constexpr float invFilterSr = 1.0f / kFilterSampleRate;
+    const float bentNotePitch = v.currentNotePitch + (pitchBendNorm_ * params_.pitchBendRangeSemi);
+    const float rawEnvVal = params_.vcfEnvFromEnv2 ? e2 : e1;
+    const float vcfEnvVal = rawEnvVal * (0.82f + 0.18f * v.velSmooth);
+    const float kfSemi = (bentNotePitch - 60.0f) * params_.vcfKeyFollow;
+    const float modOct = (cvEnvMod2_ * 0.40f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
+                       + (cvLfoMod2_ * 0.20f * effectiveLfo);
+    const float dynCutoff = std::clamp(
+      (smoothCutoffHz_ * v.cardCutoffTol) * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct),
+      25.0f, 16500.0f
+    );
+
+    const float g = fastTanPi(dynCutoff * invFilterSr);
+    const float G = g / (1.0f + g);
+    const float G2 = G * G;
+    const float G4 = G2 * G2;
+
+    // Damping natural do loop de ressonância BA662 (IC25A OPH-124)
+    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.00012f);
+    const float normRes = std::clamp(cvRes2_ * 0.1f, 0.0f, 1.0f);
+    const float kRes = (normRes * (2.05f + 0.85f * normRes)) * hfResDamp;
+    outG = G;
+    outKRes = kRes;
+    outInvDenom = 1.0f / (1.0f + kRes * G4);
+    outBassComp = 1.0f + 0.22f * kRes;
+  }
+
   void allocateVoice(int idx, uint8_t midiNote, float velocityNorm, float unisonSemitones) {
     VoiceState& v = voices_[idx];
     const bool wasActive = v.active;
@@ -1083,12 +1094,10 @@ private:
     v.heldBySustainPedal = false;
     v.midiNote = midiNote;
 
-    // Curva de velocidade expressiva com punch analógico (toque suave = expressivo, toque normal/forte = cheio e presente!)
     const float normVel = std::clamp(velocityNorm, 0.05f, 1.0f);
     v.velocity = 0.42f + 0.58f * std::sqrt(normVel);
 
     if (!wasActive) {
-      // Voz partindo do silêncio (IDLE): aplica pitch e velocity imediatamente e zera capacitores DC do canal
       v.velSmooth = v.velocity;
       v.currentNotePitch = static_cast<float>(midiNote) + unisonSemitones;
       v.pendingNotePitch = v.currentNotePitch;
@@ -1101,7 +1110,6 @@ private:
       v.prevHpfOut = 0.0f;
       v.vcoWarmthState = 0.0f;
       v.xModFilterState = 0.0f;
-      v.channelBassState = 0.0f;
       v.channelDcIn = 0.0f;
       v.channelDcOut = 0.0f;
       v.channelOutL = 0.0f;
@@ -1111,9 +1119,6 @@ private:
       v.phase1 = std::fmod(v.phase1 + 0.6180339f * static_cast<float>(idx + 1), 1.0f);
       v.phase2 = std::fmod(v.phase2 + 0.3819660f * static_cast<float>(idx + 1) + 0.19f, 1.0f);
     } else if (params_.portamentoSec <= 0.001f) {
-      // Voz já ativa (nota repetida ou voice steal): NÃO reseta fases dos VCOs nem capacitores do IR3109!
-      // Se o VCA (env2) está aberto (> 0.22), adia a troca de pitch para o fundo do vale RETRIG_DIP (~0.4 ms)
-      // para nunca saltar frequência do VCO ou cutoff Key-Follow com o VCA em volume alto!
       const float targetPitch = static_cast<float>(midiNote) + unisonSemitones;
       if (v.env2.level > 0.22f && std::fabs(targetPitch - v.currentNotePitch) > 0.01f) {
         v.pendingNotePitch = targetPitch;
@@ -1127,7 +1132,6 @@ private:
 
     v.lfoDelayEnv = (params_.lfoDelaySec <= 0.002f) ? 1.0f : 0.0f;
     v.ageCounter = globalAge_;
-    // Escalonamento de fase do scanner MOD CON entre os 8 canais de voz
     v.ctrlDivider = static_cast<uint8_t>(idx & 0x03u);
     v.env1.updateCoefficients(params_.env1AttackSec, params_.env1DecaySec,
                               params_.env1ReleaseSec, params_.env1KeyFollow,
@@ -1135,7 +1139,11 @@ private:
     v.env2.updateCoefficients(params_.env2AttackSec, params_.env2DecaySec,
                               params_.env2ReleaseSec, params_.env2KeyFollow,
                               v.midiNote, kBaseSampleRate);
-    updateVoiceControlCoeffs(v, v.env1.level, v.env2.level, 0.0f);
+    updateVoiceOscAndHpfCoeffs(v, v.env1.level, 0.0f);
+    if (!wasActive) {
+      computeTargetVcfCoeffs(v, v.env1.level, v.env2.level, 0.0f,
+                             v.curVcfG, v.curKRes, v.curInvDenom, v.curBassComp);
+    }
     const bool useRetrigDip = wasActive && (v.env2.level > 0.22f);
     if (useRetrigDip) {
       v.env1.stage = EnvelopeState::RETRIG_DIP;
@@ -1203,7 +1211,7 @@ private:
     return std::clamp(triState, -1.0f, 1.0f);
   }
 
-  // Compu-Tune DAC 14-Bit ITS80141 (Equação (2) Pág. 50) usando invScaleWidthW (zero divisão FPU!)
+  // Compu-Tune DAC 14-Bit ITS80141 (Equação (2) Pág. 50)
   float computeDac14BitNote(const VoiceCalibration& cal, float targetNote) const {
     const float clampedNote = std::clamp(targetNote, 0.0f, 127.0f);
     const float vIdeal = cal.refVoltageT - cal.scaleWidthW * (84.0f - clampedNote);
@@ -1212,11 +1220,10 @@ private:
     return 84.0f - (cal.refVoltageT - vQuant) * cal.invScaleWidthW + (cal.thermalDriftCents * 0.01f);
   }
 
-  // Varredura de controle de alta resolução (11.025 kHz = a cada 4 amostras de 44.1 kHz)
-  void updateVoiceControlCoeffs(VoiceState& v, float e1, float e2, float effectiveLfo) {
+  // Atualização de pitch dos VCOs e HPF (11.025 kHz)
+  void updateVoiceOscAndHpfCoeffs(VoiceState& v, float e1, float effectiveLfo) {
     constexpr float sr = kBaseSampleRate;
     constexpr float invSr = 1.0f / kBaseSampleRate;
-    constexpr float invFilterSr = 1.0f / kFilterSampleRate;
 
     if ((v.ctrlDivider & 0x1Fu) == 0u) {
       v.env1.updateCoefficients(params_.env1AttackSec, params_.env1DecaySec,
@@ -1227,9 +1234,6 @@ private:
                                 v.midiNote, sr);
     }
 
-    // Circuito LFO Delay (MOD CON OPH123 TR23~TR27, Pág. 13):
-    // Carrega APENAS enquanto a tecla está segurada (Gate HIGH); ao soltar a tecla (RELEASE),
-    // descarrega suavemente para que o LFO não fique pulsando na cauda do release!
     if (v.env2.stage == EnvelopeState::RELEASE || v.env2.stage == EnvelopeState::IDLE) {
       v.lfoDelayEnv *= 0.985f;
     } else if (params_.lfoDelaySec > 0.002f && v.lfoDelayEnv < 1.0f) {
@@ -1264,55 +1268,24 @@ private:
     v.cachedDt1Base = std::clamp(baseFreq1 * invSr, 0.00001f, 0.45f);
     v.cachedInvDt1Base = 1.0f / v.cachedDt1Base;
 
-    // Preserva 100% do brilho harmônico natural até C5 (MIDI 72); suaviza apenas agudos extremos em C5..C8
     const float highNoteFactor = std::clamp((bentNotePitch - 72.0f) * (1.0f / 36.0f), 0.0f, 1.0f);
     v.cachedWarmthG = 1.0f - 0.35f * highNoteFactor;
 
-    // HPF 1-Polo Ativo (TR19A + IC26A) respeitando estritamente o ajuste do patch (20 Hz padrão = 100% do sub-grave livre!)
-    const float effectiveHpfHz = std::max(20.0f, params_.hpfCutoffHz);
+    // HPF 1-Polo Ativo (TR19A + IC26A OPH-124) controlado pelo CV suavizado cvHpfHz2_
+    const float effectiveHpfHz = std::max(20.0f, cvHpfHz2_);
     v.cachedHpfG = std::clamp(effectiveHpfHz * 2.0f * kPi * invSr, 0.0005f, 0.25f);
 
-    // Coeficientes do VCF Roland IR3109 calculados na taxa oversampled 4x (176.4 kHz!) com dinâmica de toque
-    const float rawEnvVal = params_.vcfEnvFromEnv2 ? e2 : e1;
-    const float vcfEnvVal = rawEnvVal * (0.82f + 0.18f * v.velSmooth);
-    const float kfSemi = (bentNotePitch - 60.0f) * params_.vcfKeyFollow;
-    const float modOct = (params_.vcfEnvMod * 0.40f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
-                       + (params_.vcfLfoMod * 0.20f * effectiveLfo);
-    const float dynCutoff = std::clamp(
-      (params_.vcfCutoffHz * v.cardCutoffTol) * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct),
-      25.0f, 16500.0f
-    );
-
-    const float g = fastTanPi(dynCutoff * invFilterSr);
-    const float G = g / (1.0f + g);
-    v.cachedVcfG = G;
-    v.cachedVcfG2 = G * G;
-    v.cachedVcfG3 = v.cachedVcfG2 * G;
-    const float G4 = v.cachedVcfG2 * v.cachedVcfG2;
-
-    // Damping natural do loop de ressonância BA662 acima de 4.5 kHz
-    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.00012f);
-    const float normRes = std::clamp(params_.vcfResonance * 0.1f, 0.0f, 1.0f);
-    v.cachedKRes = (normRes * (2.15f + 0.95f * normRes)) * hfResDamp;
-    v.cachedInvDenom = 1.0f / (1.0f + v.cachedKRes * G4);
-    // Compensação integral do passband 4-polos do IR3109 (mantém o corpo e o grave cheios em qualquer ressonância!)
-    v.cachedBassComp = 1.0f + 0.48f * v.cachedKRes;
-    v.cachedVcfMakeup = 1.0f;
-
-    // Ancoragem elíptica de sub-graves no centro (notas abaixo de F#3 / MIDI 54 como C2 e C3):
-    // Distribui a energia de grave uniformemente entre L e R para não sobrecarregar um único lado do barramento!
-    const float bassCenterFactor = std::clamp((bentNotePitch - 36.0f) * (1.0f / 18.0f), 0.25f, 1.0f);
-    v.panGainL = 1.0f + (v.basePanGainL - 1.0f) * bassCenterFactor;
-    v.panGainR = 1.0f + (v.basePanGainR - 1.0f) * bassCenterFactor;
+    // Pan Estéreo Fixo do Cartão de Voz OPH-124 (sem estreitamento artificial dependente de frequência)
+    v.panGainL = v.basePanGainL;
+    v.panGainR = v.basePanGainR;
   }
 
-  // Renderiza o Canal Independente Completo da Voz (OPH-124 Voice Channel Strip -> Saídas Estéreo chL / chR)
+  // Renderiza o Cartão de Voz OPH-124 Completo seguindo a topologia exata do Service Manual da Roland (Fev. 1982)
   void renderVoiceChannel(VoiceState& v, float lfoVal, float& chL, float& chR) {
-    // 1. Envelopes Exponenciais Roland IR3R01 (IC38A ENV-1, IC36A ENV-2 com estágio RETRIG_DIP anti-click)
+    // 1. Envelopes Exponenciais Roland IR3R01 (IC38A ENV-1, IC36A ENV-2)
     const float e1 = v.env1.processFast(params_.env1Sustain);
     const float e2 = v.env2.processFast(params_.env2Sustain);
 
-    // Se havia troca de nota pendente em voz reutilizada/roubada, aplica no fundo do vale RETRIG_DIP (e2 <= 0.20)
     if (v.hasPendingPitch && v.env2.stage != EnvelopeState::RETRIG_DIP) {
       v.currentNotePitch = v.pendingNotePitch;
       v.hasPendingPitch = false;
@@ -1329,18 +1302,15 @@ private:
       return;
     }
 
-    // Suavização contínua de velocity (~1.2 ms) para eliminar qualquer degrau ao repetir notas
     v.velSmooth += 0.018f * (v.velocity - v.velSmooth);
-
     const float effectiveLfo = lfoVal * std::max(v.lfoDelayEnv, modWheelNorm_);
 
-    // 2. Varredura rápida de controle (a cada 4 amostras = 11.025 kHz) para ataques de filtro imediatos
     if ((v.ctrlDivider & 0x03u) == 0u) {
-      updateVoiceControlCoeffs(v, e1, e2, effectiveLfo);
+      updateVoiceOscAndHpfCoeffs(v, e1, effectiveLfo);
     }
     v.ctrlDivider++;
 
-    // 3. Oscilador VCO-2 + Hard Sync Fracionário + Modulação Exponencial BA662 Cross-Mod (X-MOD)
+    // 2. Osciladores VCO-1 & VCO-2 + Hard Sync Fracionário + BA662 Cross-Mod (X-MOD)
     const float dt2 = v.cachedDt2;
     v.phase2 += dt2;
     bool syncTriggered = false;
@@ -1374,30 +1344,35 @@ private:
     const float vco1Out = renderOscSample(params_.vco1Wave, v.phase1, dt1, invDt1, pw1,
                                           v.triIntegrator1, v, false);
 
-    // 4. Source Mix Analógico (BA662 IC28A):
-    //    O ganho de entrada 1.30x no OTA BA662 arredonda suavemente os picos estreitos de batimento entre VCO-1 e VCO-2,
-    //    entregando +4 dB de densidade harmônica RMS para dentro do filtro IR3109!
-    const float rawMix = (vco1Out * (1.0f - params_.sourceMix) + vco2Out * params_.sourceMix) * 1.30f;
+    // 3. Source Mix Analógico (BA662 IC28A OPH-124 Pág. 15) controlado pelo CV suavizado cvSourceMix2_
+    const float rawMix = (vco1Out * (1.0f - cvSourceMix2_) + vco2Out * cvSourceMix2_) * 1.18f;
     const float otaMixed = fastOtaClip(rawMix);
     v.vcoWarmthState += v.cachedWarmthG * (otaMixed - v.vcoWarmthState);
     const float mixed = v.vcoWarmthState;
 
-    // 5. HPF 1-Polo Ativo (TR19A + IC26A) + Reforço Analógico de Corpo Grave Pré-VCF (Low-Shelf ~115 Hz):
-    //    Ao aplicar o contorno de corpo grave ANTES do VCF IR3109 (4x oversampled @ 176.4 kHz),
-    //    as notas graves (C2, C3) entram encorpadas e quentes no filtro, e 100% dos harmônicos de saturação
-    //    são filtrados pelos 4 polos do IR3109 (zero distorção pós-filtro quando o cutoff está em 710 Hz!).
+    // 4. HPF 1-Polo Ativo (TR19A + IC26A OPH-124 Pág. 16) — Sem reforço artificial de sub-grave (<115 Hz)!
     v.hpfState += v.cachedHpfG * (mixed - v.hpfState);
     const float hpfOut = mixed - v.hpfState;
-    v.channelBassState += 0.016f * (hpfOut - v.channelBassState);
-    const float preVcfBody = hpfOut + 0.24f * v.channelBassState;
 
-    // 6. VCF Roland IR3109 (4-Stage Cascaded OTA ZDF TPT Ladder — Oversampled 4x @ 176.4 kHz c/ Decimação Polifásica!)
-    const float G = v.cachedVcfG;
-    const float G2 = v.cachedVcfG2;
-    const float G3 = v.cachedVcfG3;
-    const float kRes = v.cachedKRes;
-    const float bassComp = v.cachedBassComp;
-    const float invDenom = v.cachedInvDenom;
+    // 5. VCF Roland IR3109 (IC27A OPH-124) + OTA de Ressonância BA662 (IC25A):
+    //    Calcula os coeficientes alvo em CADA amostra de 44.1 kHz e interpola linearmente nos 4 sub-passos
+    //    de 176.4 kHz (zero degrau de 4 amostras durante varredura do filtro ou ataque de ENV-1 em 499 Hz!).
+    float targetG = v.curVcfG;
+    float targetKRes = v.curKRes;
+    float targetInvDenom = v.curInvDenom;
+    float targetBassComp = v.curBassComp;
+    computeTargetVcfCoeffs(v, e1, e2, effectiveLfo, targetG, targetKRes, targetInvDenom, targetBassComp);
+
+    constexpr float kInvOs = 1.0f / static_cast<float>(Oversample);
+    const float dG        = (targetG        - v.curVcfG)     * kInvOs;
+    const float dKRes     = (targetKRes     - v.curKRes)     * kInvOs;
+    const float dInvDenom = (targetInvDenom - v.curInvDenom) * kInvOs;
+    const float dBassComp = (targetBassComp - v.curBassComp) * kInvOs;
+
+    float G        = v.curVcfG;
+    float kRes     = v.curKRes;
+    float invDenom = v.curInvDenom;
+    float bassComp = v.curBassComp;
 
     float s0 = v.vcfState[0];
     float s1 = v.vcfState[1];
@@ -1407,17 +1382,25 @@ private:
     float y3 = s3;
 
     const float prevHpf = v.prevHpfOut;
-    v.prevHpfOut = preVcfBody;
-    constexpr float kInvOs = 1.0f / static_cast<float>(Oversample);
-    const float dIn = (preVcfBody - prevHpf) * kInvOs;
+    v.prevHpfOut = hpfOut;
+    const float dIn = (hpfOut - prevHpf) * kInvOs;
     float inSub = prevHpf;
     float vcfAcc = 0.0f;
 
 #if JP8_USE_ZDF
     for (int os = 0; os < Oversample; ++os) {
-      inSub += dIn;
+      inSub    += dIn;
+      G        += dG;
+      kRes     += dKRes;
+      invDenom += dInvDenom;
+      bassComp += dBassComp;
+
+      const float G2 = G * G;
+      const float G3 = G2 * G;
       const float S = G3 * s0 + G2 * s1 + G * s2 + s3;
-      const float u = (inSub * bassComp - kRes * fastOtaClip(S)) * invDenom;
+      // Par diferencial de entrada do 1º OTA do IR3109 (R115/R118 -> pinos 1-3 do IC27A):
+      // Limita suavemente a soma de excitação + realimentação de ressonância a 176.4 kHz antes dos 4 polos!
+      const float u = fastOtaClip(inSub * bassComp - kRes * fastOtaClip(S)) * invDenom;
 
       const float v0 = G * (u  - s0); const float y0 = v0 + s0; s0 = y0 + v0;
       const float v1 = G * (y0 - s1); y1 = v1 + s1;             s1 = y1 + v1;
@@ -1427,8 +1410,11 @@ private:
     }
 #else
     for (int os = 0; os < Oversample; ++os) {
-      inSub += dIn;
-      float stageIn = inSub * bassComp - kRes * fastOtaClip(s3);
+      inSub    += dIn;
+      G        += dG;
+      kRes     += dKRes;
+      bassComp += dBassComp;
+      float stageIn = fastOtaClip(inSub * bassComp - kRes * fastOtaClip(s3));
       s0 += G * (stageIn - s0);
       s1 += G * (s0 - s1);
       s2 += G * (s1 - s2);
@@ -1438,6 +1424,11 @@ private:
       vcfAcc += (params_.vcfSlopeDb == 12) ? y1 : y3;
     }
 #endif
+    v.curVcfG     = targetG;
+    v.curKRes     = targetKRes;
+    v.curInvDenom = targetInvDenom;
+    v.curBassComp = targetBassComp;
+
     v.vcfState[0] = s0;
     v.vcfState[1] = s1;
     v.vcfState[2] = s2;
@@ -1445,21 +1436,18 @@ private:
 
     const float vcfOut = vcfAcc * kInvOs;
 
-    // 7. Estágio Individual do Canal da Voz (Voice Channel Strip OPH-124):
-    //    Buffer Analógico C-Infinito (BA662A VCA IC30) sem overdrive cúbico pós-filtro:
-    //    preserva a pureza aveludada do filtro em 710 Hz mesmo com graves C2 + C3 somados ao acorde C4!
+    // 6. VCA BA662A (IC30 OPH-124 Pág. 16):
     const float satVoice = voiceChannelSat(vcfOut);
 
-    //    c) Envelope VCA BA662A com fechamento Hermite C1 apenas nos últimos -58 dB (e2 < 0.0012f):
     float vcaEnv = e2;
     if (vcaEnv < 0.0012f) {
       const float t = vcaEnv * (1.0f / 0.0012f);
       vcaEnv = 0.0012f * t * t * (2.0f - t);
     }
     const float lfoVca = 1.0f + (params_.vcaLfoMod * 0.15f) * effectiveLfo;
-    const float rawChannel = satVoice * vcaEnv * params_.vcaLevel * v.velSmooth * lfoVca * kVoiceChannelFixedGain;
+    const float rawChannel = satVoice * vcaEnv * cvVcaLevel2_ * v.velSmooth * lfoVca * kVoiceChannelFixedGain;
 
-    //    d) Acoplamento AC Individual do Canal (DC Blocker por voz):
+    // 7. Capacitor de Acoplamento AC Individual do Cartão OPH-124 (C119):
     const float cleanChannel = rawChannel - v.channelDcIn + 0.9975f * v.channelDcOut;
     v.channelDcIn = rawChannel;
     v.channelDcOut = cleanChannel;
