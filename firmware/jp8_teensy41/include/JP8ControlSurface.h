@@ -656,26 +656,20 @@ public:
             outParamsChanged = true;
             std::snprintf(bannerOut, bannerLen, "SW R4 (PAD16) -> VCF SRC: %s", activeParams_.vcfEnvFromEnv2 ? "ENV-2" : "ENV-1");
             break;
-          case 5: // R5 (Pad 15 / CC 42): Switch Macro ADSR Snappy Brass / Pluck
-            if (editingEnv2_) {
-              activeParams_.env2AttackSec = 0.005f; activeParams_.env2DecaySec = 0.28f;
-              activeParams_.env2Sustain   = 0.25f;  activeParams_.env2ReleaseSec = 0.18f;
-            } else {
-              activeParams_.env1AttackSec = 0.005f; activeParams_.env1DecaySec = 0.28f;
-              activeParams_.env1Sustain   = 0.25f;  activeParams_.env1ReleaseSec = 0.18f;
-            }
+          case 5: // R5 (Pad 15 / CC 42): Switch Macro ADSR Snappy Brass / Pluck (ENV-1 e ENV-2 compensados)
+            activeParams_.env1AttackSec = 0.005f; activeParams_.env1DecaySec = 0.26f;
+            activeParams_.env1Sustain   = 0.25f;  activeParams_.env1ReleaseSec = 0.16f;
+            activeParams_.env2AttackSec = 0.004f; activeParams_.env2DecaySec = 0.28f;
+            activeParams_.env2Sustain   = 0.25f;  activeParams_.env2ReleaseSec = 0.18f;
             outParamsChanged = true;
             invalidateAllFaders();
             std::snprintf(bannerOut, bannerLen, "SW R5 (PAD15) -> ADSR PLUCK/BRASS");
             break;
-          case 6: // R6 (Pad 14 / CC 41): Switch Macro ADSR Lush Strings / Pad
-            if (editingEnv2_) {
-              activeParams_.env2AttackSec = 0.45f; activeParams_.env2DecaySec = 0.95f;
-              activeParams_.env2Sustain   = 0.80f; activeParams_.env2ReleaseSec = 1.10f;
-            } else {
-              activeParams_.env1AttackSec = 0.45f; activeParams_.env1DecaySec = 0.95f;
-              activeParams_.env1Sustain   = 0.80f; activeParams_.env1ReleaseSec = 1.10f;
-            }
+          case 6: // R6 (Pad 14 / CC 41): Switch Macro ADSR Lush Strings / Pad (ENV-1 e ENV-2 compensados)
+            activeParams_.env1AttackSec = 0.25f; activeParams_.env1DecaySec = 0.75f;
+            activeParams_.env1Sustain   = 0.80f; activeParams_.env1ReleaseSec = 0.55f;
+            activeParams_.env2AttackSec = 0.28f; activeParams_.env2DecaySec = 0.85f;
+            activeParams_.env2Sustain   = 0.80f; activeParams_.env2ReleaseSec = 0.60f;
             outParamsChanged = true;
             invalidateAllFaders();
             std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> ADSR LUSH PAD");
