@@ -50,8 +50,18 @@ void AudioSynthJupiter8::setParameters(const JP8Parameters& p) {
   __enable_irq();
 }
 
+void AudioSynthJupiter8::setLowerParameters(const JP8Parameters& p) {
+  __disable_irq();
+  engine_.setLowerParameters(p);
+  __enable_irq();
+}
+
 JP8Parameters AudioSynthJupiter8::getParameters() const {
   return engine_.parameters();
+}
+
+JP8Parameters AudioSynthJupiter8::getLowerParameters() const {
+  return engine_.lowerParameters();
 }
 
 int AudioSynthJupiter8::activeVoices() const {

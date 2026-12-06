@@ -119,6 +119,13 @@ struct JP8Parameters {
   float      reverbDecay       = 0.720f;  // Knob K6 (CC 26 na Tela FX: 10% .. 95%)
   float      reverbToneHz      = 5800.0f; // Knob K7 (CC 27 na Tela FX: 1 kHz .. 14 kHz)
   float      reverbMix         = 0.380f;  // Knob K8 (CC 28 na Tela FX: 0% .. 100%)
+
+  // Roland Jupiter-8 Authentic Dual Layer Mode (KEY MODE: DUAL — Service Notes Pág. 12-13 & 18)
+  // Upper Layer = Cartões OPH-124 #1..#4 (Barramentos UP-L / UP-R)
+  // Lower Layer = Cartões OPH-124 #5..#8 (Barramentos LO-L / LO-R) + Balanço BA662 IC10/IC11 na Motherboard OPH-125
+  bool       dualModeEnabled   = false;   // Pad 5 (CC 48) ou Switch na Tela PATCH/MOD (WHOLE <-> DUAL)
+  uint8_t    dualLowerSlot     = 2;       // Slot A1..H8 (0..63) da camada Lower (Default: 2 = A3: Lush PWM Strings)
+  float      dualBalance       = 0.500f;  // Balanço Upper/Lower (0.0 = 100% Upper, 0.5 = 50/50, 1.0 = 100% Lower)
 };
 
 inline JP8Parameters makeDefaultJP8Patch() {

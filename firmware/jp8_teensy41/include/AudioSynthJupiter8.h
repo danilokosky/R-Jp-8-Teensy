@@ -28,7 +28,9 @@ public:
   void loadPresetSlot(uint8_t slot);
 
   void setParameters(const JP8Parameters& p);
+  void setLowerParameters(const JP8Parameters& p);
   JP8Parameters getParameters() const;
+  JP8Parameters getLowerParameters() const;
   int activeVoices() const;
   uint8_t activeVoiceMask() const;
   float getScopeSample(uint8_t idx) const;

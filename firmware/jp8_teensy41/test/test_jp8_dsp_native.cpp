@@ -444,6 +444,53 @@ int main() {
   assert(sweepClipCount == 0);    // Zero pequenos clips ao aumentar ou abaixar o filtro!
   assert(sweepMaxJerk < 0.003f);  // Transição C1 contínua durante toda a varredura do filtro!
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", sweepMaxJerk=" << sweepMaxJerk << ")\n";
+  // 9. Teste Autêntico Roland Jupiter-8 KEY MODE: DUAL (4 Vozes Upper [0..3] + 4 Vozes Lower [4..7] + OPH-125 BA662 Balance)
+  surface.selectPage(jp8::JP8Page::PATCH);
+  assert(!surface.parameters().dualModeEnabled);
+  // R6 (Pad 14 / CC 41) ativa KEY MODE: DUAL
+  surface.applyContextualRightPad(6, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged && surface.parameters().dualModeEnabled);
+  // K7 (CC 27) seleciona o Patch Lower (0..63 / A1..H8)
+  assert(surface.applyContextualKnob(6, 32)); // Slot 16 (C1)
+  assert(surface.parameters().dualLowerSlot == 16);
+  // K8 (CC 28) ajusta o OPH-125 BA662 Upper/Lower Balance (0..100%)
+  assert(surface.applyContextualKnob(7, 64));
+  assert(surface.parameters().dualBalance > 0.48f && surface.parameters().dualBalance < 0.53f);
+
+  jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE> dualEngine;
+  JP8Parameters upperDual = makeDefaultJP8Patch();
+  upperDual.dualModeEnabled = true;
+  upperDual.dualBalance = 0.50f;
+  upperDual.vcfCutoffHz = 2200.0f;
+  upperDual.delayEnabled = false;
+  upperDual.reverbEnabled = false;
+  JP8Parameters lowerDual = upperDual;
+  lowerDual.vco1OctaveShift = -1; // Lower layer 1 oitava abaixo para corpo analógico
+  lowerDual.vcfCutoffHz = 950.0f;
+  dualEngine.setParameters(upperDual);
+  dualEngine.setLowerParameters(lowerDual);
+
+  // Tocar 1 nota em KEY MODE: DUAL aciona simultaneamente 1 voz Upper (Card #1 / idx 0) + 1 voz Lower (Card #5 / idx 4)
+  dualEngine.noteOn(60, 0.90f);
+  if (JP8_MAX_VOICES >= 8) {
+    assert(dualEngine.activeVoiceCount() == 2);
+    assert((dualEngine.activeVoiceBitmask() & 0x01u) != 0u); // Upper Voice 0 ativa
+    assert((dualEngine.activeVoiceBitmask() & 0x10u) != 0u); // Lower Voice 4 ativa
+  }
+  // Tocar mais 3 notas (acorde de 4 notas em Dual Layer) preenche todas as 8 placas OPH-124 (4 Upper + 4 Lower)
+  dualEngine.noteOn(64, 0.90f);
+  dualEngine.noteOn(67, 0.90f);
+  dualEngine.noteOn(72, 0.90f);
+  assert(dualEngine.activeVoiceCount() == std::min<uint8_t>(8, JP8_MAX_VOICES));
+
+  float dualPeak = 0.0f;
+  for (int i = 0; i < 4096; ++i) {
+    float dl = 0.0f, dr = 0.0f;
+    dualEngine.processSampleStereo(dl, dr);
+    dualPeak = std::max(dualPeak, std::max(std::fabs(dl), std::fabs(dr)));
+  }
+  assert(dualPeak > 0.70f && dualPeak < 0.99f); // Headroom idêntico ao modo WHOLE 8-V graças ao BA662 constant-power balance
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ")\n";
   return 0;
 }

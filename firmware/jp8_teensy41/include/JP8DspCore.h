@@ -286,18 +286,40 @@ public:
   static constexpr float kVoiceChannelFixedGain = 0.64f;
 
   JP8DspEngine() {
+    lowerParams_ = makeFactoryPresetBank(params_.dualLowerSlot);
+    lastSyncedLowerSlot_ = params_.dualLowerSlot;
     initCompuTuneTables();
     snapSampleAndHoldCvs();
+    snapLowerSampleAndHoldCvs();
   }
 
   void setParameters(const JP8Parameters& p) {
     params_ = p;
+    if (params_.dualLowerSlot != lastSyncedLowerSlot_) {
+      lowerParams_ = makeFactoryPresetBank(params_.dualLowerSlot);
+      lastSyncedLowerSlot_ = params_.dualLowerSlot;
+      if (activeVoiceCount() == 0) {
+        snapLowerSampleAndHoldCvs();
+      }
+    }
     if (activeVoiceCount() == 0) {
       snapSampleAndHoldCvs();
+      dualBalSmooth_ = std::clamp(params_.dualBalance, 0.0f, 1.0f);
     }
   }
+
+  void setLowerParameters(const JP8Parameters& p) {
+    lowerParams_ = p;
+    lastSyncedLowerSlot_ = params_.dualLowerSlot;
+    if (activeVoiceCount() == 0) {
+      snapLowerSampleAndHoldCvs();
+    }
+  }
+
   const JP8Parameters& parameters() const { return params_; }
+  const JP8Parameters& lowerParameters() const { return lowerParams_; }
   JP8Parameters& mutableParameters() { return params_; }
+  JP8Parameters& mutableLowerParameters() { return lowerParams_; }
 
   // Calibração Compu-Tune em 2 pontos (Pág. 50) + Posicionamento Estéreo Fixo dos 8 Cartões OPH-124
   void initCompuTuneTables() {
@@ -456,10 +478,11 @@ public:
       case 44:
         if (val >= 64) runCompuTune();
         break;
-      // Botões/Pads de Atalho Direto (CC 80..82)
+      // Botões/Pads de Atalho Direto (CC 80..83)
       case 80: params_.hardSync   = (val >= 64); break;
       case 81: params_.vcfSlopeDb = (val >= 64) ? 24 : 12; break;
       case 82: if (val >= 64) runCompuTune(); break;
+      case 83: params_.dualModeEnabled = (val >= 64); break;
       case 123: allNotesOff(); break;
       default: break;
     }
@@ -467,6 +490,24 @@ public:
 
   void noteOn(uint8_t midiNote, float velocityNorm) {
     globalAge_++;
+
+    // Modo DUAL LAYER Autêntico do Roland Jupiter-8 (KEY MODE: DUAL — Service Notes Pág. 12-13 & 18):
+    // Divide os 8 cartões de voz OPH-124 em Upper (cartões 0..3 -> UP-L/R) e Lower (cartões 4..7 -> LO-L/R).
+    // Cada tecla tocada dispara simultaneamente 1 voz Upper (params_) + 1 voz Lower (lowerParams_)!
+    if (params_.dualModeEnabled && MaxVoices >= 2) {
+      const int halfVoices = MaxVoices / 2;
+      allocateVoiceInRange(0, halfVoices, rrCursor_, midiNote, velocityNorm);
+      {
+        const JP8Parameters savedUpper = params_;
+        params_ = lowerParams_;
+        swapUpperLowerCvs();
+        allocateVoiceInRange(halfVoices, MaxVoices, rrCursorLower_, midiNote, velocityNorm);
+        swapUpperLowerCvs();
+        params_ = savedUpper;
+      }
+      return;
+    }
+
     if (params_.keyMode == JP8KeyMode::UNISON) {
       const int stackCount = std::min(4, MaxVoices);
       for (int i = 0; i < stackCount; ++i) {
@@ -491,49 +532,7 @@ public:
       return;
     }
 
-    // 1. Se a mesma nota já estiver ativa, reutiliza a mesma voz com descarga RC RETRIG_DIP contínua!
-    for (int i = 0; i < MaxVoices; ++i) {
-      if (voices_[i].active && voices_[i].midiNote == midiNote) {
-        allocateVoice(i, midiNote, velocityNorm, 0.0f);
-        return;
-      }
-    }
-
-    // 2. Procura voz livre (IDLE) em round-robin autêntico do Z80 do Jupiter-8
-    int chosen = -1;
-    for (int step = 0; step < MaxVoices; ++step) {
-      const int idx = (rrCursor_ + step) % MaxVoices;
-      if (!voices_[idx].active || voices_[idx].env2.stage == EnvelopeState::IDLE) {
-        chosen = idx;
-        rrCursor_ = (idx + 1) % MaxVoices;
-        break;
-      }
-    }
-
-    // 3. Voice Stealing inteligente: prioriza roubar a voz em RELEASE mais silenciosa antes de notas seguradas!
-    if (chosen < 0) {
-      float quietestReleaseLevel = 2.0f;
-      for (int i = 0; i < MaxVoices; ++i) {
-        if (voices_[i].env2.stage == EnvelopeState::RELEASE && voices_[i].env2.level < quietestReleaseLevel) {
-          quietestReleaseLevel = voices_[i].env2.level;
-          chosen = i;
-        }
-      }
-    }
-
-    // 4. Se todas as 8 vozes estiverem seguradas (SUSTAIN/ATTACK/DECAY), rouba a mais antiga
-    if (chosen < 0) {
-      chosen = 0;
-      uint32_t oldestAge = voices_[0].ageCounter;
-      for (int i = 1; i < MaxVoices; ++i) {
-        if (voices_[i].ageCounter < oldestAge) {
-          oldestAge = voices_[i].ageCounter;
-          chosen = i;
-        }
-      }
-    }
-    rrCursor_ = (chosen + 1) % MaxVoices;
-    allocateVoice(chosen, midiNote, velocityNorm, 0.0f);
+    allocateVoiceInRange(0, MaxVoices, rrCursor_, midiNote, velocityNorm);
   }
 
   void noteOff(uint8_t midiNote) {
@@ -570,18 +569,69 @@ public:
     float busL = 0.0f;
     float busR = 0.0f;
 
-    // 2. Barramento Somador de 8 Cartões de Voz Independentes (OPH-124 #1..#8 -> OPH-125 Motherboard IC12 M5218L)
-    for (int v = 0; v < MaxVoices; ++v) {
-      if (!voices_[v].active) {
-        voices_[v].channelOutL = 0.0f;
-        voices_[v].channelOutR = 0.0f;
-        continue;
+    // 2. Barramento Somador de 8 Cartões de Voz Independentes (OPH-124 #1..#8 -> OPH-125 Motherboard IC12 M5218L):
+    //    - Em modo WHOLE: as 8 vozes somam diretamente com params_.
+    //    - Em modo DUAL LAYER: Cartões #1..#4 (0..3) rodam Upper (UP-L / UP-R) e Cartões #5..#8 (4..7) rodam
+    //      Lower (LO-L / LO-R), balanceados pelos VCAs BA662 (IC10/IC11) na Motherboard OPH-125 (Pág. 18)!
+    if (!params_.dualModeEnabled || MaxVoices < 2) {
+      for (int v = 0; v < MaxVoices; ++v) {
+        if (!voices_[v].active) {
+          voices_[v].channelOutL = 0.0f;
+          voices_[v].channelOutR = 0.0f;
+          continue;
+        }
+        float chL = 0.0f;
+        float chR = 0.0f;
+        renderVoiceChannel(voices_[v], lfoVal, chL, chR);
+        busL += chL;
+        busR += chR;
       }
-      float chL = 0.0f;
-      float chR = 0.0f;
-      renderVoiceChannel(voices_[v], lfoVal, chL, chR);
-      busL += chL;
-      busR += chR;
+    } else {
+      stepLowerSampleAndHoldCvs();
+      const float targetBal = std::clamp(params_.dualBalance, 0.0f, 1.0f);
+      dualBalSmooth_ += 0.010f * (targetBal - dualBalSmooth_);
+      // Lei de potência constante dos VCAs de Balanço BA662 (IC10/IC11 OPH-125):
+      // Em 50/50 (dualBalSmooth_ = 0.5), cada camada recebe 0.7071 (-3 dB), mantendo exatamente o mesmo
+      // headroom analógico de 8 vozes sem precisar alterar nada em renderVoiceChannel!
+      const float balAngle = dualBalSmooth_ * (0.5f * kPi);
+      const float upperGain = std::cos(balAngle);
+      const float lowerGain = std::sin(balAngle);
+
+      const int halfVoices = MaxVoices / 2;
+      float upL = 0.0f, upR = 0.0f;
+      for (int v = 0; v < halfVoices; ++v) {
+        if (!voices_[v].active) {
+          voices_[v].channelOutL = 0.0f;
+          voices_[v].channelOutR = 0.0f;
+          continue;
+        }
+        float chL = 0.0f, chR = 0.0f;
+        renderVoiceChannel(voices_[v], lfoVal, chL, chR);
+        upL += chL;
+        upR += chR;
+      }
+
+      float loL = 0.0f, loR = 0.0f;
+      const float lfoLower = stepLowerLfo(kBaseSampleRate);
+      const JP8Parameters savedUpper = params_;
+      params_ = lowerParams_;
+      swapUpperLowerCvs();
+      for (int v = halfVoices; v < MaxVoices; ++v) {
+        if (!voices_[v].active) {
+          voices_[v].channelOutL = 0.0f;
+          voices_[v].channelOutR = 0.0f;
+          continue;
+        }
+        float chL = 0.0f, chR = 0.0f;
+        renderVoiceChannel(voices_[v], lfoLower, chL, chR);
+        loL += chL;
+        loR += chR;
+      }
+      swapUpperLowerCvs();
+      params_ = savedUpper;
+
+      busL = upL * upperGain + loL * lowerGain;
+      busR = upR * upperGain + loR * lowerGain;
     }
 
     // 3. True Stereo Dual-BBD Dimension Chorus (2 Linhas MN3009 Independentes L & R)
@@ -678,15 +728,22 @@ public:
 
 private:
   JP8Parameters params_;
+  JP8Parameters lowerParams_;
+  uint8_t lastSyncedLowerSlot_ = 255;
   VoiceState voices_[MaxVoices];
   int rrCursor_ = 0;
+  int rrCursorLower_ = 0;
   uint32_t globalAge_ = 0;
   float lfoPhase_ = 0.0f;
   float lfoHeldRandom_ = 0.0f;
   uint32_t lfoPrng_ = 0xCAFEBABEu;
+  float lowerLfoPhase_ = 0.0f;
+  float lowerLfoHeldRandom_ = 0.0f;
+  uint32_t lowerLfoPrng_ = 0xBEEFCAFEu;
   float pitchBendNorm_ = 0.0f;
   float modWheelNorm_ = 0.0f;
   bool sustainPedalHeld_ = false;
+  float dualBalSmooth_ = 0.50f;
   float scopeRing_[256] = {0.0f};
   uint8_t scopeWriteIdx_ = 0;
 
@@ -701,6 +758,34 @@ private:
   float cvSourceMix1_ = 0.5f,  cvSourceMix2_ = 0.5f;
   float cvVcaLevel1_ = 0.85f,  cvVcaLevel2_ = 0.85f;
   float smoothCutoffHz_ = 2800.0f;
+
+  // Segundo banco de Capacitores Sample & Hold Analógicos OPH-123 para a camada Lower (Cartões OPH-124 #5..#8)
+  float loCvCutoffOct1_ = 6.54f, loCvCutoffOct2_ = 6.54f;
+  float loCvRes1_ = 1.4f,        loCvRes2_ = 1.4f;
+  float loCvEnvMod1_ = 2.8f,     loCvEnvMod2_ = 2.8f;
+  float loCvLfoMod1_ = 0.1f,     loCvLfoMod2_ = 0.1f;
+  float loCvHpfHz1_ = 65.0f,     loCvHpfHz2_ = 65.0f;
+  float loCvSourceMix1_ = 0.66f, loCvSourceMix2_ = 0.66f;
+  float loCvVcaLevel1_ = 1.0f,   loCvVcaLevel2_ = 1.0f;
+  float loSmoothCutoffHz_ = 2350.0f;
+
+  inline void swapUpperLowerCvs() {
+    std::swap(cvCutoffOct1_, loCvCutoffOct1_);
+    std::swap(cvCutoffOct2_, loCvCutoffOct2_);
+    std::swap(smoothCutoffHz_, loSmoothCutoffHz_);
+    std::swap(cvRes1_, loCvRes1_);
+    std::swap(cvRes2_, loCvRes2_);
+    std::swap(cvEnvMod1_, loCvEnvMod1_);
+    std::swap(cvEnvMod2_, loCvEnvMod2_);
+    std::swap(cvLfoMod1_, loCvLfoMod1_);
+    std::swap(cvLfoMod2_, loCvLfoMod2_);
+    std::swap(cvHpfHz1_, loCvHpfHz1_);
+    std::swap(cvHpfHz2_, loCvHpfHz2_);
+    std::swap(cvSourceMix1_, loCvSourceMix1_);
+    std::swap(cvSourceMix2_, loCvSourceMix2_);
+    std::swap(cvVcaLevel1_, loCvVcaLevel1_);
+    std::swap(cvVcaLevel2_, loCvVcaLevel2_);
+  }
 
   void snapSampleAndHoldCvs() {
     const float targetOct = fastLog2(std::clamp(params_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
@@ -719,6 +804,25 @@ private:
     cvSourceMix2_ = params_.sourceMix;
     cvVcaLevel1_  = params_.vcaLevel;
     cvVcaLevel2_  = params_.vcaLevel;
+  }
+
+  void snapLowerSampleAndHoldCvs() {
+    const float targetOct = fastLog2(std::clamp(lowerParams_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
+    loCvCutoffOct1_ = targetOct;
+    loCvCutoffOct2_ = targetOct;
+    loSmoothCutoffHz_ = std::clamp(lowerParams_.vcfCutoffHz, 20.0f, 20000.0f);
+    loCvRes1_       = lowerParams_.vcfResonance;
+    loCvRes2_       = lowerParams_.vcfResonance;
+    loCvEnvMod1_    = lowerParams_.vcfEnvMod;
+    loCvEnvMod2_    = lowerParams_.vcfEnvMod;
+    loCvLfoMod1_    = lowerParams_.vcfLfoMod;
+    loCvLfoMod2_    = lowerParams_.vcfLfoMod;
+    loCvHpfHz1_     = lowerParams_.hpfCutoffHz;
+    loCvHpfHz2_     = lowerParams_.hpfCutoffHz;
+    loCvSourceMix1_ = lowerParams_.sourceMix;
+    loCvSourceMix2_ = lowerParams_.sourceMix;
+    loCvVcaLevel1_  = lowerParams_.vcaLevel;
+    loCvVcaLevel2_  = lowerParams_.vcaLevel;
   }
 
   inline void stepSampleAndHoldCvs() {
@@ -742,6 +846,99 @@ private:
     cvSourceMix2_ += kShCoef * (cvSourceMix1_ - cvSourceMix2_);
     cvVcaLevel1_  += kShCoef * (params_.vcaLevel - cvVcaLevel1_);
     cvVcaLevel2_  += kShCoef * (cvVcaLevel1_ - cvVcaLevel2_);
+  }
+
+  inline void stepLowerSampleAndHoldCvs() {
+    constexpr float kShCoef = 0.010f;
+    const float targetOct = fastLog2(std::clamp(lowerParams_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
+    loCvCutoffOct1_ += kShCoef * (targetOct - loCvCutoffOct1_);
+    loCvCutoffOct2_ += kShCoef * (loCvCutoffOct1_ - loCvCutoffOct2_);
+    loSmoothCutoffHz_ = 30.0f * fastExp2(loCvCutoffOct2_);
+
+    loCvRes1_       += kShCoef * (lowerParams_.vcfResonance - loCvRes1_);
+    loCvRes2_       += kShCoef * (loCvRes1_ - loCvRes2_);
+    loCvEnvMod1_    += kShCoef * (lowerParams_.vcfEnvMod - loCvEnvMod1_);
+    loCvEnvMod2_    += kShCoef * (loCvEnvMod1_ - loCvEnvMod2_);
+    loCvLfoMod1_    += kShCoef * (lowerParams_.vcfLfoMod - loCvLfoMod1_);
+    loCvLfoMod2_    += kShCoef * (loCvLfoMod1_ - loCvLfoMod2_);
+    loCvHpfHz1_     += kShCoef * (lowerParams_.hpfCutoffHz - loCvHpfHz1_);
+    loCvHpfHz2_     += kShCoef * (loCvHpfHz1_ - loCvHpfHz2_);
+    loCvSourceMix1_ += kShCoef * (lowerParams_.sourceMix - loCvSourceMix1_);
+    loCvSourceMix2_ += kShCoef * (loCvSourceMix1_ - loCvSourceMix2_);
+    loCvVcaLevel1_  += kShCoef * (lowerParams_.vcaLevel - loCvVcaLevel1_);
+    loCvVcaLevel2_  += kShCoef * (loCvVcaLevel1_ - loCvVcaLevel2_);
+  }
+
+  float stepLowerLfo(float sr) {
+    const float dt = std::clamp(lowerParams_.lfoRateHz / sr, 0.000001f, 0.25f);
+    lowerLfoPhase_ += dt;
+    if (lowerLfoPhase_ >= 1.0f) {
+      lowerLfoPhase_ -= 1.0f;
+      lowerLfoPrng_ ^= lowerLfoPrng_ << 13;
+      lowerLfoPrng_ ^= lowerLfoPrng_ >> 17;
+      lowerLfoPrng_ ^= lowerLfoPrng_ << 5;
+      lowerLfoHeldRandom_ = static_cast<int32_t>(lowerLfoPrng_) * 4.6566129e-10f;
+    }
+    switch (lowerParams_.lfoWave) {
+      case JP8LfoWave::SINE: {
+        const float x = lowerLfoPhase_ * 2.0f - 1.0f;
+        const float s = 4.0f * x * (1.0f - std::fabs(x));
+        return 0.775f * s + 0.225f * s * std::fabs(s);
+      }
+      case JP8LfoWave::TRIANGLE:
+        return 1.0f - 4.0f * std::fabs(lowerLfoPhase_ - 0.5f);
+      case JP8LfoWave::SAWTOOTH:
+        return 2.0f * lowerLfoPhase_ - 1.0f;
+      case JP8LfoWave::SQUARE:
+        return (lowerLfoPhase_ < 0.5f) ? 1.0f : -1.0f;
+      case JP8LfoWave::RANDOM_SH:
+        return lowerLfoHeldRandom_;
+    }
+    return 0.0f;
+  }
+
+  void allocateVoiceInRange(int startIdx, int endIdx, int& cursorRef, uint8_t midiNote, float velocityNorm) {
+    const int rangeLen = std::max(1, endIdx - startIdx);
+    // 1. Se a mesma nota já estiver ativa na faixa (Upper ou Lower), reutiliza com RETRIG_DIP contínuo
+    for (int i = startIdx; i < endIdx; ++i) {
+      if (voices_[i].active && voices_[i].midiNote == midiNote) {
+        allocateVoice(i, midiNote, velocityNorm, 0.0f);
+        return;
+      }
+    }
+    // 2. Procura voz IDLE em round-robin dentro da faixa [startIdx, endIdx)
+    int chosen = -1;
+    for (int step = 0; step < rangeLen; ++step) {
+      const int idx = startIdx + ((cursorRef + step) % rangeLen);
+      if (!voices_[idx].active || voices_[idx].env2.stage == EnvelopeState::IDLE) {
+        chosen = idx;
+        cursorRef = ((idx - startIdx) + 1) % rangeLen;
+        break;
+      }
+    }
+    // 3. Prioriza roubar a voz em RELEASE mais silenciosa dentro da faixa
+    if (chosen < 0) {
+      float quietestReleaseLevel = 2.0f;
+      for (int i = startIdx; i < endIdx; ++i) {
+        if (voices_[i].env2.stage == EnvelopeState::RELEASE && voices_[i].env2.level < quietestReleaseLevel) {
+          quietestReleaseLevel = voices_[i].env2.level;
+          chosen = i;
+        }
+      }
+    }
+    // 4. Se todas as vozes da faixa estiverem seguradas, rouba a mais antiga da faixa
+    if (chosen < 0) {
+      chosen = startIdx;
+      uint32_t oldestAge = voices_[startIdx].ageCounter;
+      for (int i = startIdx + 1; i < endIdx; ++i) {
+        if (voices_[i].ageCounter < oldestAge) {
+          oldestAge = voices_[i].ageCounter;
+          chosen = i;
+        }
+      }
+    }
+    cursorRef = ((chosen - startIdx) + 1) % rangeLen;
+    allocateVoice(chosen, midiNote, velocityNorm, 0.0f);
   }
 
   // Estado do True Stereo Dual-BBD Dimension Chorus + DC Blocker Estéreo OPH-125

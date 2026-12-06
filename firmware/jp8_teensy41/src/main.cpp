@@ -728,6 +728,7 @@ static Mcp23017PanelDriver panelI2c;
 static bool sdReady = false;
 static bool faderMuxReady = false;
 static char activeSdNameBuf[24] = "A1: Imperial JP8";
+static char lowerSdNameBuf[24] = "A3: Lush PWM Str";
 static char statusBanner[36] = "ROLAND JUPITER-8 READY";
 static uint8_t lastMovedCC = 74;
 static uint8_t lastMovedVal = 96;
@@ -743,7 +744,7 @@ void getPatchFilePath(uint8_t slot, char* out, size_t len) {
   std::snprintf(out, len, "/JP8_PATCHES/SLOT_%02u.JP8", static_cast<unsigned>(slot % 64));
 }
 
-bool loadPatchFromSdOrFactory(uint8_t slot) {
+bool readPatchSlotFromSdOrFactory(uint8_t slot, JP8Parameters& outParams, char* nameBuf, size_t nameBufLen) {
   if (sdReady) {
     char path[32];
     getPatchFilePath(slot, path, sizeof(path));
@@ -754,20 +755,34 @@ bool loadPatchFromSdOrFactory(uint8_t slot) {
         const size_t readBytes = f.read(reinterpret_cast<uint8_t*>(&rec), sizeof(rec));
         f.close();
         if (readBytes == sizeof(rec) && rec.verifyChecksum()) {
-          JP8Parameters p = rec.toParameters(activeSdNameBuf, sizeof(activeSdNameBuf));
-          jp8Synth.setParameters(p);
-          surface.loadParameters(p, slot);
-          std::snprintf(statusBanner, sizeof(statusBanner), "SD SLOT %02u LOADED", static_cast<unsigned>(slot));
+          outParams = rec.toParameters(nameBuf, nameBufLen);
           return true;
         }
       }
     }
   }
-  JP8Parameters preset = makeFactoryPresetBank(slot % 5);
-  jp8Synth.setParameters(preset);
-  surface.loadParameters(preset, slot);
-  std::snprintf(statusBanner, sizeof(statusBanner), "BANK %u LOADED", static_cast<unsigned>((slot % 5) + 1));
+  outParams = makeFactoryPresetBank(slot % 5);
   return false;
+}
+
+void syncDualLowerPatch(uint8_t lowerSlot) {
+  JP8Parameters loP;
+  readPatchSlotFromSdOrFactory(lowerSlot, loP, lowerSdNameBuf, sizeof(lowerSdNameBuf));
+  jp8Synth.setLowerParameters(loP);
+}
+
+bool loadPatchFromSdOrFactory(uint8_t slot) {
+  JP8Parameters p;
+  const bool fromSd = readPatchSlotFromSdOrFactory(slot, p, activeSdNameBuf, sizeof(activeSdNameBuf));
+  surface.loadParameters(p, slot);
+  jp8Synth.setParameters(surface.parameters());
+  syncDualLowerPatch(surface.parameters().dualLowerSlot);
+  if (fromSd) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "SD SLOT %02u LOADED", static_cast<unsigned>(slot));
+  } else {
+    std::snprintf(statusBanner, sizeof(statusBanner), "BANK %u LOADED", static_cast<unsigned>((slot % 5) + 1));
+  }
+  return fromSd;
 }
 
 bool savePatchToSd(uint8_t slot) {
@@ -854,6 +869,7 @@ void sendUsbWorkstationTelemetry() {
   if (p.hardSync)                flags7 |= (1u << 3);
   if (p.vcfSlopeDb == 24)        flags7 |= (1u << 4);
   if (sdReady)                   flags7 |= (1u << 5);
+  if (p.dualModeEnabled)         flags7 |= (1u << 6);
 
   const uint8_t sysex[20] = {
     0xF0, 0x7D, 0x4A, 0x50, 0x38, 0x01,
@@ -902,9 +918,11 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 11 (CC38) -> TELA SYS");
       break;
 
-    // --- 3 Pads Centrais Restantes (Pad 5 Topo + Pads 12 e 13 Base): Reservados para Mapeamentos Futuros ---
-    case 48: // Pad 5
-      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 5 (CC48) LIVRE (RESERVADO)");
+    // --- Pad 5 (Topo Coluna 5 / CC 48): Atalho Global KEY MODE DUAL LAYER (WHOLE 8-V <-> DUAL 4+4) ---
+    case 48: // Pad 5 -> Toggle Roland Jupiter-8 KEY MODE: DUAL
+      surface.toggleDualMode(statusBanner, sizeof(statusBanner));
+      jp8Synth.setParameters(surface.parameters());
+      syncDualLowerPatch(surface.parameters().dualLowerSlot);
       break;
     case 39: // Pad 12
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 12 (CC39) LIVRE (RESERVADO)");
@@ -950,6 +968,7 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
       }
       if (paramsChanged) {
         jp8Synth.setParameters(surface.parameters());
+        syncDualLowerPatch(surface.parameters().dualLowerSlot);
       }
       if (act != jp8::SurfaceAction::NONE) {
         executeSurfaceAction(act);
@@ -1025,8 +1044,12 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
     lastMovedVal = val;
     const uint8_t knobIdx = (cc <= 28) ? static_cast<uint8_t>(cc - 21) : static_cast<uint8_t>(cc - 29); // 0..7 (Knob 1..8)
     const uint8_t prevSlot = surface.currentSlot();
+    const uint8_t prevLoSlot = surface.parameters().dualLowerSlot;
     if (surface.applyContextualKnob(knobIdx, val)) {
       jp8Synth.setParameters(surface.parameters());
+      if (surface.parameters().dualLowerSlot != prevLoSlot) {
+        syncDualLowerPatch(surface.parameters().dualLowerSlot);
+      }
     } else if (surface.activePage() == jp8::JP8Page::PATCH && knobIdx <= 2) {
       if (surface.currentSlot() != prevSlot) {
         loadPatchFromSdOrFactory(surface.currentSlot());
@@ -1660,25 +1683,32 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::PATCH) {
-    // --- PÁGINA CONTEXTUAL PATCH: Matriz Visual 8x2 + Sliders K1..K8 + Switches R1..R6 ---
+    // --- PÁGINA CONTEXTUAL PATCH: Matriz Visual 8x2 + Dual Layer (UP/LO) + Switches R1..R6 ---
+    char loCode[8];
+    jp8::JP8ControlSurface::formatSlotCode(p.dualLowerSlot, loCode, sizeof(loCode));
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
     tft.setCursor(8, 52);
-    tft.printf("K1..K3:CURSOR K4..K8:MACROS | R1:LOAD R2:SAVE [%s]", slotCode);
+    if (p.dualModeEnabled) {
+      tft.printf("KEY MODE: DUAL [UP:%s + LO:%s BAL:%.0f%%] R6/PAD5:DUAL", slotCode, loCode, p.dualBalance * 100.0f);
+    } else {
+      tft.printf("KEY MODE: WHOLE 8-V [%s] K7:LO(%s) R6/PAD5:DUAL", slotCode, loCode);
+    }
 
     const uint8_t curSlot = surface.currentSlot();
     const uint8_t baseBankSlot = (curSlot / 16) * 16;
     for (int r = 0; r < 2; ++r) {
       for (int c = 0; c < 8; ++c) {
         const uint8_t idx = baseBankSlot + r * 8 + c;
-        const bool sel = (idx == curSlot);
+        const bool selUp = (idx == curSlot);
+        const bool selLo = (p.dualModeEnabled && idx == (p.dualLowerSlot % 64));
         const int bx = 8 + c * 38;
         const int by = 66 + r * 36;
         char code[8];
         jp8::JP8ControlSurface::formatSlotCode(idx, code, sizeof(code));
-        const uint16_t bg = sel ? COL_JP8_ORANGE : COL_CARD_BG;
+        const uint16_t bg = selUp ? COL_JP8_ORANGE : (selLo ? COL_JP8_CYAN : COL_CARD_BG);
         tft.fillRect(bx, by, 35, 30, bg);
-        tft.drawRect(bx, by, 35, 30, sel ? COL_JP8_IVORY : COL_BORDER_SLATE);
-        tft.setTextColor(sel ? COL_BLACK : COL_JP8_IVORY, bg);
+        tft.drawRect(bx, by, 35, 30, (selUp || selLo) ? COL_JP8_IVORY : COL_BORDER_SLATE);
+        tft.setTextColor((selUp || selLo) ? COL_BLACK : COL_JP8_IVORY, bg);
         tft.setTextSize(1);
         tft.setCursor(bx + 11, by + 11);
         tft.print(code);
@@ -1686,7 +1716,7 @@ void drawJupiterDashboard(bool forceFull = false) {
     }
     tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
     tft.setCursor(8, 144);
-    tft.printf("PATCH: %-24.24s | R3:CMP R4:+1 R5:-1", p.patchName);
+    tft.printf("UP:%-18.18s | R1:LD R2:SV R3:CMP R6:DUAL", p.patchName);
     tft.setTextColor(COL_JP8_CYAN, COL_PANEL_SLATE);
     tft.setCursor(8, 158);
     tft.printf("%-50.50s", statusBanner);

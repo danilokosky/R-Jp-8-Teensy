@@ -139,6 +139,11 @@ struct JP8PatchRecord {
   float   reverbToneHz = 5800.0f;
   float   reverbMix = 0.380f;
 
+  // Roland Jupiter-8 Dual Layer Mode (KEY MODE: DUAL)
+  uint8_t dualModeEnabled = 0;
+  uint8_t dualLowerSlot = 2;
+  float   dualBalance = 0.500f;
+
   uint32_t checksum = 0;
 
   static uint32_t computeFnv1a(const uint8_t* data, size_t len) {
@@ -234,6 +239,10 @@ struct JP8PatchRecord {
     r.reverbToneHz = p.reverbToneHz;
     r.reverbMix = p.reverbMix;
 
+    r.dualModeEnabled = p.dualModeEnabled ? 1 : 0;
+    r.dualLowerSlot = p.dualLowerSlot % 64u;
+    r.dualBalance = std::clamp(p.dualBalance, 0.0f, 1.0f);
+
     r.sealChecksum();
     return r;
   }
@@ -309,6 +318,10 @@ struct JP8PatchRecord {
     p.reverbDecay = std::clamp(reverbDecay, 0.10f, 0.95f);
     p.reverbToneHz = std::clamp(reverbToneHz, 1000.0f, 14000.0f);
     p.reverbMix = std::clamp(reverbMix, 0.0f, 1.0f);
+
+    p.dualModeEnabled = (dualModeEnabled != 0);
+    p.dualLowerSlot = dualLowerSlot % 64u;
+    p.dualBalance = std::clamp(dualBalance, 0.0f, 1.0f);
     return p;
   }
 };
@@ -334,7 +347,15 @@ public:
   }
 
   void loadParameters(const JP8Parameters& p, uint8_t slotIndex) {
+    const bool keepDualMode = activeParams_.dualModeEnabled;
+    const uint8_t keepLowerSlot = activeParams_.dualLowerSlot;
+    const float keepDualBal = activeParams_.dualBalance;
     activeParams_ = p;
+    if (keepDualMode && !p.dualModeEnabled) {
+      activeParams_.dualModeEnabled = true;
+      activeParams_.dualLowerSlot = keepLowerSlot;
+      activeParams_.dualBalance = keepDualBal;
+    }
     if (p.patchName) {
       std::strncpy(activeNameBuf_, p.patchName, sizeof(activeNameBuf_) - 1);
       activeNameBuf_[sizeof(activeNameBuf_) - 1] = '\0';
@@ -364,6 +385,17 @@ public:
   void setMasterVolumeNorm(float norm0To1) {
     activeParams_.vcaLevel = std::clamp(norm0To1, 0.0f, 1.0f);
     if (compareActive_) compareActive_ = false;
+  }
+  void toggleDualMode(char* bannerOut = nullptr, size_t bannerLen = 0) {
+    activeParams_.dualModeEnabled = !activeParams_.dualModeEnabled;
+    if (compareActive_) compareActive_ = false;
+    if (bannerOut && bannerLen > 0) {
+      char loCode[8];
+      formatSlotCode(activeParams_.dualLowerSlot, loCode, sizeof(loCode));
+      std::snprintf(bannerOut, bannerLen, "KEY MODE: %s (LOWER [%s] BAL:%.0f%%)",
+                    activeParams_.dualModeEnabled ? "DUAL LAYER" : "WHOLE 8-V",
+                    loCode, activeParams_.dualBalance * 100.0f);
+    }
   }
   uint8_t selectedParamIndex() const { return selectedParam_; }
   bool isFineMode() const { return fineMode_; }
@@ -531,7 +563,7 @@ public:
       case JP8Page::PATCH: {
         selectedParam_ = k;
         switch (k) {
-          case 0: // K1 (CC 21) -> Varre todos os 64 Slots (A1..H8)
+          case 0: // K1 (CC 21) -> Varre todos os 64 Slots Upper (A1..H8)
             currentSlot_ = static_cast<uint8_t>(std::clamp<int>((val0To127 * 64) / 128, 0, 63));
             return false;
           case 1: { // K2 (CC 22) -> Varre o Banco A..H (mantendo o número 1..8)
@@ -553,11 +585,11 @@ public:
           case 5: // K6 (CC 26) -> Macro VCF Env Mod Slider
             activeParams_.vcfEnvMod = norm * 10.0f;
             return true;
-          case 6: // K7 (CC 27) -> Macro Source Mix Slider
-            activeParams_.sourceMix = norm;
+          case 6: // K7 (CC 27) -> Dual Layer Lower Patch Slot Selector (A1..H8 = 0..63)
+            activeParams_.dualLowerSlot = static_cast<uint8_t>(std::clamp<int>((val0To127 * 64) / 128, 0, 63));
             return true;
-          case 7: // K8 (CC 28) -> Macro ENV-2 Release Slider
-            activeParams_.env2ReleaseSec = 0.010f + norm * 4.0f;
+          case 7: // K8 (CC 28) -> Dual Layer Upper/Lower Balance Slider (0% = Upper, 50% = 50/50, 100% = Lower)
+            activeParams_.dualBalance = norm;
             return true;
         }
         return false;
@@ -813,11 +845,14 @@ public:
           case 5: // R5 (Pad 15 / CC 42): Switch PREV PATCH (-1) e Carrega
             currentSlot_ = static_cast<uint8_t>((currentSlot_ + kNumPatchSlots - 1) % kNumPatchSlots);
             return SurfaceAction::LOAD_PATCH_SD;
-          case 6: { // R6 (Pad 14 / CC 41): Switch NEXT BANK (+8 Slots)
-            currentSlot_ = static_cast<uint8_t>((currentSlot_ + 8) % kNumPatchSlots);
-            char code[8];
-            formatSlotCode(currentSlot_, code, sizeof(code));
-            std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> BANK [%s]", code);
+          case 6: { // R6 (Pad 14 / CC 41): Switch KEY MODE DUAL LAYER (WHOLE 8-Voice <-> DUAL 4+4 Layer)
+            activeParams_.dualModeEnabled = !activeParams_.dualModeEnabled;
+            outParamsChanged = true;
+            char loCode[8];
+            formatSlotCode(activeParams_.dualLowerSlot, loCode, sizeof(loCode));
+            std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> %s (LOWER [%s])",
+                          activeParams_.dualModeEnabled ? "DUAL LAYER ON" : "WHOLE 8-V MODE",
+                          loCode);
             return SurfaceAction::NONE;
           }
         }
@@ -966,8 +1001,8 @@ public:
           case 3: norm = std::log2(std::max(30.0f, activeParams_.vcfCutoffHz) / 30.0f) / 9.2f; break;
           case 4: norm = activeParams_.vcfResonance / 10.0f; break;
           case 5: norm = activeParams_.vcfEnvMod / 10.0f; break;
-          case 6: norm = activeParams_.sourceMix; break;
-          case 7: norm = (activeParams_.env2ReleaseSec - 0.010f) / 4.0f; break;
+          case 6: norm = static_cast<float>(activeParams_.dualLowerSlot % 64u) / 63.0f; break;
+          case 7: norm = activeParams_.dualBalance; break;
         }
         break;
       case JP8Page::SYS:
@@ -1023,7 +1058,7 @@ public:
         return kShort[k];
       }
       case JP8Page::PATCH: {
-        static constexpr const char* kShort[8] = {"SLT", "BNK", "NUM", "CUT", "RES", "ENV", "MIX", "REL"};
+        static constexpr const char* kShort[8] = {"SLT", "BNK", "NUM", "CUT", "RES", "ENV", "LOW", "BAL"};
         return kShort[k];
       }
       case JP8Page::SYS: {
@@ -1302,7 +1337,7 @@ public:
       case JP8Page::PATCH: {
         static constexpr const char* kLabels[8] = {
           "PATCH SLOT A1..H8", "PATCH BANK A..H", "PATCH NUM 1..8", "MACRO VCF CUT",
-          "MACRO RESONANCE", "MACRO ENV MOD", "MACRO SOURCE MIX", "MACRO RELEASE"
+          "MACRO RESONANCE", "MACRO ENV MOD", "DUAL LOWER PATCH", "DUAL U/L BALANCE"
         };
         return kLabels[k];
       }
@@ -1378,6 +1413,8 @@ public:
       case JP8Page::PATCH: {
         char code[8];
         formatSlotCode(currentSlot_, code, sizeof(code));
+        char loCode[8];
+        formatSlotCode(activeParams_.dualLowerSlot, loCode, sizeof(loCode));
         switch (k) {
           case 0: std::snprintf(out, len, "SD [%s]", code); return;
           case 1: std::snprintf(out, len, "BANK %c [%s]", static_cast<char>('A' + (currentSlot_ / 8)), code); return;
@@ -1385,8 +1422,8 @@ public:
           case 3: std::snprintf(out, len, "%.0f Hz", activeParams_.vcfCutoffHz); return;
           case 4: std::snprintf(out, len, "%.2f", activeParams_.vcfResonance); return;
           case 5: std::snprintf(out, len, "%.2f", activeParams_.vcfEnvMod); return;
-          case 6: std::snprintf(out, len, "%.0f%% VCO2", activeParams_.sourceMix * 100.0f); return;
-          case 7: std::snprintf(out, len, "%.0f ms", activeParams_.env2ReleaseSec * 1000.0f); return;
+          case 6: std::snprintf(out, len, "LOW [%s]", loCode); return;
+          case 7: std::snprintf(out, len, "U:%2.0f/L:%2.0f", (1.0f - activeParams_.dualBalance) * 100.0f, activeParams_.dualBalance * 100.0f); return;
         }
         return;
       }

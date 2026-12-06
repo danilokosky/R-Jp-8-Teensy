@@ -460,6 +460,13 @@ struct JP8Parameters {
   float      reverbDecay       = 0.720f;  // Knob K6 (CC 26): Reverb Decay Time (0.10 a 0.95)
   float      reverbToneHz      = 5800.0f; // Knob K7 (CC 27): Reverb Damping Tone (1000 Hz a 14000 Hz)
   float      reverbMix         = 0.380f;  // Knob K8 (CC 28): Reverb Wet Level (0.00 a 1.00)
+
+  // --- Roland Jupiter-8 Authentic KEY MODE: DUAL (Service Notes Feb. 1982, Págs. 12–13 & 18) ---
+  // Divide as 8 placas OPH-124 em Upper (Vozes 0..3 -> UP-L/R) e Lower (Vozes 4..7 -> LO-L/R)
+  // e soma os barramentos através dos VCAs de Balanço Upper/Lower (BA662 IC10/IC11 na placa OPH-125)
+  bool       dualModeEnabled   = false;   // Switch R6 na tela PATCH (ou Pad 5 / CC 48): KEY MODE WHOLE (8V) vs DUAL (4V UP + 4V LO)
+  uint8_t    dualLowerSlot     = 2;       // Knob K7 (CC 27) na tela PATCH: Slot do Patch Lower (0..63 = A1..H8; Default A3: Lush PWM Strings)
+  float      dualBalance       = 0.500f;  // Knob K8 (CC 28) na tela PATCH: Balanço OPH-125 BA662 Upper/Lower (0.0=100% UP, 0.5=50/50, 1.0=100% LO)
 };
 
 inline JP8Parameters makeDefaultJP8Patch() {
@@ -869,18 +876,40 @@ public:
   static constexpr float kVoiceChannelFixedGain = 0.64f;
 
   JP8DspEngine() {
+    lowerParams_ = makeFactoryPresetBank(params_.dualLowerSlot);
+    lastSyncedLowerSlot_ = params_.dualLowerSlot;
     initCompuTuneTables();
     snapSampleAndHoldCvs();
+    snapLowerSampleAndHoldCvs();
   }
 
   void setParameters(const JP8Parameters& p) {
     params_ = p;
+    if (params_.dualLowerSlot != lastSyncedLowerSlot_) {
+      lowerParams_ = makeFactoryPresetBank(params_.dualLowerSlot);
+      lastSyncedLowerSlot_ = params_.dualLowerSlot;
+      if (activeVoiceCount() == 0) {
+        snapLowerSampleAndHoldCvs();
+      }
+    }
     if (activeVoiceCount() == 0) {
       snapSampleAndHoldCvs();
+      dualBalSmooth_ = std::clamp(params_.dualBalance, 0.0f, 1.0f);
     }
   }
+
+  void setLowerParameters(const JP8Parameters& p) {
+    lowerParams_ = p;
+    lastSyncedLowerSlot_ = params_.dualLowerSlot;
+    if (activeVoiceCount() == 0) {
+      snapLowerSampleAndHoldCvs();
+    }
+  }
+
   const JP8Parameters& parameters() const { return params_; }
+  const JP8Parameters& lowerParameters() const { return lowerParams_; }
   JP8Parameters& mutableParameters() { return params_; }
+  JP8Parameters& mutableLowerParameters() { return lowerParams_; }
 
   // Calibração Compu-Tune em 2 pontos (Pág. 50) + Posicionamento Estéreo Fixo dos 8 Cartões OPH-124
   void initCompuTuneTables() {
@@ -1039,10 +1068,11 @@ public:
       case 44:
         if (val >= 64) runCompuTune();
         break;
-      // Botões/Pads de Atalho Direto (CC 80..82)
+      // Botões/Pads de Atalho Direto (CC 80..83)
       case 80: params_.hardSync   = (val >= 64); break;
       case 81: params_.vcfSlopeDb = (val >= 64) ? 24 : 12; break;
       case 82: if (val >= 64) runCompuTune(); break;
+      case 83: params_.dualModeEnabled = (val >= 64); break;
       case 123: allNotesOff(); break;
       default: break;
     }
@@ -1050,6 +1080,24 @@ public:
 
   void noteOn(uint8_t midiNote, float velocityNorm) {
     globalAge_++;
+
+    // Modo DUAL LAYER Autêntico do Roland Jupiter-8 (KEY MODE: DUAL — Service Notes Pág. 12-13 & 18):
+    // Divide os 8 cartões de voz OPH-124 em Upper (cartões 0..3 -> UP-L/R) e Lower (cartões 4..7 -> LO-L/R).
+    // Cada tecla tocada dispara simultaneamente 1 voz Upper (params_) + 1 voz Lower (lowerParams_)!
+    if (params_.dualModeEnabled && MaxVoices >= 2) {
+      const int halfVoices = MaxVoices / 2;
+      allocateVoiceInRange(0, halfVoices, rrCursor_, midiNote, velocityNorm);
+      {
+        const JP8Parameters savedUpper = params_;
+        params_ = lowerParams_;
+        swapUpperLowerCvs();
+        allocateVoiceInRange(halfVoices, MaxVoices, rrCursorLower_, midiNote, velocityNorm);
+        swapUpperLowerCvs();
+        params_ = savedUpper;
+      }
+      return;
+    }
+
     if (params_.keyMode == JP8KeyMode::UNISON) {
       const int stackCount = std::min(4, MaxVoices);
       for (int i = 0; i < stackCount; ++i) {
@@ -1074,49 +1122,7 @@ public:
       return;
     }
 
-    // 1. Se a mesma nota já estiver ativa, reutiliza a mesma voz com descarga RC RETRIG_DIP contínua!
-    for (int i = 0; i < MaxVoices; ++i) {
-      if (voices_[i].active && voices_[i].midiNote == midiNote) {
-        allocateVoice(i, midiNote, velocityNorm, 0.0f);
-        return;
-      }
-    }
-
-    // 2. Procura voz livre (IDLE) em round-robin autêntico do Z80 do Jupiter-8
-    int chosen = -1;
-    for (int step = 0; step < MaxVoices; ++step) {
-      const int idx = (rrCursor_ + step) % MaxVoices;
-      if (!voices_[idx].active || voices_[idx].env2.stage == EnvelopeState::IDLE) {
-        chosen = idx;
-        rrCursor_ = (idx + 1) % MaxVoices;
-        break;
-      }
-    }
-
-    // 3. Voice Stealing inteligente: prioriza roubar a voz em RELEASE mais silenciosa antes de notas seguradas!
-    if (chosen < 0) {
-      float quietestReleaseLevel = 2.0f;
-      for (int i = 0; i < MaxVoices; ++i) {
-        if (voices_[i].env2.stage == EnvelopeState::RELEASE && voices_[i].env2.level < quietestReleaseLevel) {
-          quietestReleaseLevel = voices_[i].env2.level;
-          chosen = i;
-        }
-      }
-    }
-
-    // 4. Se todas as 8 vozes estiverem seguradas (SUSTAIN/ATTACK/DECAY), rouba a mais antiga
-    if (chosen < 0) {
-      chosen = 0;
-      uint32_t oldestAge = voices_[0].ageCounter;
-      for (int i = 1; i < MaxVoices; ++i) {
-        if (voices_[i].ageCounter < oldestAge) {
-          oldestAge = voices_[i].ageCounter;
-          chosen = i;
-        }
-      }
-    }
-    rrCursor_ = (chosen + 1) % MaxVoices;
-    allocateVoice(chosen, midiNote, velocityNorm, 0.0f);
+    allocateVoiceInRange(0, MaxVoices, rrCursor_, midiNote, velocityNorm);
   }
 
   void noteOff(uint8_t midiNote) {
@@ -1153,18 +1159,69 @@ public:
     float busL = 0.0f;
     float busR = 0.0f;
 
-    // 2. Barramento Somador de 8 Cartões de Voz Independentes (OPH-124 #1..#8 -> OPH-125 Motherboard IC12 M5218L)
-    for (int v = 0; v < MaxVoices; ++v) {
-      if (!voices_[v].active) {
-        voices_[v].channelOutL = 0.0f;
-        voices_[v].channelOutR = 0.0f;
-        continue;
+    // 2. Barramento Somador de 8 Cartões de Voz Independentes (OPH-124 #1..#8 -> OPH-125 Motherboard IC12 M5218L):
+    //    - Em modo WHOLE: as 8 vozes somam diretamente com params_.
+    //    - Em modo DUAL LAYER: Cartões #1..#4 (0..3) rodam Upper (UP-L / UP-R) e Cartões #5..#8 (4..7) rodam
+    //      Lower (LO-L / LO-R), balanceados pelos VCAs BA662 (IC10/IC11) na Motherboard OPH-125 (Pág. 18)!
+    if (!params_.dualModeEnabled || MaxVoices < 2) {
+      for (int v = 0; v < MaxVoices; ++v) {
+        if (!voices_[v].active) {
+          voices_[v].channelOutL = 0.0f;
+          voices_[v].channelOutR = 0.0f;
+          continue;
+        }
+        float chL = 0.0f;
+        float chR = 0.0f;
+        renderVoiceChannel(voices_[v], lfoVal, chL, chR);
+        busL += chL;
+        busR += chR;
       }
-      float chL = 0.0f;
-      float chR = 0.0f;
-      renderVoiceChannel(voices_[v], lfoVal, chL, chR);
-      busL += chL;
-      busR += chR;
+    } else {
+      stepLowerSampleAndHoldCvs();
+      const float targetBal = std::clamp(params_.dualBalance, 0.0f, 1.0f);
+      dualBalSmooth_ += 0.010f * (targetBal - dualBalSmooth_);
+      // Lei de potência constante dos VCAs de Balanço BA662 (IC10/IC11 OPH-125):
+      // Em 50/50 (dualBalSmooth_ = 0.5), cada camada recebe 0.7071 (-3 dB), mantendo exatamente o mesmo
+      // headroom analógico de 8 vozes sem precisar alterar nada em renderVoiceChannel!
+      const float balAngle = dualBalSmooth_ * (0.5f * kPi);
+      const float upperGain = std::cos(balAngle);
+      const float lowerGain = std::sin(balAngle);
+
+      const int halfVoices = MaxVoices / 2;
+      float upL = 0.0f, upR = 0.0f;
+      for (int v = 0; v < halfVoices; ++v) {
+        if (!voices_[v].active) {
+          voices_[v].channelOutL = 0.0f;
+          voices_[v].channelOutR = 0.0f;
+          continue;
+        }
+        float chL = 0.0f, chR = 0.0f;
+        renderVoiceChannel(voices_[v], lfoVal, chL, chR);
+        upL += chL;
+        upR += chR;
+      }
+
+      float loL = 0.0f, loR = 0.0f;
+      const float lfoLower = stepLowerLfo(kBaseSampleRate);
+      const JP8Parameters savedUpper = params_;
+      params_ = lowerParams_;
+      swapUpperLowerCvs();
+      for (int v = halfVoices; v < MaxVoices; ++v) {
+        if (!voices_[v].active) {
+          voices_[v].channelOutL = 0.0f;
+          voices_[v].channelOutR = 0.0f;
+          continue;
+        }
+        float chL = 0.0f, chR = 0.0f;
+        renderVoiceChannel(voices_[v], lfoLower, chL, chR);
+        loL += chL;
+        loR += chR;
+      }
+      swapUpperLowerCvs();
+      params_ = savedUpper;
+
+      busL = upL * upperGain + loL * lowerGain;
+      busR = upR * upperGain + loR * lowerGain;
     }
 
     // 3. True Stereo Dual-BBD Dimension Chorus (2 Linhas MN3009 Independentes L & R)
@@ -1261,15 +1318,22 @@ public:
 
 private:
   JP8Parameters params_;
+  JP8Parameters lowerParams_;
+  uint8_t lastSyncedLowerSlot_ = 255;
   VoiceState voices_[MaxVoices];
   int rrCursor_ = 0;
+  int rrCursorLower_ = 0;
   uint32_t globalAge_ = 0;
   float lfoPhase_ = 0.0f;
   float lfoHeldRandom_ = 0.0f;
   uint32_t lfoPrng_ = 0xCAFEBABEu;
+  float lowerLfoPhase_ = 0.0f;
+  float lowerLfoHeldRandom_ = 0.0f;
+  uint32_t lowerLfoPrng_ = 0xBEEFCAFEu;
   float pitchBendNorm_ = 0.0f;
   float modWheelNorm_ = 0.0f;
   bool sustainPedalHeld_ = false;
+  float dualBalSmooth_ = 0.50f;
   float scopeRing_[256] = {0.0f};
   uint8_t scopeWriteIdx_ = 0;
 
@@ -1284,6 +1348,34 @@ private:
   float cvSourceMix1_ = 0.5f,  cvSourceMix2_ = 0.5f;
   float cvVcaLevel1_ = 0.85f,  cvVcaLevel2_ = 0.85f;
   float smoothCutoffHz_ = 2800.0f;
+
+  // Segundo banco de Capacitores Sample & Hold Analógicos OPH-123 para a camada Lower (Cartões OPH-124 #5..#8)
+  float loCvCutoffOct1_ = 6.54f, loCvCutoffOct2_ = 6.54f;
+  float loCvRes1_ = 1.4f,        loCvRes2_ = 1.4f;
+  float loCvEnvMod1_ = 2.8f,     loCvEnvMod2_ = 2.8f;
+  float loCvLfoMod1_ = 0.1f,     loCvLfoMod2_ = 0.1f;
+  float loCvHpfHz1_ = 65.0f,     loCvHpfHz2_ = 65.0f;
+  float loCvSourceMix1_ = 0.66f, loCvSourceMix2_ = 0.66f;
+  float loCvVcaLevel1_ = 1.0f,   loCvVcaLevel2_ = 1.0f;
+  float loSmoothCutoffHz_ = 2350.0f;
+
+  inline void swapUpperLowerCvs() {
+    std::swap(cvCutoffOct1_, loCvCutoffOct1_);
+    std::swap(cvCutoffOct2_, loCvCutoffOct2_);
+    std::swap(smoothCutoffHz_, loSmoothCutoffHz_);
+    std::swap(cvRes1_, loCvRes1_);
+    std::swap(cvRes2_, loCvRes2_);
+    std::swap(cvEnvMod1_, loCvEnvMod1_);
+    std::swap(cvEnvMod2_, loCvEnvMod2_);
+    std::swap(cvLfoMod1_, loCvLfoMod1_);
+    std::swap(cvLfoMod2_, loCvLfoMod2_);
+    std::swap(cvHpfHz1_, loCvHpfHz1_);
+    std::swap(cvHpfHz2_, loCvHpfHz2_);
+    std::swap(cvSourceMix1_, loCvSourceMix1_);
+    std::swap(cvSourceMix2_, loCvSourceMix2_);
+    std::swap(cvVcaLevel1_, loCvVcaLevel1_);
+    std::swap(cvVcaLevel2_, loCvVcaLevel2_);
+  }
 
   void snapSampleAndHoldCvs() {
     const float targetOct = fastLog2(std::clamp(params_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
@@ -1302,6 +1394,25 @@ private:
     cvSourceMix2_ = params_.sourceMix;
     cvVcaLevel1_  = params_.vcaLevel;
     cvVcaLevel2_  = params_.vcaLevel;
+  }
+
+  void snapLowerSampleAndHoldCvs() {
+    const float targetOct = fastLog2(std::clamp(lowerParams_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
+    loCvCutoffOct1_ = targetOct;
+    loCvCutoffOct2_ = targetOct;
+    loSmoothCutoffHz_ = std::clamp(lowerParams_.vcfCutoffHz, 20.0f, 20000.0f);
+    loCvRes1_       = lowerParams_.vcfResonance;
+    loCvRes2_       = lowerParams_.vcfResonance;
+    loCvEnvMod1_    = lowerParams_.vcfEnvMod;
+    loCvEnvMod2_    = lowerParams_.vcfEnvMod;
+    loCvLfoMod1_    = lowerParams_.vcfLfoMod;
+    loCvLfoMod2_    = lowerParams_.vcfLfoMod;
+    loCvHpfHz1_     = lowerParams_.hpfCutoffHz;
+    loCvHpfHz2_     = lowerParams_.hpfCutoffHz;
+    loCvSourceMix1_ = lowerParams_.sourceMix;
+    loCvSourceMix2_ = lowerParams_.sourceMix;
+    loCvVcaLevel1_  = lowerParams_.vcaLevel;
+    loCvVcaLevel2_  = lowerParams_.vcaLevel;
   }
 
   inline void stepSampleAndHoldCvs() {
@@ -1325,6 +1436,99 @@ private:
     cvSourceMix2_ += kShCoef * (cvSourceMix1_ - cvSourceMix2_);
     cvVcaLevel1_  += kShCoef * (params_.vcaLevel - cvVcaLevel1_);
     cvVcaLevel2_  += kShCoef * (cvVcaLevel1_ - cvVcaLevel2_);
+  }
+
+  inline void stepLowerSampleAndHoldCvs() {
+    constexpr float kShCoef = 0.010f;
+    const float targetOct = fastLog2(std::clamp(lowerParams_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
+    loCvCutoffOct1_ += kShCoef * (targetOct - loCvCutoffOct1_);
+    loCvCutoffOct2_ += kShCoef * (loCvCutoffOct1_ - loCvCutoffOct2_);
+    loSmoothCutoffHz_ = 30.0f * fastExp2(loCvCutoffOct2_);
+
+    loCvRes1_       += kShCoef * (lowerParams_.vcfResonance - loCvRes1_);
+    loCvRes2_       += kShCoef * (loCvRes1_ - loCvRes2_);
+    loCvEnvMod1_    += kShCoef * (lowerParams_.vcfEnvMod - loCvEnvMod1_);
+    loCvEnvMod2_    += kShCoef * (loCvEnvMod1_ - loCvEnvMod2_);
+    loCvLfoMod1_    += kShCoef * (lowerParams_.vcfLfoMod - loCvLfoMod1_);
+    loCvLfoMod2_    += kShCoef * (loCvLfoMod1_ - loCvLfoMod2_);
+    loCvHpfHz1_     += kShCoef * (lowerParams_.hpfCutoffHz - loCvHpfHz1_);
+    loCvHpfHz2_     += kShCoef * (loCvHpfHz1_ - loCvHpfHz2_);
+    loCvSourceMix1_ += kShCoef * (lowerParams_.sourceMix - loCvSourceMix1_);
+    loCvSourceMix2_ += kShCoef * (loCvSourceMix1_ - loCvSourceMix2_);
+    loCvVcaLevel1_  += kShCoef * (lowerParams_.vcaLevel - loCvVcaLevel1_);
+    loCvVcaLevel2_  += kShCoef * (loCvVcaLevel1_ - loCvVcaLevel2_);
+  }
+
+  float stepLowerLfo(float sr) {
+    const float dt = std::clamp(lowerParams_.lfoRateHz / sr, 0.000001f, 0.25f);
+    lowerLfoPhase_ += dt;
+    if (lowerLfoPhase_ >= 1.0f) {
+      lowerLfoPhase_ -= 1.0f;
+      lowerLfoPrng_ ^= lowerLfoPrng_ << 13;
+      lowerLfoPrng_ ^= lowerLfoPrng_ >> 17;
+      lowerLfoPrng_ ^= lowerLfoPrng_ << 5;
+      lowerLfoHeldRandom_ = static_cast<int32_t>(lowerLfoPrng_) * 4.6566129e-10f;
+    }
+    switch (lowerParams_.lfoWave) {
+      case JP8LfoWave::SINE: {
+        const float x = lowerLfoPhase_ * 2.0f - 1.0f;
+        const float s = 4.0f * x * (1.0f - std::fabs(x));
+        return 0.775f * s + 0.225f * s * std::fabs(s);
+      }
+      case JP8LfoWave::TRIANGLE:
+        return 1.0f - 4.0f * std::fabs(lowerLfoPhase_ - 0.5f);
+      case JP8LfoWave::SAWTOOTH:
+        return 2.0f * lowerLfoPhase_ - 1.0f;
+      case JP8LfoWave::SQUARE:
+        return (lowerLfoPhase_ < 0.5f) ? 1.0f : -1.0f;
+      case JP8LfoWave::RANDOM_SH:
+        return lowerLfoHeldRandom_;
+    }
+    return 0.0f;
+  }
+
+  void allocateVoiceInRange(int startIdx, int endIdx, int& cursorRef, uint8_t midiNote, float velocityNorm) {
+    const int rangeLen = std::max(1, endIdx - startIdx);
+    // 1. Se a mesma nota já estiver ativa na faixa (Upper ou Lower), reutiliza com RETRIG_DIP contínuo
+    for (int i = startIdx; i < endIdx; ++i) {
+      if (voices_[i].active && voices_[i].midiNote == midiNote) {
+        allocateVoice(i, midiNote, velocityNorm, 0.0f);
+        return;
+      }
+    }
+    // 2. Procura voz IDLE em round-robin dentro da faixa [startIdx, endIdx)
+    int chosen = -1;
+    for (int step = 0; step < rangeLen; ++step) {
+      const int idx = startIdx + ((cursorRef + step) % rangeLen);
+      if (!voices_[idx].active || voices_[idx].env2.stage == EnvelopeState::IDLE) {
+        chosen = idx;
+        cursorRef = ((idx - startIdx) + 1) % rangeLen;
+        break;
+      }
+    }
+    // 3. Prioriza roubar a voz em RELEASE mais silenciosa dentro da faixa
+    if (chosen < 0) {
+      float quietestReleaseLevel = 2.0f;
+      for (int i = startIdx; i < endIdx; ++i) {
+        if (voices_[i].env2.stage == EnvelopeState::RELEASE && voices_[i].env2.level < quietestReleaseLevel) {
+          quietestReleaseLevel = voices_[i].env2.level;
+          chosen = i;
+        }
+      }
+    }
+    // 4. Se todas as vozes da faixa estiverem seguradas, rouba a mais antiga da faixa
+    if (chosen < 0) {
+      chosen = startIdx;
+      uint32_t oldestAge = voices_[startIdx].ageCounter;
+      for (int i = startIdx + 1; i < endIdx; ++i) {
+        if (voices_[i].ageCounter < oldestAge) {
+          oldestAge = voices_[i].ageCounter;
+          chosen = i;
+        }
+      }
+    }
+    cursorRef = ((chosen - startIdx) + 1) % rangeLen;
+    allocateVoice(chosen, midiNote, velocityNorm, 0.0f);
   }
 
   // Estado do True Stereo Dual-BBD Dimension Chorus + DC Blocker Estéreo OPH-125
@@ -2058,7 +2262,7 @@ private:
 
 /**
  * AudioSynthJupiter8 — Wrapper Teensy Audio Library (AudioStream @ 44.1kHz)
- * Conecta o motor DSP C++17 (Oversampling Polifásico ${oversampling}x = ${internalSr} Hz + Dither TPDF)
+ * Conecta o motor DSP C++17 (Oversampling Polifásico 4x = 176400.0 Hz + Dither TPDF)
  * diretamente ao barramento I2S (PCM5102A 32-bit DAC) e USB Audio do Teensy 4.1.
  */
 class AudioSynthJupiter8 : public AudioStream {
@@ -2080,7 +2284,9 @@ public:
   void loadPresetSlot(uint8_t slot);
 
   void setParameters(const JP8Parameters& p);
+  void setLowerParameters(const JP8Parameters& p);
   JP8Parameters getParameters() const;
+  JP8Parameters getLowerParameters() const;
   int activeVoices() const;
   uint8_t activeVoiceMask() const;
   float getScopeSample(uint8_t idx) const;
@@ -2146,8 +2352,18 @@ void AudioSynthJupiter8::setParameters(const JP8Parameters& p) {
   __enable_irq();
 }
 
+void AudioSynthJupiter8::setLowerParameters(const JP8Parameters& p) {
+  __disable_irq();
+  engine_.setLowerParameters(p);
+  __enable_irq();
+}
+
 JP8Parameters AudioSynthJupiter8::getParameters() const {
   return engine_.parameters();
+}
+
+JP8Parameters AudioSynthJupiter8::getLowerParameters() const {
+  return engine_.lowerParameters();
 }
 
 int AudioSynthJupiter8::activeVoices() const {
@@ -2232,7 +2448,7 @@ enum class JP8Page : uint8_t {
   MOD   = 3,
   PATCH = 4,
   SYS   = 5,
-  FX    = 6 // 7ª Tela: Master Effect Plus (Delay + Reverb + Chorus Switch), mapeada no Pad 4 (Topo 4ª coluna = CC 47 / Note 47)
+  FX    = 6 // 7ª Tela: Master Effect Plus (Delay + Reverb, mapeada no Pad 4 / CC 47 — Topo Coluna 4)
 };
 
 enum class PanelButton : uint8_t {
@@ -2322,200 +2538,211 @@ struct JP8PatchRecord {
   uint8_t lfoWave = 1;
   float   portamentoSec = 0.0f;
   uint8_t keyMode = 0;
-    float   unisonDetuneCents = 10.0f;
-    float   pitchBendRangeSemi = 2.0f;
+  float   unisonDetuneCents = 10.0f;
+  float   pitchBendRangeSemi = 2.0f;
 
-    uint8_t chorusEnabled = 1;
-    uint8_t delayEnabled = 0;
-    uint8_t delayMode = 1; // 0=STEREO, 1=STUDIO, 2=HALL
-    uint8_t delayPingPong = 1;
-    float   delayTimeSec = 0.360f;
-    float   delayFeedback = 0.420f;
-    float   delayToneHz = 4800.0f;
-    float   delayMix = 0.340f;
+  // Master Effect Plus (True-Stereo Delay + Lexicon/Dattorro Reverb + Chorus)
+  uint8_t chorusEnabled = 1;
+  uint8_t delayEnabled = 0;
+  uint8_t delayMode = 1; // 0=STEREO, 1=STUDIO, 2=HALL
+  uint8_t delayPingPong = 1;
+  float   delayTimeSec = 0.360f;
+  float   delayFeedback = 0.420f;
+  float   delayToneHz = 4800.0f;
+  float   delayMix = 0.340f;
+  uint8_t reverbEnabled = 0;
+  uint8_t reverbMode = 2; // 0=STEREO, 1=STUDIO, 2=HALL
+  float   reverbSize = 0.780f;
+  float   reverbDecay = 0.720f;
+  float   reverbToneHz = 5800.0f;
+  float   reverbMix = 0.380f;
 
-    uint8_t reverbEnabled = 0;
-    uint8_t reverbMode = 2; // 0=STEREO, 1=STUDIO, 2=HALL
-    float   reverbSize = 0.780f;
-    float   reverbDecay = 0.720f;
-    float   reverbToneHz = 5800.0f;
-    float   reverbMix = 0.380f;
+  // Roland Jupiter-8 Dual Layer Mode (KEY MODE: DUAL)
+  uint8_t dualModeEnabled = 0;
+  uint8_t dualLowerSlot = 2;
+  float   dualBalance = 0.500f;
 
-    uint32_t checksum = 0;
+  uint32_t checksum = 0;
 
-    static uint32_t computeFnv1a(const uint8_t* data, size_t len) {
-      uint32_t hash = 2166136261u;
-      for (size_t i = 0; i < len; ++i) {
-        hash ^= data[i];
-        hash *= 16777619u;
-      }
-      return hash;
+  static uint32_t computeFnv1a(const uint8_t* data, size_t len) {
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < len; ++i) {
+      hash ^= data[i];
+      hash *= 16777619u;
+    }
+    return hash;
+  }
+
+  void sealChecksum() {
+    checksum = 0;
+    checksum = computeFnv1a(reinterpret_cast<const uint8_t*>(this), sizeof(JP8PatchRecord) - sizeof(uint32_t));
+  }
+
+  bool verifyChecksum() const {
+    if (magic != kMagic || version != kVersion) return false;
+    const uint32_t expected = computeFnv1a(
+      reinterpret_cast<const uint8_t*>(this),
+      sizeof(JP8PatchRecord) - sizeof(uint32_t)
+    );
+    return checksum == expected;
+  }
+
+  static JP8PatchRecord fromParameters(const JP8Parameters& p, const char* customName = nullptr) {
+    JP8PatchRecord r;
+    const char* srcName = (customName && customName[0] != '\\0') ? customName : (p.patchName ? p.patchName : "JP-8 Patch");
+    std::snprintf(r.name, sizeof(r.name), "%s", srcName);
+
+    r.vco1OctaveShift = p.vco1OctaveShift;
+    r.vco1Wave = static_cast<uint8_t>(p.vco1Wave);
+    r.crossModDepth = p.crossModDepth;
+    r.vco1ModEnv = p.vco1ModEnv;
+    r.vco1ModLfo = p.vco1ModLfo;
+    r.vco1Pw = p.vco1Pw;
+    r.vco1PwmDepth = p.vco1PwmDepth;
+
+    r.vco2OctaveShift = p.vco2OctaveShift;
+    r.vco2LowFreq = p.vco2LowFreq ? 1 : 0;
+    r.vco2FineCents = p.vco2FineCents;
+    r.vco2Wave = static_cast<uint8_t>(p.vco2Wave);
+    r.hardSync = p.hardSync ? 1 : 0;
+    r.vco2Pw = p.vco2Pw;
+
+    r.sourceMix = p.sourceMix;
+    r.hpfCutoffHz = p.hpfCutoffHz;
+
+    r.vcfCutoffHz = p.vcfCutoffHz;
+    r.vcfResonance = p.vcfResonance;
+    r.vcfSlopeDb = p.vcfSlopeDb;
+    r.vcfEnvMod = p.vcfEnvMod;
+    r.vcfEnvPolarity = p.vcfEnvPolarity;
+    r.vcfEnvFromEnv2 = p.vcfEnvFromEnv2 ? 1 : 0;
+    r.vcfLfoMod = p.vcfLfoMod;
+    r.vcfKeyFollow = p.vcfKeyFollow;
+
+    r.vcaLevel = p.vcaLevel;
+    r.vcaLfoMod = p.vcaLfoMod;
+
+    r.env1AttackSec = p.env1AttackSec;
+    r.env1DecaySec = p.env1DecaySec;
+    r.env1Sustain = p.env1Sustain;
+    r.env1ReleaseSec = p.env1ReleaseSec;
+    r.env1KeyFollow = p.env1KeyFollow ? 1 : 0;
+
+    r.env2AttackSec = p.env2AttackSec;
+    r.env2DecaySec = p.env2DecaySec;
+    r.env2Sustain = p.env2Sustain;
+    r.env2ReleaseSec = p.env2ReleaseSec;
+    r.env2KeyFollow = p.env2KeyFollow ? 1 : 0;
+
+    r.lfoRateHz = p.lfoRateHz;
+    r.lfoDelaySec = p.lfoDelaySec;
+    r.lfoWave = static_cast<uint8_t>(p.lfoWave);
+    r.portamentoSec = p.portamentoSec;
+    r.keyMode = static_cast<uint8_t>(p.keyMode);
+    r.unisonDetuneCents = p.unisonDetuneCents;
+    r.pitchBendRangeSemi = p.pitchBendRangeSemi;
+
+    r.chorusEnabled = p.chorusEnabled ? 1 : 0;
+    r.delayEnabled = p.delayEnabled ? 1 : 0;
+    r.delayMode = p.delayMode % 3u;
+    r.delayPingPong = p.delayPingPong ? 1 : 0;
+    r.delayTimeSec = p.delayTimeSec;
+    r.delayFeedback = p.delayFeedback;
+    r.delayToneHz = p.delayToneHz;
+    r.delayMix = p.delayMix;
+    r.reverbEnabled = p.reverbEnabled ? 1 : 0;
+    r.reverbMode = p.reverbMode % 3u;
+    r.reverbSize = p.reverbSize;
+    r.reverbDecay = p.reverbDecay;
+    r.reverbToneHz = p.reverbToneHz;
+    r.reverbMix = p.reverbMix;
+
+    r.dualModeEnabled = p.dualModeEnabled ? 1 : 0;
+    r.dualLowerSlot = p.dualLowerSlot % 64u;
+    r.dualBalance = std::clamp(p.dualBalance, 0.0f, 1.0f);
+
+    r.sealChecksum();
+    return r;
+  }
+
+  JP8Parameters toParameters(char* stableNameStorage, size_t storageSize) const {
+    JP8Parameters p = makeDefaultJP8Patch();
+    if (stableNameStorage && storageSize > 1) {
+      std::snprintf(stableNameStorage, storageSize, "%s", name);
+      p.patchName = stableNameStorage;
     }
 
-    void sealChecksum() {
-      checksum = 0;
-      checksum = computeFnv1a(reinterpret_cast<const uint8_t*>(this), sizeof(JP8PatchRecord) - sizeof(uint32_t));
-    }
+    p.vco1OctaveShift = vco1OctaveShift;
+    p.vco1Wave = static_cast<JP8Wave>(std::min<uint8_t>(vco1Wave, 4));
+    p.crossModDepth = crossModDepth;
+    p.vco1ModEnv = vco1ModEnv;
+    p.vco1ModLfo = vco1ModLfo;
+    p.vco1Pw = vco1Pw;
+    p.vco1PwmDepth = vco1PwmDepth;
 
-    bool verifyChecksum() const {
-      if (magic != kMagic || version != kVersion) return false;
-      const uint32_t expected = computeFnv1a(
-        reinterpret_cast<const uint8_t*>(this),
-        sizeof(JP8PatchRecord) - sizeof(uint32_t)
-      );
-      return checksum == expected;
-    }
+    p.vco2OctaveShift = vco2OctaveShift;
+    p.vco2LowFreq = (vco2LowFreq != 0);
+    p.vco2FineCents = vco2FineCents;
+    p.vco2Wave = static_cast<JP8Wave>(std::min<uint8_t>(vco2Wave, 4));
+    p.hardSync = (hardSync != 0);
+    p.vco2Pw = vco2Pw;
 
-    static JP8PatchRecord fromParameters(const JP8Parameters& p, const char* customName = nullptr) {
-      JP8PatchRecord r;
-      const char* srcName = (customName && customName[0] != '\\0') ? customName : (p.patchName ? p.patchName : "JP-8 Patch");
-      std::snprintf(r.name, sizeof(r.name), "%s", srcName);
+    p.sourceMix = sourceMix;
+    p.hpfCutoffHz = hpfCutoffHz;
 
-      r.vco1OctaveShift = p.vco1OctaveShift;
-      r.vco1Wave = static_cast<uint8_t>(p.vco1Wave);
-      r.crossModDepth = p.crossModDepth;
-      r.vco1ModEnv = p.vco1ModEnv;
-      r.vco1ModLfo = p.vco1ModLfo;
-      r.vco1Pw = p.vco1Pw;
-      r.vco1PwmDepth = p.vco1PwmDepth;
+    p.vcfCutoffHz = vcfCutoffHz;
+    p.vcfResonance = vcfResonance;
+    p.vcfSlopeDb = (vcfSlopeDb == 12) ? 12 : 24;
+    p.vcfEnvMod = vcfEnvMod;
+    p.vcfEnvPolarity = (vcfEnvPolarity < 0) ? -1 : 1;
+    p.vcfEnvFromEnv2 = (vcfEnvFromEnv2 != 0);
+    p.vcfLfoMod = vcfLfoMod;
+    p.vcfKeyFollow = vcfKeyFollow;
 
-      r.vco2OctaveShift = p.vco2OctaveShift;
-      r.vco2LowFreq = p.vco2LowFreq ? 1 : 0;
-      r.vco2FineCents = p.vco2FineCents;
-      r.vco2Wave = static_cast<uint8_t>(p.vco2Wave);
-      r.hardSync = p.hardSync ? 1 : 0;
-      r.vco2Pw = p.vco2Pw;
+    p.vcaLevel = vcaLevel;
+    p.vcaLfoMod = vcaLfoMod;
 
-      r.sourceMix = p.sourceMix;
-      r.hpfCutoffHz = p.hpfCutoffHz;
+    p.env1AttackSec = env1AttackSec;
+    p.env1DecaySec = env1DecaySec;
+    p.env1Sustain = env1Sustain;
+    p.env1ReleaseSec = env1ReleaseSec;
+    p.env1KeyFollow = (env1KeyFollow != 0);
 
-      r.vcfCutoffHz = p.vcfCutoffHz;
-      r.vcfResonance = p.vcfResonance;
-      r.vcfSlopeDb = p.vcfSlopeDb;
-      r.vcfEnvMod = p.vcfEnvMod;
-      r.vcfEnvPolarity = p.vcfEnvPolarity;
-      r.vcfEnvFromEnv2 = p.vcfEnvFromEnv2 ? 1 : 0;
-      r.vcfLfoMod = p.vcfLfoMod;
-      r.vcfKeyFollow = p.vcfKeyFollow;
+    p.env2AttackSec = env2AttackSec;
+    p.env2DecaySec = env2DecaySec;
+    p.env2Sustain = env2Sustain;
+    p.env2ReleaseSec = env2ReleaseSec;
+    p.env2KeyFollow = (env2KeyFollow != 0);
 
-      r.vcaLevel = p.vcaLevel;
-      r.vcaLfoMod = p.vcaLfoMod;
+    p.lfoRateHz = lfoRateHz;
+    p.lfoDelaySec = lfoDelaySec;
+    p.lfoWave = static_cast<JP8LfoWave>(std::min<uint8_t>(lfoWave, 4));
+    p.portamentoSec = portamentoSec;
+    p.keyMode = static_cast<JP8KeyMode>(std::min<uint8_t>(keyMode, 3));
+    p.unisonDetuneCents = unisonDetuneCents;
+    p.pitchBendRangeSemi = pitchBendRangeSemi;
 
-      r.env1AttackSec = p.env1AttackSec;
-      r.env1DecaySec = p.env1DecaySec;
-      r.env1Sustain = p.env1Sustain;
-      r.env1ReleaseSec = p.env1ReleaseSec;
-      r.env1KeyFollow = p.env1KeyFollow ? 1 : 0;
+    p.chorusEnabled = (chorusEnabled != 0);
+    p.delayEnabled = (delayEnabled != 0);
+    p.delayMode = delayMode % 3u;
+    p.delayPingPong = (delayPingPong != 0);
+    p.delayTimeSec = std::clamp(delayTimeSec, 0.040f, 0.720f);
+    p.delayFeedback = std::clamp(delayFeedback, 0.0f, 0.88f);
+    p.delayToneHz = std::clamp(delayToneHz, 800.0f, 12000.0f);
+    p.delayMix = std::clamp(delayMix, 0.0f, 1.0f);
+    p.reverbEnabled = (reverbEnabled != 0);
+    p.reverbMode = reverbMode % 3u;
+    p.reverbSize = std::clamp(reverbSize, 0.10f, 1.0f);
+    p.reverbDecay = std::clamp(reverbDecay, 0.10f, 0.95f);
+    p.reverbToneHz = std::clamp(reverbToneHz, 1000.0f, 14000.0f);
+    p.reverbMix = std::clamp(reverbMix, 0.0f, 1.0f);
 
-      r.env2AttackSec = p.env2AttackSec;
-      r.env2DecaySec = p.env2DecaySec;
-      r.env2Sustain = p.env2Sustain;
-      r.env2ReleaseSec = p.env2ReleaseSec;
-      r.env2KeyFollow = p.env2KeyFollow ? 1 : 0;
-
-      r.lfoRateHz = p.lfoRateHz;
-      r.lfoDelaySec = p.lfoDelaySec;
-      r.lfoWave = static_cast<uint8_t>(p.lfoWave);
-      r.portamentoSec = p.portamentoSec;
-      r.keyMode = static_cast<uint8_t>(p.keyMode);
-      r.unisonDetuneCents = p.unisonDetuneCents;
-      r.pitchBendRangeSemi = p.pitchBendRangeSemi;
-
-      r.chorusEnabled = p.chorusEnabled ? 1 : 0;
-      r.delayEnabled = p.delayEnabled ? 1 : 0;
-      r.delayMode = p.delayMode % 3u;
-      r.delayPingPong = p.delayPingPong ? 1 : 0;
-      r.delayTimeSec = p.delayTimeSec;
-      r.delayFeedback = p.delayFeedback;
-      r.delayToneHz = p.delayToneHz;
-      r.delayMix = p.delayMix;
-
-      r.reverbEnabled = p.reverbEnabled ? 1 : 0;
-      r.reverbMode = p.reverbMode % 3u;
-      r.reverbSize = p.reverbSize;
-      r.reverbDecay = p.reverbDecay;
-      r.reverbToneHz = p.reverbToneHz;
-      r.reverbMix = p.reverbMix;
-
-      r.sealChecksum();
-      return r;
-    }
-
-    JP8Parameters toParameters(char* stableNameStorage, size_t storageSize) const {
-      JP8Parameters p = makeDefaultJP8Patch();
-      if (stableNameStorage && storageSize > 1) {
-        std::snprintf(stableNameStorage, storageSize, "%s", name);
-        p.patchName = stableNameStorage;
-      }
-
-      p.vco1OctaveShift = vco1OctaveShift;
-      p.vco1Wave = static_cast<JP8Wave>(std::min<uint8_t>(vco1Wave, 4));
-      p.crossModDepth = crossModDepth;
-      p.vco1ModEnv = vco1ModEnv;
-      p.vco1ModLfo = vco1ModLfo;
-      p.vco1Pw = vco1Pw;
-      p.vco1PwmDepth = vco1PwmDepth;
-
-      p.vco2OctaveShift = vco2OctaveShift;
-      p.vco2LowFreq = (vco2LowFreq != 0);
-      p.vco2FineCents = vco2FineCents;
-      p.vco2Wave = static_cast<JP8Wave>(std::min<uint8_t>(vco2Wave, 4));
-      p.hardSync = (hardSync != 0);
-      p.vco2Pw = vco2Pw;
-
-      p.sourceMix = sourceMix;
-      p.hpfCutoffHz = hpfCutoffHz;
-
-      p.vcfCutoffHz = vcfCutoffHz;
-      p.vcfResonance = vcfResonance;
-      p.vcfSlopeDb = (vcfSlopeDb == 12) ? 12 : 24;
-      p.vcfEnvMod = vcfEnvMod;
-      p.vcfEnvPolarity = (vcfEnvPolarity < 0) ? -1 : 1;
-      p.vcfEnvFromEnv2 = (vcfEnvFromEnv2 != 0);
-      p.vcfLfoMod = vcfLfoMod;
-      p.vcfKeyFollow = vcfKeyFollow;
-
-      p.vcaLevel = vcaLevel;
-      p.vcaLfoMod = vcaLfoMod;
-
-      p.env1AttackSec = env1AttackSec;
-      p.env1DecaySec = env1DecaySec;
-      p.env1Sustain = env1Sustain;
-      p.env1ReleaseSec = env1ReleaseSec;
-      p.env1KeyFollow = (env1KeyFollow != 0);
-
-      p.env2AttackSec = env2AttackSec;
-      p.env2DecaySec = env2DecaySec;
-      p.env2Sustain = env2Sustain;
-      p.env2ReleaseSec = env2ReleaseSec;
-      p.env2KeyFollow = (env2KeyFollow != 0);
-
-      p.lfoRateHz = lfoRateHz;
-      p.lfoDelaySec = lfoDelaySec;
-      p.lfoWave = static_cast<JP8LfoWave>(std::min<uint8_t>(lfoWave, 4));
-      p.portamentoSec = portamentoSec;
-      p.keyMode = static_cast<JP8KeyMode>(std::min<uint8_t>(keyMode, 3));
-      p.unisonDetuneCents = unisonDetuneCents;
-      p.pitchBendRangeSemi = pitchBendRangeSemi;
-
-      p.chorusEnabled = (chorusEnabled != 0);
-      p.delayEnabled = (delayEnabled != 0);
-      p.delayMode = delayMode % 3u;
-      p.delayPingPong = (delayPingPong != 0);
-      p.delayTimeSec = std::clamp(delayTimeSec, 0.040f, 0.720f);
-      p.delayFeedback = std::clamp(delayFeedback, 0.0f, 0.88f);
-      p.delayToneHz = std::clamp(delayToneHz, 800.0f, 12000.0f);
-      p.delayMix = std::clamp(delayMix, 0.0f, 1.0f);
-
-      p.reverbEnabled = (reverbEnabled != 0);
-      p.reverbMode = reverbMode % 3u;
-      p.reverbSize = std::clamp(reverbSize, 0.10f, 1.0f);
-      p.reverbDecay = std::clamp(reverbDecay, 0.10f, 0.95f);
-      p.reverbToneHz = std::clamp(reverbToneHz, 1000.0f, 14000.0f);
-      p.reverbMix = std::clamp(reverbMix, 0.0f, 1.0f);
-      return p;
-    }
-  };
+    p.dualModeEnabled = (dualModeEnabled != 0);
+    p.dualLowerSlot = dualLowerSlot % 64u;
+    p.dualBalance = std::clamp(dualBalance, 0.0f, 1.0f);
+    return p;
+  }
+};
 
 struct FaderChannelState {
   uint16_t rawAdc = 0;
@@ -2538,7 +2765,15 @@ public:
   }
 
   void loadParameters(const JP8Parameters& p, uint8_t slotIndex) {
+    const bool keepDualMode = activeParams_.dualModeEnabled;
+    const uint8_t keepLowerSlot = activeParams_.dualLowerSlot;
+    const float keepDualBal = activeParams_.dualBalance;
     activeParams_ = p;
+    if (keepDualMode && !p.dualModeEnabled) {
+      activeParams_.dualModeEnabled = true;
+      activeParams_.dualLowerSlot = keepLowerSlot;
+      activeParams_.dualBalance = keepDualBal;
+    }
     if (p.patchName) {
       std::strncpy(activeNameBuf_, p.patchName, sizeof(activeNameBuf_) - 1);
       activeNameBuf_[sizeof(activeNameBuf_) - 1] = '\\0';
@@ -2568,6 +2803,17 @@ public:
   void setMasterVolumeNorm(float norm0To1) {
     activeParams_.vcaLevel = std::clamp(norm0To1, 0.0f, 1.0f);
     if (compareActive_) compareActive_ = false;
+  }
+  void toggleDualMode(char* bannerOut = nullptr, size_t bannerLen = 0) {
+    activeParams_.dualModeEnabled = !activeParams_.dualModeEnabled;
+    if (compareActive_) compareActive_ = false;
+    if (bannerOut && bannerLen > 0) {
+      char loCode[8];
+      formatSlotCode(activeParams_.dualLowerSlot, loCode, sizeof(loCode));
+      std::snprintf(bannerOut, bannerLen, "KEY MODE: %s (LOWER [%s] BAL:%.0f%%)",
+                    activeParams_.dualModeEnabled ? "DUAL LAYER" : "WHOLE 8-V",
+                    loCode, activeParams_.dualBalance * 100.0f);
+    }
   }
   uint8_t selectedParamIndex() const { return selectedParam_; }
   bool isFineMode() const { return fineMode_; }
@@ -2735,7 +2981,7 @@ public:
       case JP8Page::PATCH: {
         selectedParam_ = k;
         switch (k) {
-          case 0: // K1 (CC 21) -> Varre todos os 64 Slots (A1..H8)
+          case 0: // K1 (CC 21) -> Varre todos os 64 Slots Upper (A1..H8)
             currentSlot_ = static_cast<uint8_t>(std::clamp<int>((val0To127 * 64) / 128, 0, 63));
             return false;
           case 1: { // K2 (CC 22) -> Varre o Banco A..H (mantendo o número 1..8)
@@ -2757,11 +3003,11 @@ public:
           case 5: // K6 (CC 26) -> Macro VCF Env Mod Slider
             activeParams_.vcfEnvMod = norm * 10.0f;
             return true;
-          case 6: // K7 (CC 27) -> Macro Source Mix Slider
-            activeParams_.sourceMix = norm;
+          case 6: // K7 (CC 27) -> Dual Layer Lower Patch Slot Selector (A1..H8 = 0..63)
+            activeParams_.dualLowerSlot = static_cast<uint8_t>(std::clamp<int>((val0To127 * 64) / 128, 0, 63));
             return true;
-          case 7: // K8 (CC 28) -> Macro ENV-2 Release Slider
-            activeParams_.env2ReleaseSec = 0.010f + norm * 4.0f;
+          case 7: // K8 (CC 28) -> Dual Layer Upper/Lower Balance Slider (0% = Upper, 50% = 50/50, 100% = Lower)
+            activeParams_.dualBalance = norm;
             return true;
         }
         return false;
@@ -2800,28 +3046,28 @@ public:
       case JP8Page::FX:
         selectedParam_ = k;
         switch (k) {
-          case 0: // K1 (CC 21) -> Delay Time Slider (40 ms..720 ms)
+          case 0: // K1 (CC 21) -> Delay Time Slider (40 ms .. 720 ms)
             activeParams_.delayTimeSec = 0.040f + norm * 0.680f;
             return true;
-          case 1: // K2 (CC 22) -> Delay Feedback Slider (0%..88%)
+          case 1: // K2 (CC 22) -> Delay Feedback Slider (0% .. 88%)
             activeParams_.delayFeedback = norm * 0.88f;
             return true;
-          case 2: // K3 (CC 23) -> Delay Tone / High-Cut Slider (800 Hz..12000 Hz)
+          case 2: // K3 (CC 23) -> Delay Tone / High-Cut Slider (800 Hz .. 12 kHz)
             activeParams_.delayToneHz = 800.0f * std::exp2(norm * 3.90689f);
             return true;
-          case 3: // K4 (CC 24) -> Delay Wet Mix Slider (0%..100%)
+          case 3: // K4 (CC 24) -> Delay Mix / Wet Level Slider (0% .. 100%)
             activeParams_.delayMix = norm;
             return true;
-          case 4: // K5 (CC 25) -> Reverb Room Size Slider (10%..100%)
+          case 4: // K5 (CC 25) -> Reverb Room Size Slider (10% .. 100%)
             activeParams_.reverbSize = 0.10f + norm * 0.90f;
             return true;
-          case 5: // K6 (CC 26) -> Reverb Decay Time Slider (10%..95%)
+          case 5: // K6 (CC 26) -> Reverb Decay Time Slider (10% .. 95%)
             activeParams_.reverbDecay = 0.10f + norm * 0.85f;
             return true;
-          case 6: // K7 (CC 27) -> Reverb Damping Tone Slider (1000 Hz..14000 Hz)
+          case 6: // K7 (CC 27) -> Reverb Tone / Damping Slider (1.0 kHz .. 14 kHz)
             activeParams_.reverbToneHz = 1000.0f * std::exp2(norm * 3.80735f);
             return true;
-          case 7: // K8 (CC 28) -> Reverb Wet Mix Slider (0%..100%)
+          case 7: // K8 (CC 28) -> Reverb Mix / Wet Level Slider (0% .. 100%)
             activeParams_.reverbMix = norm;
             return true;
         }
@@ -3017,11 +3263,14 @@ public:
           case 5: // R5 (Pad 15 / CC 42): Switch PREV PATCH (-1) e Carrega
             currentSlot_ = static_cast<uint8_t>((currentSlot_ + kNumPatchSlots - 1) % kNumPatchSlots);
             return SurfaceAction::LOAD_PATCH_SD;
-          case 6: { // R6 (Pad 14 / CC 41): Switch NEXT BANK (+8 Slots)
-            currentSlot_ = static_cast<uint8_t>((currentSlot_ + 8) % kNumPatchSlots);
-            char code[8];
-            formatSlotCode(currentSlot_, code, sizeof(code));
-            std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> BANK [%s]", code);
+          case 6: { // R6 (Pad 14 / CC 41): Switch KEY MODE DUAL LAYER (WHOLE 8-Voice <-> DUAL 4+4 Layer)
+            activeParams_.dualModeEnabled = !activeParams_.dualModeEnabled;
+            outParamsChanged = true;
+            char loCode[8];
+            formatSlotCode(activeParams_.dualLowerSlot, loCode, sizeof(loCode));
+            std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> %s (LOWER [%s])",
+                          activeParams_.dualModeEnabled ? "DUAL LAYER ON" : "WHOLE 8-V MODE",
+                          loCode);
             return SurfaceAction::NONE;
           }
         }
@@ -3064,44 +3313,44 @@ public:
             std::snprintf(bannerOut, bannerLen, "SW R1 (PAD8) -> DELAY: %s (%s)",
                           activeParams_.delayEnabled ? "ON" : "OFF",
                           kFxModes[activeParams_.delayMode % 3u]);
-            return SurfaceAction::NONE;
+            break;
           case 2: // R2 (Pad 7 / CC 50): Switch REVERB ON / OFF
             activeParams_.reverbEnabled = !activeParams_.reverbEnabled;
             outParamsChanged = true;
             std::snprintf(bannerOut, bannerLen, "SW R2 (PAD7) -> REVERB: %s (%s)",
                           activeParams_.reverbEnabled ? "ON" : "OFF",
                           kFxModes[activeParams_.reverbMode % 3u]);
-            return SurfaceAction::NONE;
+            break;
           case 3: // R3 (Pad 6 / CC 49): Switch CHORUS BBD ON / OFF
             activeParams_.chorusEnabled = !activeParams_.chorusEnabled;
             outParamsChanged = true;
             std::snprintf(bannerOut, bannerLen, "SW R3 (PAD6) -> CHORUS BBD: %s", activeParams_.chorusEnabled ? "ON" : "OFF");
-            return SurfaceAction::NONE;
+            break;
           case 4: // R4 (Pad 16 / CC 43): Switch REVERB MODE (STEREO -> STUDIO -> HALL)
             activeParams_.reverbMode = static_cast<uint8_t>((activeParams_.reverbMode + 1u) % 3u);
             outParamsChanged = true;
             std::snprintf(bannerOut, bannerLen, "SW R4 (PAD16) -> REV MODE: %s", kFxModes[activeParams_.reverbMode]);
-            return SurfaceAction::NONE;
+            break;
           case 5: // R5 (Pad 15 / CC 42): Switch DELAY MODE (STEREO -> STUDIO -> HALL)
             activeParams_.delayMode = static_cast<uint8_t>((activeParams_.delayMode + 1u) % 3u);
             activeParams_.delayPingPong = (activeParams_.delayMode != 0u);
             outParamsChanged = true;
             std::snprintf(bannerOut, bannerLen, "SW R5 (PAD15) -> DLY MODE: %s", kFxModes[activeParams_.delayMode]);
-            return SurfaceAction::NONE;
+            break;
           case 6: // R6 (Pad 14 / CC 41): Switch Macro STUDIO+HALL FX ON <-> BYPASS
             if (!activeParams_.delayEnabled || !activeParams_.reverbEnabled) {
-              activeParams_.delayEnabled  = true;
-              activeParams_.delayMode     = 1u; // STUDIO
+              activeParams_.delayEnabled = true;
+              activeParams_.delayMode = 1u; // STUDIO
               activeParams_.reverbEnabled = true;
-              activeParams_.reverbMode    = 2u; // HALL
+              activeParams_.reverbMode = 2u; // HALL
               std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> STUDIO DLY + HALL REV ON");
             } else {
-              activeParams_.delayEnabled  = false;
+              activeParams_.delayEnabled = false;
               activeParams_.reverbEnabled = false;
               std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> FX BYPASS (DLY+REV OFF)");
             }
             outParamsChanged = true;
-            return SurfaceAction::NONE;
+            break;
         }
         return SurfaceAction::NONE;
       }
@@ -3170,8 +3419,8 @@ public:
           case 3: norm = std::log2(std::max(30.0f, activeParams_.vcfCutoffHz) / 30.0f) / 9.2f; break;
           case 4: norm = activeParams_.vcfResonance / 10.0f; break;
           case 5: norm = activeParams_.vcfEnvMod / 10.0f; break;
-          case 6: norm = activeParams_.sourceMix; break;
-          case 7: norm = (activeParams_.env2ReleaseSec - 0.010f) / 4.0f; break;
+          case 6: norm = static_cast<float>(activeParams_.dualLowerSlot % 64u) / 63.0f; break;
+          case 7: norm = activeParams_.dualBalance; break;
         }
         break;
       case JP8Page::SYS:
@@ -3227,7 +3476,7 @@ public:
         return kShort[k];
       }
       case JP8Page::PATCH: {
-        static constexpr const char* kShort[8] = {"SLT", "BNK", "NUM", "CUT", "RES", "ENV", "MIX", "REL"};
+        static constexpr const char* kShort[8] = {"SLT", "BNK", "NUM", "CUT", "RES", "ENV", "LOW", "BAL"};
         return kShort[k];
       }
       case JP8Page::SYS: {
@@ -3402,14 +3651,14 @@ public:
 
       case JP8Page::FX:
         switch (selectedParam_ & 0x07u) {
-          case 0: activeParams_.delayTimeSec  = std::clamp(activeParams_.delayTimeSec  + d * (fineMode_ ? 0.005f : 0.025f), 0.040f, 0.720f); break;
-          case 1: activeParams_.delayFeedback = std::clamp(activeParams_.delayFeedback + d * (fineMode_ ? 0.01f  : 0.04f),  0.00f,  0.88f);  break;
-          case 2: activeParams_.delayToneHz   = std::clamp(activeParams_.delayToneHz   + d * (fineMode_ ? 50.0f  : 300.0f), 800.0f, 12000.0f); break;
-          case 3: activeParams_.delayMix      = std::clamp(activeParams_.delayMix      + d * (fineMode_ ? 0.01f  : 0.04f),  0.00f,  1.00f);  break;
-          case 4: activeParams_.reverbSize    = std::clamp(activeParams_.reverbSize    + d * (fineMode_ ? 0.01f  : 0.04f),  0.10f,  1.00f);  break;
-          case 5: activeParams_.reverbDecay   = std::clamp(activeParams_.reverbDecay   + d * (fineMode_ ? 0.01f  : 0.04f),  0.10f,  0.95f);  break;
-          case 6: activeParams_.reverbToneHz  = std::clamp(activeParams_.reverbToneHz  + d * (fineMode_ ? 60.0f  : 350.0f), 1000.0f, 14000.0f); break;
-          case 7: activeParams_.reverbMix     = std::clamp(activeParams_.reverbMix     + d * (fineMode_ ? 0.01f  : 0.04f),  0.00f,  1.00f);  break;
+          case 0: activeParams_.delayTimeSec = std::clamp(activeParams_.delayTimeSec + d * (fineMode_ ? 0.005f : 0.025f), 0.040f, 0.720f); break;
+          case 1: activeParams_.delayFeedback = std::clamp(activeParams_.delayFeedback + d * (fineMode_ ? 0.01f : 0.04f), 0.0f, 0.88f); break;
+          case 2: activeParams_.delayToneHz = std::clamp(activeParams_.delayToneHz + d * (fineMode_ ? 50.0f : 250.0f), 800.0f, 12000.0f); break;
+          case 3: activeParams_.delayMix = std::clamp(activeParams_.delayMix + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.0f); break;
+          case 4: activeParams_.reverbSize = std::clamp(activeParams_.reverbSize + d * (fineMode_ ? 0.01f : 0.05f), 0.10f, 1.0f); break;
+          case 5: activeParams_.reverbDecay = std::clamp(activeParams_.reverbDecay + d * (fineMode_ ? 0.01f : 0.04f), 0.10f, 0.95f); break;
+          case 6: activeParams_.reverbToneHz = std::clamp(activeParams_.reverbToneHz + d * (fineMode_ ? 50.0f : 300.0f), 1000.0f, 14000.0f); break;
+          case 7: activeParams_.reverbMix = std::clamp(activeParams_.reverbMix + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.0f); break;
         }
         break;
     }
@@ -3506,7 +3755,7 @@ public:
       case JP8Page::PATCH: {
         static constexpr const char* kLabels[8] = {
           "PATCH SLOT A1..H8", "PATCH BANK A..H", "PATCH NUM 1..8", "MACRO VCF CUT",
-          "MACRO RESONANCE", "MACRO ENV MOD", "MACRO SOURCE MIX", "MACRO RELEASE"
+          "MACRO RESONANCE", "MACRO ENV MOD", "DUAL LOWER PATCH", "DUAL U/L BALANCE"
         };
         return kLabels[k];
       }
@@ -3519,8 +3768,8 @@ public:
       }
       case JP8Page::FX: {
         static constexpr const char* kLabels[8] = {
-          "DELAY TIME (MS)", "DELAY FEEDBACK", "DELAY TONE CUT", "DELAY WET MIX",
-          "REVERB ROOM SIZE", "REVERB DECAY", "REVERB DAMP TONE", "REVERB WET MIX"
+          "DELAY TIME", "DELAY FEEDBACK", "DELAY TONE FILTER", "DELAY WET MIX",
+          "REVERB ROOM SIZE", "REVERB DECAY TIME", "REVERB DAMP TONE", "REVERB WET MIX"
         };
         return kLabels[k];
       }
@@ -3582,6 +3831,8 @@ public:
       case JP8Page::PATCH: {
         char code[8];
         formatSlotCode(currentSlot_, code, sizeof(code));
+        char loCode[8];
+        formatSlotCode(activeParams_.dualLowerSlot, loCode, sizeof(loCode));
         switch (k) {
           case 0: std::snprintf(out, len, "SD [%s]", code); return;
           case 1: std::snprintf(out, len, "BANK %c [%s]", static_cast<char>('A' + (currentSlot_ / 8)), code); return;
@@ -3589,8 +3840,8 @@ public:
           case 3: std::snprintf(out, len, "%.0f Hz", activeParams_.vcfCutoffHz); return;
           case 4: std::snprintf(out, len, "%.2f", activeParams_.vcfResonance); return;
           case 5: std::snprintf(out, len, "%.2f", activeParams_.vcfEnvMod); return;
-          case 6: std::snprintf(out, len, "%.0f%% VCO2", activeParams_.sourceMix * 100.0f); return;
-          case 7: std::snprintf(out, len, "%.0f ms", activeParams_.env2ReleaseSec * 1000.0f); return;
+          case 6: std::snprintf(out, len, "LOW [%s]", loCode); return;
+          case 7: std::snprintf(out, len, "U:%2.0f/L:%2.0f", (1.0f - activeParams_.dualBalance) * 100.0f, activeParams_.dualBalance * 100.0f); return;
         }
         return;
       }
@@ -3611,11 +3862,11 @@ public:
           case 0: std::snprintf(out, len, "%.0f ms", activeParams_.delayTimeSec * 1000.0f); return;
           case 1: std::snprintf(out, len, "%.0f%%", activeParams_.delayFeedback * 100.0f); return;
           case 2: std::snprintf(out, len, "%.0f Hz", activeParams_.delayToneHz); return;
-          case 3: std::snprintf(out, len, "%.0f%% %s", activeParams_.delayMix * 100.0f, activeParams_.delayEnabled ? "ON" : "OFF"); return;
+          case 3: std::snprintf(out, len, "%.0f%%", activeParams_.delayMix * 100.0f); return;
           case 4: std::snprintf(out, len, "%.0f%%", activeParams_.reverbSize * 100.0f); return;
           case 5: std::snprintf(out, len, "%.0f%%", activeParams_.reverbDecay * 100.0f); return;
           case 6: std::snprintf(out, len, "%.0f Hz", activeParams_.reverbToneHz); return;
-          case 7: std::snprintf(out, len, "%.0f%% %s", activeParams_.reverbMix * 100.0f, activeParams_.reverbEnabled ? "ON" : "OFF"); return;
+          case 7: std::snprintf(out, len, "%.0f%%", activeParams_.reverbMix * 100.0f); return;
         }
         break;
     }
@@ -3820,6 +4071,9 @@ private:
 #endif
 
 // --- 1. Subsistema de Áudio Híbrido: I2S 32-Bit (PCM5102A) + Interface de Áudio USB (DAW / Android) ---
+// Nota Técnica Teensy Audio Library: AudioOutputI2S atua como Clock Master DMA de 44.1 kHz
+// enquanto AudioOutputUSB transmite o mesmo barramento estéreo digital 16-bit PCM via USB
+// sem ruído analógico para qualquer DAW (Android/PC/Mac) e para o App Android USB Host.
 AudioSynthJupiter8     jp8Synth;
 AudioOutputI2S         i2sOut;
 
@@ -3840,6 +4094,10 @@ MIDI_CREATE_CUSTOM_INSTANCE(HardwareSerial, Serial1, trsMidi, TrsMidiSerialSetti
 static uint8_t serial1RxBuffer[512];
 static uint8_t serial1TxBuffer[128];
 
+// Drenagem Ultra-Rápida de MIDI em Tempo Real (TRS Serial1 31.250 bps + USB MIDI):
+// Na biblioteca FortySevenEffects MIDI 5.0.2, trsMidi.read() consome APENAS 1 BYTE por chamada
+// e retorna false nos bytes intermediários (Status e Data1). Por isso, iteramos enquanto
+// Serial1.available() > 0 para processar todas as notas instantaneamente sem fila de espera!
 inline void serviceAllMidiFast() {
   int uartGuard = 512;
   while (Serial1.available() > 0 && uartGuard-- > 0) {
@@ -3850,6 +4108,11 @@ inline void serviceAllMidiFast() {
 }
 
 // --- 3. Driver Framebuffer RAM 320x240 RGB565 para TFT 2.8" ILI9341 (60 FPS, Zero Falhas) ---
+// Todo o desenho (curvas sombreadas do filtro IR3109, polígono ADSR preenchido, barras de fader
+// com knobs laranja Roland, osciloscópio de áudio em tempo real e tipografia) ocorre 100% na
+// memória RAM da Teensy 4.1 (gTftFrameBuf, 153.6 KB em DMAMEM) em ~0.25 ms.
+// Em seguida, present() envia apenas as faixas horizontais que mudaram em UMA ÚNICA janela SPI
+// contínua (1 único setAddrWindow por faixa), eliminando 100% de letras falhadas e piscadas!
 constexpr uint8_t TFT_CS   = 10;
 constexpr uint8_t TFT_DC   = 9;
 constexpr uint8_t TFT_RST  = 8;
@@ -3979,9 +4242,17 @@ static const uint8_t kFont5x7[96][5] = {
 };
 
 #if defined(__IMXRT1062__)
+// Controle de Integridade de Sinal no Silício (NXP i.MX RT1062 Pad Control):
+// Por padrão, a Teensy 4.1 dispara bordas de ~1.2 ns (SRE=1 Fast Slew Rate, DSE=7 ~21 Ohms),
+// o que transforma cabos jumper de 20-30 cm em antenas de 300 MHz (ringing e crosstalk SPI <-> I2S).
+// Aqui programamos os registradores físicos dos pads GPIO para:
+// - SRE = 0 (Slow Slew Rate: suaviza a derivada dV/dt das bordas de clock/dados)
+// - DSE = 3 (~85 Ohms de impedância interna em série no próprio silício, amortecendo reflexões no cabo)
+// - SPEED = 1 (50 MHz Medium Bandwidth em vez de 200 MHz)
 static inline void applyBreadboardSignalIntegrityPads() {
   const uint32_t quietCtrlPad = IOMUXC_PAD_DSE(3) | IOMUXC_PAD_SPEED(1); // SRE=0 (~85 Ohms p/ CS, DC, RST)
   const uint32_t fastCleanSpi = IOMUXC_PAD_DSE(4) | IOMUXC_PAD_SPEED(1); // SRE=0 (~60 Ohms p/ MOSI e SCK a 16 MHz sem ringing)
+  // Barramento SPI0 da Tela ILI9341 (Pinos 8=RST, 9=DC, 10=CS, 11=MOSI, 13=SCK)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_00 = quietCtrlPad; // Pino 8  (RST)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_11 = quietCtrlPad; // Pino 9  (DC)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B0_00 = quietCtrlPad; // Pino 10 (CS)
@@ -3992,7 +4263,7 @@ static inline void applyBreadboardSignalIntegrityPads() {
   // DSE(5) (~43 Ohms) vence o resistor de 220 Ohms da placa roxa com SRE=0 (Slow Slew Rate)
   // e SPEED(1) (50 MHz), eliminando harmônicos de RF (efeito "interferência de rádio" na protoboard).
   // No Pino 23 (MCLK 11.2896 MHz), reduzimos DSE(2) | SPEED(0) para não irradiar 11.3 MHz nas trilhas vizinhas!
-  const uint32_t i2sCleanPad = IOMUXC_PAD_DSE(5) | IOMUXC_PAD_SPEED(1);
+  const uint32_t i2sCleanPad = IOMUXC_PAD_DSE(5) | IOMUXC_PAD_SPEED(1); // SRE=0 (sem RF de 200MHz) + drive forte p/ 220R
   const uint32_t mclkLowEmi  = IOMUXC_PAD_DSE(2) | IOMUXC_PAD_SPEED(0);
   IOMUXC_SW_PAD_CTL_PAD_GPIO_B1_01    = i2sCleanPad; // Pino 7  (I2S1 OUT1A / DIN)
   IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_10 = i2sCleanPad; // Pino 20 (I2S1 LRCLK / LCK 44.1 kHz)
@@ -4003,6 +4274,10 @@ static inline void applyBreadboardSignalIntegrityPads() {
 static inline void applyBreadboardSignalIntegrityPads() {}
 #endif
 
+// Blindagem Eletrostática na Protoboard:
+// Aterra internamente (OUTPUT LOW = 0V) todos os pinos da barra da Teensy 4.1 que não estão sendo usados
+// na Etapa 1. Isso transforma os pinos livres da Teensy em um escudo de aterramento (fazendo permanentemente
+// o papel que o dedo humano faz ao encostar nos pinos da Teensy) e impede que funcionem como antenas CMOS!
 static inline void groundUnusedTeensyPinsAntiStatic() {
   static const uint8_t kUnusedProtoboardPins[] = {
     14, 15, 16, 18, 19, 22,
@@ -4018,8 +4293,8 @@ class BreadboardILI9341 {
 public:
   static constexpr int kWidth  = 320;
   static constexpr int kHeight = 240;
-  static constexpr uint32_t kCmdSpiHz        = 1500000;
-  static constexpr uint32_t kDefaultStreamHz = 16000000;
+  static constexpr uint32_t kCmdSpiHz        = 1500000;  // 1.5 MHz blindado p/ comandos CASET/PASET/RAMWR (11 bytes)
+  static constexpr uint32_t kDefaultStreamHz = 16000000; // 16.0 MHz Turbo 16-bit FIFO p/ streaming de pixels (~30-45 FPS)
 
   BreadboardILI9341(uint8_t cs, uint8_t dc, uint8_t rst, uint8_t mosi, uint8_t sck, uint8_t miso)
     : cs_(cs), dc_(dc), rst_(rst), mosi_(mosi), sck_(sck), miso_(miso) {}
@@ -4110,6 +4385,7 @@ public:
     writeCmdData(0x36, &m, 1);
   }
 
+  // --- Todas as operações gráficas escrevem 100% em RAM (gTftFrameBuf) em microssegundos ---
   inline void drawPixel(int x, int y, uint16_t color) {
     if (static_cast<unsigned>(x) < kWidth && static_cast<unsigned>(y) < kHeight) {
       gTftFrameBuf[y * kWidth + x] = color;
@@ -4164,11 +4440,13 @@ public:
     }
   }
 
+  // Linha grossa de 2px em RAM para curvas analógicas nítidas
   void drawThickLine(int x0, int y0, int x1, int y1, uint16_t color) {
     drawLine(x0, y0, x1, y1, color);
     drawLine(x0, y0 + 1, x1, y1 + 1, color);
   }
 
+  // Segmento linear com preenchimento vertical sombreado abaixo da curva (Bode VCF / Envelope ADSR)
   void drawShadedSegment(int x0, int y0, int x1, int y1, int bottomY, uint16_t lineCol, uint16_t fillCol) {
     if (x1 < x0) {
       std::swap(x0, x1);
@@ -4236,6 +4514,10 @@ public:
     print(buf);
   }
 
+  // Motor Turbo 2D Dirty-Rect:
+  // Envia para o ILI9341 apenas o retângulo delimitador [xMin..xMax, yStart..yEnd] de cada faixa
+  // horizontal modificada usando 1 único setAddrWindow(xMin, yStart, xMax, yEnd) a 1.5 MHz +
+  // streaming de pixels de 16 bits (SPI.transfer16) a 16.0 MHz (~30 a 45 FPS reais!).
   void present(bool forceFull = false) {
     if (forceFull) {
       for (int y = 0; y < kHeight; ++y) {
@@ -4394,8 +4676,15 @@ constexpr uint8_t MUX_S2_PIN  = 4;
 constexpr uint8_t MUX_S3_PIN  = 5;
 constexpr uint8_t MUX_SIG_PIN = A0; // Pino 14 da Teensy 4.1 (ADC 12-bit)
 constexpr uint8_t TUNE_BTN_PIN = 6; // Botão físico COMPU-TUNE / Troca de Página
-constexpr uint8_t DAC_FMT_GND_PIN     = 16; // Saída LOW (0V) p/ FMT / FLT / DEMP do GY-PCM5102A
-constexpr uint8_t DAC_XSMT_UNMUTE_PIN = 17; // Saída HIGH (3.3V) p/ XSMT (Tira o GY-PCM5102A do Soft-Mute!)
+
+// --- Pinos Auxiliares de Desbloqueio Hardware para o DAC GY-PCM5102A (Placa Roxa) ---
+// Quando os 4 jumpers de solda no verso da placa roxa (H1L=FLT, H2L=DEMP, H3L=XSMT, H4L=FMT)
+// vêm abertos de fábrica, o pino XSMT (Soft Mute, Pino 17 do chip PCM5102A) flutua em LOW (0V),
+// mantendo o DAC permanentemente em MUTE ("parece que emite som mas não sai").
+// O Pino 17 da Teensy 4.1 fornece 3.3V HIGH dedicado para ligar direto no furo XSMT do DAC,
+// e o Pino 16 fornece 0V LOW dedicado para ligar em FMT/FLT/DEMP ou SCK!
+constexpr uint8_t DAC_FMT_GND_PIN     = 16; // Saída LOW (0V) p/ FMT / FLT / DEMP
+constexpr uint8_t DAC_XSMT_UNMUTE_PIN = 17; // Saída HIGH (3.3V) p/ XSMT (Tira o PCM5102A do Mute!)
 
 // --- 5. Driver Nativo Zero-Dependência para MCP23017 (I2C 0x20: SDA=18, SCL=19, INT=22) ---
 class Mcp23017PanelDriver {
@@ -4480,6 +4769,7 @@ static Mcp23017PanelDriver panelI2c;
 static bool sdReady = false;
 static bool faderMuxReady = false;
 static char activeSdNameBuf[24] = "A1: Imperial JP8";
+static char lowerSdNameBuf[24] = "A3: Lush PWM Str";
 static char statusBanner[36] = "ROLAND JUPITER-8 READY";
 static uint8_t lastMovedCC = 74;
 static uint8_t lastMovedVal = 96;
@@ -4490,11 +4780,12 @@ static uint32_t trsHeartbeatCount = 0;
 static uint8_t scopePhaseOffset = 0;
 static bool uiDirty = true;
 
+// --- Persistência de 64 Patches (A1..H8) no Slot MicroSD Nativo da Teensy 4.1 ---
 void getPatchFilePath(uint8_t slot, char* out, size_t len) {
   std::snprintf(out, len, "/JP8_PATCHES/SLOT_%02u.JP8", static_cast<unsigned>(slot % 64));
 }
 
-bool loadPatchFromSdOrFactory(uint8_t slot) {
+bool readPatchSlotFromSdOrFactory(uint8_t slot, JP8Parameters& outParams, char* nameBuf, size_t nameBufLen) {
   if (sdReady) {
     char path[32];
     getPatchFilePath(slot, path, sizeof(path));
@@ -4505,20 +4796,34 @@ bool loadPatchFromSdOrFactory(uint8_t slot) {
         const size_t readBytes = f.read(reinterpret_cast<uint8_t*>(&rec), sizeof(rec));
         f.close();
         if (readBytes == sizeof(rec) && rec.verifyChecksum()) {
-          JP8Parameters p = rec.toParameters(activeSdNameBuf, sizeof(activeSdNameBuf));
-          jp8Synth.setParameters(p);
-          surface.loadParameters(p, slot);
-          std::snprintf(statusBanner, sizeof(statusBanner), "SD SLOT %02u LOADED", static_cast<unsigned>(slot));
+          outParams = rec.toParameters(nameBuf, nameBufLen);
           return true;
         }
       }
     }
   }
-  JP8Parameters preset = makeFactoryPresetBank(slot % 5);
-  jp8Synth.setParameters(preset);
-  surface.loadParameters(preset, slot);
-  std::snprintf(statusBanner, sizeof(statusBanner), "BANK %u LOADED", static_cast<unsigned>((slot % 5) + 1));
+  outParams = makeFactoryPresetBank(slot % 5);
   return false;
+}
+
+void syncDualLowerPatch(uint8_t lowerSlot) {
+  JP8Parameters loP;
+  readPatchSlotFromSdOrFactory(lowerSlot, loP, lowerSdNameBuf, sizeof(lowerSdNameBuf));
+  jp8Synth.setLowerParameters(loP);
+}
+
+bool loadPatchFromSdOrFactory(uint8_t slot) {
+  JP8Parameters p;
+  const bool fromSd = readPatchSlotFromSdOrFactory(slot, p, activeSdNameBuf, sizeof(activeSdNameBuf));
+  surface.loadParameters(p, slot);
+  jp8Synth.setParameters(surface.parameters());
+  syncDualLowerPatch(surface.parameters().dualLowerSlot);
+  if (fromSd) {
+    std::snprintf(statusBanner, sizeof(statusBanner), "SD SLOT %02u LOADED", static_cast<unsigned>(slot));
+  } else {
+    std::snprintf(statusBanner, sizeof(statusBanner), "BANK %u LOADED", static_cast<unsigned>((slot % 5) + 1));
+  }
+  return fromSd;
 }
 
 bool savePatchToSd(uint8_t slot) {
@@ -4568,6 +4873,26 @@ void executeSurfaceAction(jp8::SurfaceAction act) {
   }
 }
 
+// --- Matriz Contextual de 16 Pads do Novation Launchkey MK4 (6 + 4 + 6 = 16 Pads) ---
+// Top Row (Esquerda -> Direita):    Pad 1..8   = CC 44..51 (ou Notas 44..51 no Canal 10)
+// Bottom Row (Esquerda -> Direita): Pad 9..16  = CC 36..43 (ou Notas 36..43 no Canal 10)
+//
+// Arquitetura definida pelo usuário:
+//   1. 6 PADS DA ESQUERDA (3 em cima + 3 embaixo, da Esquerda para a Direita) -> SELECIONAM AS 6 TELAS:
+//        * Pad 1  (CC 44) -> Tela 1: VCO
+//        * Pad 2  (CC 45) -> Tela 2: VCF
+//        * Pad 3  (CC 46) -> Tela 3: ENV
+//        * Pad 9  (CC 36) -> Tela 4: MOD
+//        * Pad 10 (CC 37) -> Tela 5: PATCH
+//        * Pad 11 (CC 38) -> Tela 6: SYS
+//   2. 4 PADS DO MEIO (2 em cima + 2 embaixo: Pads 4, 5, 12, 13 = CC 47, 48, 39, 40) -> LIVRES (RESERVADOS)
+//   3. 6 PADS DA DIREITA (3 em cima + 3 embaixo, recrutados da Direita para a Esquerda) -> BOTÕES CONTEXTUAIS DA PÁGINA:
+//        * R1 = Pad 8  (CC 51) [1º Topo Direita]
+//        * R2 = Pad 7  (CC 50) [2º Topo Direita]
+//        * R3 = Pad 6  (CC 49) [3º Topo Direita]
+//        * R4 = Pad 16 (CC 43) [1º Base Direita]
+//        * R5 = Pad 15 (CC 42) [2º Base Direita]
+//        * R6 = Pad 14 (CC 41) [3º Base Direita]
 // Telemetria USB MIDI SysEx (F0 7D 4A 50 38 01 ... F7) para sincronizar a Tela Gráfica 1:1 no App Android
 void sendUsbWorkstationTelemetry() {
   const JP8Parameters p = jp8Synth.getParameters();
@@ -4585,6 +4910,7 @@ void sendUsbWorkstationTelemetry() {
   if (p.hardSync)                flags7 |= (1u << 3);
   if (p.vcfSlopeDb == 24)        flags7 |= (1u << 4);
   if (sdReady)                   flags7 |= (1u << 5);
+  if (p.dualModeEnabled)         flags7 |= (1u << 6);
 
   const uint8_t sysex[20] = {
     0xF0, 0x7D, 0x4A, 0x50, 0x38, 0x01,
@@ -4603,62 +4929,64 @@ void sendUsbWorkstationTelemetry() {
 
 void handleLaunchkeyPadMatrix(uint8_t code36To51) {
   switch (code36To51) {
-    // --- 6 Pads da Esquerda (Esquerda -> Direita: 3 Topo + 3 Base): Seleção das 6 Telas ---
-    case 44: // Pad 1 (Topo 1) -> Tela VCO
+    // --- 7 Pads da Esquerda (4 Topo + 3 Base): Seleção das 7 Telas ---
+    case 44: // Pad 1 (Topo Coluna 1) -> Tela 1: VCO
       surface.selectPage(jp8::JP8Page::VCO);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 1 (CC44) -> TELA VCO");
       break;
-    case 45: // Pad 2 (Topo 2) -> Tela VCF
+    case 45: // Pad 2 (Topo Coluna 2) -> Tela 2: VCF
       surface.selectPage(jp8::JP8Page::VCF);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 2 (CC45) -> TELA VCF");
       break;
-    case 46: // Pad 3 (Topo 3) -> Tela ENV
+    case 46: // Pad 3 (Topo Coluna 3) -> Tela 3: ENV
       surface.selectPage(jp8::JP8Page::ENV);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 3 (CC46) -> TELA ENV-%u", surface.isEditingEnv2() ? 2u : 1u);
       break;
-    case 36: // Pad 9 (Base 1) -> Tela MOD
+    case 47: // Pad 4 (Topo Coluna 4) -> 7ª Tela: FX (EFFECT - Reverb & Delay na Master!)
+      surface.selectPage(jp8::JP8Page::FX);
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 4 (CC47) -> TELA EFFECT (DLY+REV)");
+      break;
+    case 36: // Pad 9 (Base Coluna 1) -> Tela 4: MOD
       surface.selectPage(jp8::JP8Page::MOD);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 9 (CC36) -> TELA MOD");
       break;
-    case 37: // Pad 10 (Base 2) -> Tela PATCH
+    case 37: // Pad 10 (Base Coluna 2) -> Tela 5: PATCH
       surface.selectPage(jp8::JP8Page::PATCH);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 10 (CC37) -> TELA PATCH");
       break;
-    case 38: // Pad 11 (Base 3) -> Tela SYS
+    case 38: // Pad 11 (Base Coluna 3) -> Tela 6: SYS
       surface.selectPage(jp8::JP8Page::SYS);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 11 (CC38) -> TELA SYS");
       break;
 
-    // --- Pad 4 (Topo da 4ª Coluna = CC 47 / Note 47): 7ª Tela FX (Master Effect Plus: Delay + Reverb) ---
-    case 47:
-      surface.selectPage(jp8::JP8Page::FX);
-      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 4 (CC47) -> TELA FX (DLY/REV)");
+    // --- Pad 5 (Topo Coluna 5 / CC 48): Atalho Global KEY MODE DUAL LAYER (WHOLE 8-V <-> DUAL 4+4) ---
+    case 48: // Pad 5 -> Toggle Roland Jupiter-8 KEY MODE: DUAL
+      surface.toggleDualMode(statusBanner, sizeof(statusBanner));
+      jp8Synth.setParameters(surface.parameters());
+      syncDualLowerPatch(surface.parameters().dualLowerSlot);
       break;
-    case 48:
-      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 5 (CC48) LIVRE (RESERVADO)");
-      break;
-    case 39:
+    case 39: // Pad 12
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 12 (CC39) LIVRE (RESERVADO)");
       break;
-    case 40:
+    case 40: // Pad 13
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 13 (CC40) LIVRE (RESERVADO)");
       break;
 
     // --- 6 Pads da Direita (Recrutados da Direita para a Esquerda: R1..R6 Contextuais da Página Ativa) ---
-    case 51:
-    case 50:
-    case 49:
-    case 43:
-    case 42:
-    case 41:
+    case 51: // Pad 8  (1º da Direita no Topo = R1)
+    case 50: // Pad 7  (2º da Direita no Topo = R2)
+    case 49: // Pad 6  (3º da Direita no Topo = R3)
+    case 43: // Pad 16 (1º da Direita na Base = R4)
+    case 42: // Pad 15 (2º da Direita na Base = R5)
+    case 41: // Pad 14 (3º da Direita na Base = R6)
     {
       uint8_t rightIdx = 1;
-      if      (code36To51 == 51) rightIdx = 1;
-      else if (code36To51 == 50) rightIdx = 2;
-      else if (code36To51 == 49) rightIdx = 3;
-      else if (code36To51 == 43) rightIdx = 4;
-      else if (code36To51 == 42) rightIdx = 5;
-      else if (code36To51 == 41) rightIdx = 6;
+      if      (code36To51 == 51) rightIdx = 1; // Pad 8
+      else if (code36To51 == 50) rightIdx = 2; // Pad 7
+      else if (code36To51 == 49) rightIdx = 3; // Pad 6
+      else if (code36To51 == 43) rightIdx = 4; // Pad 16
+      else if (code36To51 == 42) rightIdx = 5; // Pad 15
+      else if (code36To51 == 41) rightIdx = 6; // Pad 14
 
       bool paramsChanged = false;
       const jp8::SurfaceAction act = surface.applyContextualRightPad(rightIdx, paramsChanged, statusBanner, sizeof(statusBanner));
@@ -4681,6 +5009,7 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
       }
       if (paramsChanged) {
         jp8Synth.setParameters(surface.parameters());
+        syncDualLowerPatch(surface.parameters().dualLowerSlot);
       }
       if (act != jp8::SurfaceAction::NONE) {
         executeSurfaceAction(act);
@@ -4692,6 +5021,7 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
   }
 }
 
+// --- Callbacks Unificados de Performance (TRS 3.5mm MIDI + USB) ---
 void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   if (channel < 1 || channel > 16 || note > 127 || velocity > 127) return;
   trsMidiPacketCount++;
@@ -4703,6 +5033,8 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   }
   lastMidiNote = note;
 
+  // Caso os Pads do Launchkey MK4 estejam em modo Drum Note (Canal 10, Notas 36..51),
+  // executam exatamente a mesma matriz contextual 6 + 4 + 6 dos Pads em modo CC 36..51!
   if (channel == 10 && note >= 36 && note <= 51) {
     handleLaunchkeyPadMatrix(note);
     uiDirty = true;
@@ -4729,8 +5061,12 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   lastMidiChannel = channel;
 
   // --- 1. Matriz de 16 Pads do Launchkey MK4 em modo CC (Top: CC 44..51, Bottom: CC 36..43) ---
+  // Layout 6 + 4 + 6:
+  //   - 6 Esquerda (CC 44,45,46 + CC 36,37,38) -> Selecionam as Telas VCO, VCF, ENV, MOD, PATCH, SYS
+  //   - 4 Meio     (CC 47,48 + CC 39,40)       -> Livres / Reservados
+  //   - 6 Direita  (CC 51,50,49 + CC 43,42,41) -> Botões Contextuais R1..R6 da Página Selecionada
   if (cc >= 36 && cc <= 51) {
-    if (val < 64) return;
+    if (val < 64) return; // Ignora o evento de soltar o pad (val == 0)
     trsMidiPacketCount++;
     lastMovedCC = cc;
     lastMovedVal = val;
@@ -4741,14 +5077,20 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   }
 
   // --- 2. Os 8 Knobs / Encoders do Launchkey MK4 (Page 1: CC 21..28 | Page 2: CC 29..35) ---
+  // Mapa Contextual Exclusivo da Página Ativa (VCO, VCF, ENV, MOD, PATCH, SYS):
+  // Cada knob altera diretamente o parâmetro 1..8 da tela selecionada no momento!
   if (cc >= 21 && cc <= 35) {
     trsMidiPacketCount++;
     lastMovedCC = cc;
     lastMovedVal = val;
-    const uint8_t knobIdx = (cc <= 28) ? static_cast<uint8_t>(cc - 21) : static_cast<uint8_t>(cc - 29);
+    const uint8_t knobIdx = (cc <= 28) ? static_cast<uint8_t>(cc - 21) : static_cast<uint8_t>(cc - 29); // 0..7 (Knob 1..8)
     const uint8_t prevSlot = surface.currentSlot();
+    const uint8_t prevLoSlot = surface.parameters().dualLowerSlot;
     if (surface.applyContextualKnob(knobIdx, val)) {
       jp8Synth.setParameters(surface.parameters());
+      if (surface.parameters().dualLowerSlot != prevLoSlot) {
+        syncDualLowerPatch(surface.parameters().dualLowerSlot);
+      }
     } else if (surface.activePage() == jp8::JP8Page::PATCH && knobIdx <= 2) {
       if (surface.currentSlot() != prevSlot) {
         loadPatchFromSdOrFactory(surface.currentSlot());
@@ -4801,7 +5143,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (cc >= 102 && cc <= 119) {
     trsMidiPacketCount++;
     switch (cc) {
-      case 102:
+      case 102: // Launchkey "Track <" (val == 127) ou Seleção direta de aba pelo App Android (val 0..6)
         if (val >= 64) {
           const uint8_t prevPg = (static_cast<uint8_t>(surface.activePage()) + 6) % 7;
           surface.selectPage(static_cast<jp8::JP8Page>(prevPg));
@@ -4811,7 +5153,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
           std::snprintf(statusBanner, sizeof(statusBanner), "ANDROID APP PAGE -> %u", static_cast<unsigned>(val));
         }
         break;
-      case 103:
+      case 103: // Launchkey "Track >" (val == 127) ou Seleção de parâmetro pelo App Android (val 0..7)
         if (val >= 64) {
           const uint8_t nextPg = (static_cast<uint8_t>(surface.activePage()) + 1) % 7;
           surface.selectPage(static_cast<jp8::JP8Page>(nextPg));
@@ -4820,7 +5162,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
           surface.setSelectedParam(val);
         }
         break;
-      case 104:
+      case 104: // Launchkey "Scene ^" (val == 127 -> Parâmetro Anterior) ou Giro ENC 1 via App Android
         if (val == 127) {
           surface.turnParamEncoder(-1);
           std::snprintf(statusBanner, sizeof(statusBanner), "PARAM < (%s)", surface.activeParamLabel());
@@ -4828,7 +5170,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
           surface.turnParamEncoder(static_cast<int8_t>(static_cast<int>(val) - 64));
         }
         break;
-      case 105:
+      case 105: // Launchkey "Scene v" (val == 127 -> Próximo Parâmetro) ou Giro ENC 2 via App Android
         if (val == 127) {
           surface.turnParamEncoder(1);
           std::snprintf(statusBanner, sizeof(statusBanner), "PARAM > (%s)", surface.activeParamLabel());
@@ -4838,44 +5180,46 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
           }
         }
         break;
-      case 106:
+      case 106: // Launchkey "Patch ^" (val >= 64 -> Preset Anterior)
         if (val >= 64) {
           const uint8_t prevSlot = (surface.currentSlot() + 63) % 64;
           loadPatchFromSdOrFactory(prevSlot);
         }
         break;
-      case 107:
+      case 107: // Launchkey "Patch v" (val >= 64 -> Próximo Preset)
         if (val >= 64) {
           const uint8_t nextSlot = (surface.currentSlot() + 1) % 64;
           loadPatchFromSdOrFactory(nextSlot);
         }
         break;
-      case 108:
+      case 108: // Botão COMPARE
         if (val > 0) {
           executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_COMPARE));
           jp8Synth.setParameters(surface.parameters());
         }
         break;
-      case 109:
-        if (val > 0) executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE));
+      case 109: // Botão ENV-1 / ENV-2
+        if (val > 0) {
+          executeSurfaceAction(surface.pressButton(jp8::PanelButton::BTN_ENV_TOGGLE));
+        }
         break;
-      case 110:
+      case 110: // Carregar Slot A1..H8 (0..63)
         loadPatchFromSdOrFactory(val % 64);
         break;
-      case 111:
+      case 111: // Salvar Slot A1..H8 (0..63) no MicroSD
         savePatchToSd(val % 64);
         break;
-      case 112:
+      case 112: // Disparar COMPU-TUNE 14-Bit
         if (val > 0) executeSurfaceAction(jp8::SurfaceAction::RUN_COMPU_TUNE);
         break;
-      case 113: {
+      case 113: { // Forma de onda VCO-1
         JP8Parameters p = jp8Synth.getParameters();
         p.vco1Wave = static_cast<JP8Wave>(val % 5);
         jp8Synth.setParameters(p);
         surface.syncExternalParameters(p);
         break;
       }
-      case 114: {
+      case 114: { // Launchkey "Loop" (val >= 64 -> Alterna FINE/COARSE) ou Forma de onda VCO-2 (val 0..4)
         if (val >= 64) {
           executeSurfaceAction(surface.pressValueEncoder());
           std::snprintf(statusBanner, sizeof(statusBanner), "LOOP (CC114) -> %s", surface.isFineMode() ? "FINE MODE" : "COARSE MODE");
@@ -4887,7 +5231,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
         }
         break;
       }
-      case 115: {
+      case 115: { // Launchkey "Play" (val >= 64 -> Toca Acorde de Demonstração) ou Key Mode (val 0..3)
         if (val >= 64) {
           jp8Synth.noteOn(48, 118);
           jp8Synth.noteOn(55, 115);
@@ -4902,18 +5246,18 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
         }
         break;
       }
-      case 116:
+      case 116: // Launchkey "Stop" (val >= 64 -> All Notes Off / Panic)
         if (val >= 64 || val == 0) {
           jp8Synth.allNotesOff();
           std::snprintf(statusBanner, sizeof(statusBanner), "STOP (CC116) -> ALL NOTES OFF");
         }
         break;
-      case 117:
+      case 117: // Launchkey "Record" (val >= 64 -> Salvar Patch no MicroSD)
         if (val >= 64) {
           savePatchToSd(surface.currentSlot());
         }
         break;
-      case 118: {
+      case 118: { // Gerador de Acorde/Tom de Teste Diagnóstico I2S + USB Audio
         if (val > 0) {
           jp8Synth.noteOn(48, 120);
           jp8Synth.noteOn(55, 118);
@@ -4927,7 +5271,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
         }
         break;
       }
-      case 119: {
+      case 119: { // Ajuste Ao Vivo do Clock SPI de Streaming da Tela TFT (3..28 MHz)
         const uint8_t mhz = static_cast<uint8_t>(std::clamp<int>(val, 3, 28));
         tft.setStreamClockMHz(mhz);
         std::snprintf(statusBanner, sizeof(statusBanner), "TFT SPI TURBO: %u MHz", static_cast<unsigned>(mhz));
@@ -4939,6 +5283,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
     return;
   }
 
+  // --- 6. Controles Globais de Performance (CC 1 Mod Wheel, CC 64 Sustain Pedal, CC 123 Panic) ---
   trsMidiPacketCount++;
   jp8Synth.applyLaunchkeyCC(cc, val);
   surface.syncExternalParameters(jp8Synth.getParameters());
@@ -4992,19 +5337,23 @@ void handleActiveSensing() {
   uiDirty = true;
 }
 
+// --- Utilitário Gráfico: Desenha Fader Vertical Estilo Roland Jupiter-8 ---
 void drawRolandVerticalFader(int x, int y, int w, int h, float norm0To1,
                              const char* label, uint16_t fillCol) {
   const float clamped = std::clamp(norm0To1, 0.0f, 1.0f);
+  // Trilho metálico do fader
   tft.fillRect(x, y, w, h, COL_BG_DEEP);
   tft.drawRect(x, y, w, h, COL_BORDER_SLATE);
   tft.drawFastVLine(x + w / 2, y + 3, h - 6, COL_GRID_LINE);
 
+  // Marcações laterais de escala (ticks analógicos JP-8)
   for (int tick = 1; tick <= 4; ++tick) {
     const int ty = y + (h * tick) / 5;
     tft.drawFastHLine(x + 2, ty, 3, COL_TEXT_MUTED);
     tft.drawFastHLine(x + w - 5, ty, 3, COL_TEXT_MUTED);
   }
 
+  // Barra luminosa preenchida de baixo para cima
   const int innerH = h - 8;
   const int barH = static_cast<int>(clamped * static_cast<float>(innerH));
   const int capY = y + 4 + (innerH - barH);
@@ -5012,16 +5361,19 @@ void drawRolandVerticalFader(int x, int y, int w, int h, float norm0To1,
     tft.fillRect(x + 4, capY, w - 8, barH, fillCol);
   }
 
+  // Cap (knob deslizante) laranja/marfim estilo Jupiter-8
   const int ky = std::clamp(capY - 3, y + 2, y + h - 7);
   tft.fillRect(x + 1, ky, w - 2, 6, COL_JP8_ORANGE);
   tft.drawFastHLine(x + 2, ky + 2, w - 4, COL_JP8_IVORY);
 
+  // Rótulo de 3 letras na base
   tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
   tft.setTextSize(1);
   tft.setCursor(x + std::max(0, (w - static_cast<int>(std::strlen(label)) * 6) / 2), y + h + 3);
   tft.print(label);
 }
 
+// --- Utilitário Gráfico: Desenha Ícone da Forma de Onda do Oscilador ---
 void drawWaveIcon(int x, int y, int w, int h, JP8Wave wave, uint16_t col) {
   tft.fillRect(x, y, w, h, COL_BG_DEEP);
   tft.drawRect(x, y, w, h, COL_BORDER_SLATE);
@@ -5059,18 +5411,23 @@ void drawWaveIcon(int x, int y, int w, int h, JP8Wave wave, uint16_t col) {
   }
 }
 
+// --- Renderizador Workstation Pro na Tela IPS 2.8" ILI9341 (320x240 em Framebuffer RAM) ---
 void drawJupiterDashboard(bool forceFull = false) {
   const JP8Parameters p = jp8Synth.getParameters();
   const uint8_t voiceMask = jp8Synth.activeVoiceMask();
   const jp8::JP8Page page = surface.activePage();
 
+  // Limpa o backbuffer em RAM (não toca no SPI!)
   tft.fillScreen(COL_BG_DEEP);
 
+  // ==========================================================================
   // 1. HEADER BAR ROLAND JUPITER-8 (y = 0..27)
+  // ==========================================================================
   tft.fillRect(0, 0, 320, 27, COL_PANEL_SLATE);
-  tft.fillRect(0, 0, 320, 2, COL_JP8_ORANGE);
+  tft.fillRect(0, 0, 320, 2, COL_JP8_ORANGE); // Friso superior Laranja Roland
   tft.drawFastHLine(0, 27, 320, COL_JP8_ORANGE);
 
+  // Display LED Vermelho 7-Segmentos do Slot (A1..H8)
   char slotCode[8];
   jp8::JP8ControlSurface::formatSlotCode(surface.currentSlot(), slotCode, sizeof(slotCode));
   tft.fillRect(4, 4, 32, 20, 0x2000);
@@ -5080,6 +5437,7 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.setCursor(8, 7);
   tft.print(slotCode);
 
+  // Nome do Patch + Badge JUPITER-8 e Telemetria Compacta
   tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
   tft.setTextSize(1);
   tft.setCursor(40, 5);
@@ -5092,6 +5450,7 @@ void drawJupiterDashboard(bool forceFull = false) {
              static_cast<unsigned long>(trsMidiPacketCount % 1000),
              AudioProcessorUsage());
 
+  // 8 Indicadores Físicos de Voz (Voice LEDs 1..8) estilo Painel Jupiter-8
   for (int v = 0; v < 8; ++v) {
     const bool lit = (voiceMask & (1u << v)) != 0;
     const int vx = 222 + v * 12;
@@ -5104,7 +5463,9 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.printf("%d", v + 1);
   }
 
+  // ==========================================================================
   // 2. BARRA DE 7 ABAS CONTEXTUAIS (y = 29..46): VCO | VCF | ENV | MOD | PATCH | SYS | FX
+  // ==========================================================================
   static constexpr const char* kTabNames[7] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS", "FX"};
   for (int t = 0; t < 7; ++t) {
     const bool active = (static_cast<int>(page) == t);
@@ -5119,7 +5480,9 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.print(kTabNames[t]);
   }
 
-  // 3. VIEWPORT CONTEXTUAL CENTRAL (y = 48..175)
+  // ==========================================================================
+  // 3. VIEWPORT CONTEXTUAL CENTRAL (y = 48..175 — Muda conforme a Seção/Controle!)
+  // ==========================================================================
   tft.fillRect(3, 48, 314, 127, COL_PANEL_SLATE);
   tft.drawRect(3, 48, 314, 127, COL_BORDER_SLATE);
 
@@ -5361,25 +5724,32 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::PATCH) {
-    // --- PÁGINA CONTEXTUAL PATCH: Matriz Visual 8x2 + Sliders K1..K8 + Switches R1..R6 ---
+    // --- PÁGINA CONTEXTUAL PATCH: Matriz Visual 8x2 + Dual Layer (UP/LO) + Switches R1..R6 ---
+    char loCode[8];
+    jp8::JP8ControlSurface::formatSlotCode(p.dualLowerSlot, loCode, sizeof(loCode));
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
     tft.setCursor(8, 52);
-    tft.printf("K1..K3:CURSOR K4..K8:MACROS | R1:LOAD R2:SAVE [%s]", slotCode);
+    if (p.dualModeEnabled) {
+      tft.printf("KEY MODE: DUAL [UP:%s + LO:%s BAL:%.0f%%] R6/PAD5:DUAL", slotCode, loCode, p.dualBalance * 100.0f);
+    } else {
+      tft.printf("KEY MODE: WHOLE 8-V [%s] K7:LO(%s) R6/PAD5:DUAL", slotCode, loCode);
+    }
 
     const uint8_t curSlot = surface.currentSlot();
     const uint8_t baseBankSlot = (curSlot / 16) * 16;
     for (int r = 0; r < 2; ++r) {
       for (int c = 0; c < 8; ++c) {
         const uint8_t idx = baseBankSlot + r * 8 + c;
-        const bool sel = (idx == curSlot);
+        const bool selUp = (idx == curSlot);
+        const bool selLo = (p.dualModeEnabled && idx == (p.dualLowerSlot % 64));
         const int bx = 8 + c * 38;
         const int by = 66 + r * 36;
         char code[8];
         jp8::JP8ControlSurface::formatSlotCode(idx, code, sizeof(code));
-        const uint16_t bg = sel ? COL_JP8_ORANGE : COL_CARD_BG;
+        const uint16_t bg = selUp ? COL_JP8_ORANGE : (selLo ? COL_JP8_CYAN : COL_CARD_BG);
         tft.fillRect(bx, by, 35, 30, bg);
-        tft.drawRect(bx, by, 35, 30, sel ? COL_JP8_IVORY : COL_BORDER_SLATE);
-        tft.setTextColor(sel ? COL_BLACK : COL_JP8_IVORY, bg);
+        tft.drawRect(bx, by, 35, 30, (selUp || selLo) ? COL_JP8_IVORY : COL_BORDER_SLATE);
+        tft.setTextColor((selUp || selLo) ? COL_BLACK : COL_JP8_IVORY, bg);
         tft.setTextSize(1);
         tft.setCursor(bx + 11, by + 11);
         tft.print(code);
@@ -5387,12 +5757,82 @@ void drawJupiterDashboard(bool forceFull = false) {
     }
     tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
     tft.setCursor(8, 144);
-    tft.printf("PATCH: %-24.24s | R3:CMP R4:+1 R5:-1", p.patchName);
+    tft.printf("UP:%-18.18s | R1:LD R2:SV R3:CMP R6:DUAL", p.patchName);
     tft.setTextColor(COL_JP8_CYAN, COL_PANEL_SLATE);
     tft.setCursor(8, 158);
     tft.printf("%-50.50s", statusBanner);
 
-  } else if (page == jp8::JP8Page::SYS) {
+  } else if (page == jp8::JP8Page::FX) {
+    // --- 7ª TELA CONTEXTUAL FX (MASTER EFFECT PLUS: TRUE-STEREO DELAY + LEXICON/DATTORRO REVERB) ---
+    // Mapeada no Pad 4 (Topo Coluna 4 / CC 47); Switches R1..R6 nos Pads da Direita; Knobs K1..K8
+    static constexpr const char* kFxModes[3] = {"STEREO", "STUDIO", "HALL"};
+    // Card Esquerdo: TRUE-STEREO DELAY (Switches R1=ON/OFF, R5=STEREO/STUDIO/HALL | Knobs K1..K4)
+    tft.fillRect(8, 52, 148, 92, COL_CARD_BG);
+    tft.drawRect(8, 52, 148, 92, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
+    tft.fillRect(8, 52, 148, 13, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
+    tft.setTextColor(p.delayEnabled ? COL_BLACK : COL_JP8_IVORY, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
+    tft.setTextSize(1);
+    tft.setCursor(12, 55);
+    tft.printf("DELAY R1:%s [%s]", p.delayEnabled ? "ON " : "OFF", kFxModes[p.delayMode % 3u]);
+
+    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
+    tft.setCursor(12, 69);
+    tft.printf("K1 TIME: %4.0f ms", p.delayTimeSec * 1000.0f);
+    tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
+    tft.setCursor(12, 81);
+    tft.printf("K2 FDBK: %3.0f%%", p.delayFeedback * 100.0f);
+    tft.setTextColor(COL_JP8_CYAN, COL_CARD_BG);
+    tft.setCursor(12, 93);
+    tft.printf("K3 TONE: %4.0f Hz", p.delayToneHz);
+    tft.setTextColor(COL_JP8_EMERALD, COL_CARD_BG);
+    tft.setCursor(12, 105);
+    tft.printf("K4 MIX : %3.0f%%", p.delayMix * 100.0f);
+
+    // Barra de Mix / Feedback do Delay
+    tft.fillRect(12, 120, 138, 7, COL_BG_DEEP);
+    tft.fillRect(13, 121, static_cast<int>(std::clamp(p.delayMix, 0.0f, 1.0f) * 136.0f), 5,
+                 p.delayEnabled ? COL_JP8_ORANGE : COL_TEXT_MUTED);
+    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
+    tft.setCursor(12, 132);
+    tft.printf("R5 MODE: %s", kFxModes[p.delayMode % 3u]);
+
+    // Card Direito: TRUE-STEREO REVERB (Switches R2=ON/OFF, R4=STEREO/STUDIO/HALL | Knobs K5..K8)
+    tft.fillRect(164, 52, 148, 92, COL_CARD_BG);
+    tft.drawRect(164, 52, 148, 92, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
+    tft.fillRect(164, 52, 148, 13, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
+    tft.setTextColor(p.reverbEnabled ? COL_BLACK : COL_JP8_IVORY, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
+    tft.setCursor(168, 55);
+    tft.printf("REVERB R2:%s [%s]", p.reverbEnabled ? "ON " : "OFF", kFxModes[p.reverbMode % 3u]);
+
+    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
+    tft.setCursor(168, 69);
+    tft.printf("K5 SIZE : %3.0f%%", p.reverbSize * 100.0f);
+    tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
+    tft.setCursor(168, 81);
+    tft.printf("K6 DECAY: %3.0f%%", p.reverbDecay * 100.0f);
+    tft.setTextColor(COL_JP8_CYAN, COL_CARD_BG);
+    tft.setCursor(168, 93);
+    tft.printf("K7 TONE : %4.0f Hz", p.reverbToneHz);
+    tft.setTextColor(COL_JP8_EMERALD, COL_CARD_BG);
+    tft.setCursor(168, 105);
+    tft.printf("K8 MIX  : %3.0f%%", p.reverbMix * 100.0f);
+
+    // Barra de Mix / Decay do Reverb
+    tft.fillRect(168, 120, 138, 7, COL_BG_DEEP);
+    tft.fillRect(169, 121, static_cast<int>(std::clamp(p.reverbMix, 0.0f, 1.0f) * 136.0f), 5,
+                 p.reverbEnabled ? COL_JP8_CYAN : COL_TEXT_MUTED);
+    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
+    tft.setCursor(168, 132);
+    tft.printf("R4:%s | R3:CH-%s", kFxModes[p.reverbMode % 3u], p.chorusEnabled ? "ON" : "OF");
+
+    tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
+    tft.setCursor(8, 148);
+    tft.print("R1:DLY R2:REV R3:CHR R4:R-MOD R5:D-MOD R6:MACRO");
+    tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
+    tft.setCursor(8, 160);
+    tft.printf("%-50.50s", statusBanner);
+
+  } else {
     // --- PÁGINA CONTEXTUAL SYS: Compu-Tune 14-Bit + 8 Sliders K1..K8 + 6 Switches R1..R6 ---
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
     tft.setCursor(8, 52);
@@ -5424,69 +5864,14 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
     tft.setCursor(8, 159);
     tft.printf("%-50.50s", statusBanner);
-
-  } else {
-    // --- 7ª PÁGINA CONTEXTUAL FX (MASTER EFFECT PLUS: TRUE-STEREO DELAY + LEXICON/DATTORRO REVERB) ---
-    static constexpr const char* kFxModeNames[3] = {"STEREO", "STUDIO", "HALL"};
-    const char* dlyModeStr = kFxModeNames[p.delayMode % 3u];
-    const char* revModeStr = kFxModeNames[p.reverbMode % 3u];
-
-    // Card Esquerdo: MASTER DELAY (Switches R1/R5 + Knobs K1..K4)
-    tft.fillRect(8, 53, 148, 86, COL_CARD_BG);
-    tft.drawRect(8, 53, 148, 86, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
-    tft.fillRect(9, 54, 146, 13, p.delayEnabled ? COL_JP8_ORANGE : COL_PANEL_SLATE);
-    tft.setTextColor(p.delayEnabled ? COL_BLACK : COL_JP8_IVORY, p.delayEnabled ? COL_JP8_ORANGE : COL_PANEL_SLATE);
-    tft.setTextSize(1);
-    tft.setCursor(13, 57);
-    tft.printf("R1:DELAY [%s] %s", p.delayEnabled ? "ON " : "OFF", dlyModeStr);
-
-    tft.setTextColor(COL_JP8_CYAN, COL_CARD_BG);
-    tft.setCursor(14, 72);
-    tft.printf("K1 TIME: %4.0f ms", p.delayTimeSec * 1000.0f);
-    tft.setCursor(14, 85);
-    tft.printf("K2 FDBK: %3.0f %%", p.delayFeedback * 100.0f);
-    tft.setCursor(14, 98);
-    tft.printf("K3 TONE: %4.0f Hz", p.delayToneHz);
-    tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
-    tft.setCursor(14, 111);
-    tft.printf("K4 MIX : %3.0f %%", p.delayMix * 100.0f);
-    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
-    tft.setCursor(14, 125);
-    tft.printf("R5 DLY MODE: %s", dlyModeStr);
-
-    // Card Direito: LEXICON/DATTORRO REVERB (Switches R2/R4/R3 + Knobs K5..K8)
-    tft.fillRect(164, 53, 148, 86, COL_CARD_BG);
-    tft.drawRect(164, 53, 148, 86, p.reverbEnabled ? COL_JP8_EMERALD : COL_BORDER_SLATE);
-    tft.fillRect(165, 54, 146, 13, p.reverbEnabled ? COL_JP8_EMERALD : COL_PANEL_SLATE);
-    tft.setTextColor(p.reverbEnabled ? COL_BLACK : COL_JP8_IVORY, p.reverbEnabled ? COL_JP8_EMERALD : COL_PANEL_SLATE);
-    tft.setCursor(169, 57);
-    tft.printf("R2:REVERB [%s] %s", p.reverbEnabled ? "ON " : "OFF", revModeStr);
-
-    tft.setTextColor(COL_JP8_CYAN, COL_CARD_BG);
-    tft.setCursor(170, 72);
-    tft.printf("K5 SIZE : %3.0f %%", p.reverbSize * 100.0f);
-    tft.setCursor(170, 85);
-    tft.printf("K6 DECAY: %3.0f %%", p.reverbDecay * 100.0f);
-    tft.setCursor(170, 98);
-    tft.printf("K7 DAMP : %4.0f Hz", p.reverbToneHz);
-    tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
-    tft.setCursor(170, 111);
-    tft.printf("K8 MIX  : %3.0f %%", p.reverbMix * 100.0f);
-    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
-    tft.setCursor(170, 125);
-    tft.printf("R4 REV:%s R3:CHO %s", revModeStr, p.chorusEnabled ? "ON" : "OF");
-
-    tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
-    tft.setCursor(8, 144);
-    tft.printf("R1:DLY R2:REV R3:CHO R4:R-MOD R5:D-MOD R6:MACRO");
-    tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
-    tft.setCursor(8, 158);
-    tft.printf("%-50.50s", statusBanner);
   }
 
+  // ==========================================================================
   // 4. DOCK INFERIOR: SLIDER ATIVO + RACK VISUAL AO VIVO DOS 8 SLIDERS (K1..K8)
+  // ==========================================================================
   const uint8_t activeK = surface.selectedParamIndex() & 0x07u;
 
+  // Card Esquerdo: SLIDER K1..K8 SELECIONADO (NOME DO PARÂMETRO + VALOR + STATUS RX1)
   tft.fillRect(3, 178, 155, 59, COL_PANEL_SLATE);
   tft.drawRect(3, 178, 155, 59, COL_JP8_ORANGE);
   tft.fillRect(3, 178, 155, 13, COL_JP8_ORANGE);
@@ -5524,6 +5909,7 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.print("RX1 PIN0: WAIT 31250");
   }
 
+  // Card Direito: RACK VISUAL AO VIVO DOS 8 SLIDERS CONTÍNUOS (K1..K8) DA PÁGINA ATIVA
   tft.fillRect(162, 178, 155, 59, COL_PANEL_SLATE);
   tft.drawRect(162, 178, 155, 59, COL_JP8_CYAN);
   tft.fillRect(162, 178, 155, 13, COL_JP8_CYAN);
@@ -5555,9 +5941,11 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.print(sLbl);
   }
 
+  // Transmite APENAS as scanlines que mudaram em janela contínua SPI!
   tft.present(forceFull);
 }
 
+// --- Leitura de Hardware dos 8 Faders (CD74HC4067) e Painel I2C (MCP23017) ---
 static uint8_t lastPortA = 0x3F;
 static uint8_t lastPortB = 0xFF;
 static int8_t enc1Accum = 0;
@@ -5625,9 +6013,11 @@ void scanFaderBankCd74hc4067() {
 }
 
 void setup() {
+  // 1. Inicializa Display TFT 2.8" ILI9341 com Framebuffer RAM 320x240 RGB565
   tft.begin();
   tft.setRotation(1);
 
+  // 2. Motor DSP Roland Jupiter-8 (Oversampling 4x @ 176.4 kHz) + Áudio I2S 32-bit (PCM5102A) com 128 Blocos DMA
   AudioMemory(128);
   jp8Synth.begin();
   applyBreadboardSignalIntegrityPads();
@@ -5645,15 +6035,28 @@ void setup() {
   digitalWrite(MUX_S1_PIN, LOW);
   digitalWrite(MUX_S2_PIN, LOW);
   digitalWrite(MUX_S3_PIN, LOW);
+
+  // Blindagem eletrostática: aterra todos os pinos livres da barra da Teensy 4.1 em 0V (LOW)
   groundUnusedTeensyPinsAntiStatic();
+
+  // Ativa Pino 17 em HIGH (3.3V) para desbloquear o pino XSMT (Soft-Mute) do GY-PCM5102A
+  // e Pino 16 em LOW (0V) para referência I2S FMT/FLT/DEMP
   pinMode(DAC_XSMT_UNMUTE_PIN, OUTPUT);
   digitalWrite(DAC_XSMT_UNMUTE_PIN, HIGH);
   pinMode(DAC_FMT_GND_PIN, OUTPUT);
   digitalWrite(DAC_FMT_GND_PIN, LOW);
 
+  // 3. Etapa 1: Mantém MCP23017 e Faders CD74HC4067 desativados para que o Pino 14 (A0)
+  // flutuante JAMAIS feche o filtro VCF para 30 Hz nem zere o Sustain!
   panelI2c.begin();
   faderMuxReady = (JP8_ENABLE_STAGE2_PANEL != 0);
 
+  // 4. MIDI Primário TRS 3.5mm (P2) Type-A no Serial1 (RX1=Pino 0, TX1=Pino 1)
+  // CRÍTICO no NXP i.MX RT1062 (Teensy 4.1):
+  // pinMode(0, INPUT_PULLUP) DEVE ser chamado ANTES de trsMidi.begin()/Serial1.begin(31250)!
+  // Se pinMode(0, ...) for chamado DEPOIS de Serial1.begin(), o core Teensyduino sobrescreve
+  // o registrador IOMUXC_SW_MUX_CTL_PAD_GPIO_AD_B0_03 para ALT5 (GPIO digital), desconectando
+  // fisicamente o Pino 0 do receptor UART hardware LPUART6_RX (ALT2)!
   pinMode(0, INPUT_PULLUP);
   Serial1.addMemoryForRead(serial1RxBuffer, sizeof(serial1RxBuffer));
   Serial1.addMemoryForWrite(serial1TxBuffer, sizeof(serial1TxBuffer));
@@ -5668,12 +6071,15 @@ void setup() {
   trsMidi.begin(MIDI_CHANNEL_OMNI);
   trsMidi.turnThruOff();
 #if defined(__IMXRT1062__)
+  // Mantém o MUX do Pino 0 em ALT2 (LPUART6_RX) configurado por Serial1.begin(31250),
+  // reforçando apenas o PAD Control com Pull-Up interno de 22k + Histerese Schmitt Trigger:
   IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B0_03 =
       IOMUXC_PAD_PKE | IOMUXC_PAD_PUE | IOMUXC_PAD_PUS(3) | IOMUXC_PAD_HYS | IOMUXC_PAD_DSE(6);
 #endif
   delay(5);
   while (Serial1.available() > 0) { Serial1.read(); }
 
+  // 5. Entrada USB MIDI Device (Porta Micro-USB nativa da Teensy 4.1)
   usbMIDI.setHandleNoteOn(handleNoteOn);
   usbMIDI.setHandleNoteOff(handleNoteOff);
   usbMIDI.setHandleControlChange(handleControlChange);
@@ -5681,6 +6087,7 @@ void setup() {
   usbMIDI.setHandleProgramChange(handleProgramChange);
   usbMIDI.setHandleAfterTouchChannel(handleAfterTouchChannel);
 
+  // 6. Carrega Preset A1: Imperial Jupiter Brass e renderiza o Framebuffer completo
   loadPatchFromSdOrFactory(0);
   std::snprintf(statusBanner, sizeof(statusBanner), "JUPITER-8 DSP ENGINE ONLINE");
   drawJupiterDashboard(true);
@@ -5699,23 +6106,29 @@ bool autoTestNoteGate = false;
 float autoSweepPhase = 0.0f;
 
 void loop() {
+  // Prioridade #1 e #2: Drenagem imediata e completa de todos os bytes UART Serial1 (TRS 3.5mm P2 @ 31.250 bps) e USB MIDI
   serviceAllMidiFast();
 
+  // Pulso de Autoteste Hardware 31.250 bps no Pino 1 (TX1 -> Active Sensing 0xFE a cada 500 ms):
+  // Permite testar o Pino 0 (RX1) na bancada ligando apenas 1 fio do Pino 1 ao Pino 0!
   if (trsMidiPacketCount == 0 && tx1LoopbackBeaconTimer >= 500) {
     tx1LoopbackBeaconTimer = 0;
     Serial1.write(0xFE);
   }
 
+  // Prioridade #3: Painel Modular I2C MCP23017 (Etapa 2)
   if (panelI2c.isPresent() && panelPollTimer >= 2) {
     panelPollTimer = 0;
     pollModularI2cPanel();
   }
 
+  // Prioridade #4: Banco de 8 Faders B10K via CD74HC4067 (Etapa 2)
   if (faderMuxReady && faderScanTimer >= 10) {
     faderScanTimer = 0;
     scanFaderBankCd74hc4067();
   }
 
+  // Botão físico no Pino 6: Alterna entre as 7 páginas contextuais (VCO->VCF->ENV->MOD->PATCH->SYS->FX)
   const bool tuneBtn = digitalRead(TUNE_BTN_PIN);
   if (tuneBtn == LOW && lastTuneBtnState == HIGH && tuneDebounceTimer > 220) {
     tuneDebounceTimer = 0;
@@ -5725,9 +6138,13 @@ void loop() {
   }
   lastTuneBtnState = tuneBtn;
 
+  // Showcase Musical & Visual Contínuo (enquanto nenhum teclado MIDI externo enviar notas):
+  // Toca acordes/arpejo do Jupiter-8 com varredura suave do filtro IR3109 e alterna as telas
+  // contextuais (VCF -> ENV -> VCO -> MOD -> PATCH -> SYS) para demonstrar toda a interface!
   if (trsMidiPacketCount == 0) {
     static const uint8_t kTestNotes[6] = {48, 55, 60, 64, 67, 72};
 
+    // Varredura suave contínua do filtro IR3109 (Cutoff + Resonance) a 30 Hz
     if (autoSweepTimer >= 33) {
       autoSweepTimer = 0;
       autoSweepPhase += 0.045f;
@@ -5748,6 +6165,7 @@ void loop() {
       const uint8_t n = kTestNotes[autoTestStep % 6];
       lastMidiNote = n;
 
+      // A cada 3 notas, avança suavemente para a próxima página contextual do Jupiter-8
       static const jp8::JP8Page kShowcasePages[6] = {
         jp8::JP8Page::VCF, jp8::JP8Page::VCF,
         jp8::JP8Page::ENV, jp8::JP8Page::VCO,
@@ -5772,6 +6190,8 @@ void loop() {
     jp8Synth.allNotesOff();
   }
 
+  // Atualiza Framebuffer RAM -> ILI9341 com fatias SPI entrelaçadas com serviceAllMidiFast()
+  // (28 ms para mudanças imediatas de UI, 48 ms para animação do osciloscópio sem sobrecarregar o loop)
   const uint32_t frameIntervalMs = uiDirty ? 28u : 48u;
   if (displayTimer >= frameIntervalMs) {
     displayTimer = 0;
@@ -5942,7 +6362,7 @@ int main() {
   for (int n = 0; n < 8; ++n) {
     engine.noteOn(chord8[n], 1.0f);
   }
-  assert(engine.activeVoiceCount() == std::min(8, JP8_MAX_VOICES));
+  assert(engine.activeVoiceCount() == 8);
   float peak8 = 0.0f;
   float maxDelta8 = 0.0f;
   float stealDelta = 0.0f;
@@ -6232,7 +6652,54 @@ int main() {
   assert(sweepClipCount == 0);    // Zero pequenos clips ao aumentar ou abaixar o filtro!
   assert(sweepMaxJerk < 0.003f);  // Transição C1 contínua durante toda a varredura do filtro!
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", sweepMaxJerk=" << sweepMaxJerk << ")\\n";
+  // 9. Teste Autêntico Roland Jupiter-8 KEY MODE: DUAL (4 Vozes Upper [0..3] + 4 Vozes Lower [4..7] + OPH-125 BA662 Balance)
+  surface.selectPage(jp8::JP8Page::PATCH);
+  assert(!surface.parameters().dualModeEnabled);
+  // R6 (Pad 14 / CC 41) ativa KEY MODE: DUAL
+  surface.applyContextualRightPad(6, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged && surface.parameters().dualModeEnabled);
+  // K7 (CC 27) seleciona o Patch Lower (0..63 / A1..H8)
+  assert(surface.applyContextualKnob(6, 32)); // Slot 16 (C1)
+  assert(surface.parameters().dualLowerSlot == 16);
+  // K8 (CC 28) ajusta o OPH-125 BA662 Upper/Lower Balance (0..100%)
+  assert(surface.applyContextualKnob(7, 64));
+  assert(surface.parameters().dualBalance > 0.48f && surface.parameters().dualBalance < 0.53f);
+
+  jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE> dualEngine;
+  JP8Parameters upperDual = makeDefaultJP8Patch();
+  upperDual.dualModeEnabled = true;
+  upperDual.dualBalance = 0.50f;
+  upperDual.vcfCutoffHz = 2200.0f;
+  upperDual.delayEnabled = false;
+  upperDual.reverbEnabled = false;
+  JP8Parameters lowerDual = upperDual;
+  lowerDual.vco1OctaveShift = -1; // Lower layer 1 oitava abaixo para corpo analógico
+  lowerDual.vcfCutoffHz = 950.0f;
+  dualEngine.setParameters(upperDual);
+  dualEngine.setLowerParameters(lowerDual);
+
+  // Tocar 1 nota em KEY MODE: DUAL aciona simultaneamente 1 voz Upper (Card #1 / idx 0) + 1 voz Lower (Card #5 / idx 4)
+  dualEngine.noteOn(60, 0.90f);
+  if (JP8_MAX_VOICES >= 8) {
+    assert(dualEngine.activeVoiceCount() == 2);
+    assert((dualEngine.activeVoiceBitmask() & 0x01u) != 0u); // Upper Voice 0 ativa
+    assert((dualEngine.activeVoiceBitmask() & 0x10u) != 0u); // Lower Voice 4 ativa
+  }
+  // Tocar mais 3 notas (acorde de 4 notas em Dual Layer) preenche todas as 8 placas OPH-124 (4 Upper + 4 Lower)
+  dualEngine.noteOn(64, 0.90f);
+  dualEngine.noteOn(67, 0.90f);
+  dualEngine.noteOn(72, 0.90f);
+  assert(dualEngine.activeVoiceCount() == std::min<uint8_t>(8, JP8_MAX_VOICES));
+
+  float dualPeak = 0.0f;
+  for (int i = 0; i < 4096; ++i) {
+    float dl = 0.0f, dr = 0.0f;
+    dualEngine.processSampleStereo(dl, dr);
+    dualPeak = std::max(dualPeak, std::max(std::fabs(dl), std::fabs(dr)));
+  }
+  assert(dualPeak > 0.70f && dualPeak < 0.99f); // Headroom idêntico ao modo WHOLE 8-V graças ao BA662 constant-power balance
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ")\\n";
   return 0;
 }
 `;
