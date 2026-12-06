@@ -9,10 +9,13 @@
 #include "JP8ControlSurface.h"
 
 int main() {
-  // 1. Verificar saturação Padé OTA do IR3109 e PolyBLEP
+  // 1. Verificar saturação Padé OTA Master, Saturação Cúbica Division-Free do IR3109 e PolyBLEP
   assert(std::fabs(jp8::fastOtaTanh(0.0f)) < 1e-6f);
   assert(jp8::fastOtaTanh(5.0f) == 1.0f);
   assert(jp8::fastOtaTanh(-5.0f) == -1.0f);
+  assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
+  assert(std::fabs(jp8::fastOtaClip(1.5f) - 1.0f) < 1e-5f);
+  assert(std::fabs(jp8::fastOtaClip(-1.5f) + 1.0f) < 1e-5f);
   assert(jp8::polyBlep(0.5f, 0.01f) == 0.0f);
   assert(jp8::polyBlep(0.001f, 0.01f) < 0.0f);
 
@@ -33,29 +36,49 @@ int main() {
   engine.applyLaunchkeyMidiCC(81, 0);   // Pad 7 / CC 81: Slope 12dB
   assert(engine.parameters().vcfSlopeDb == 12);
 
-  // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel
+  // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel + Profundidade Estéreo BBD Chorus
+  JP8Parameters polyPatch = makeDefaultJP8Patch();
+  polyPatch.keyMode = JP8KeyMode::POLY1;
+  engine.setParameters(polyPatch);
   engine.setPitchBend(0.5f);
   engine.applyLaunchkeyMidiCC(1, 90);   // Mod Wheel
   engine.applyLaunchkeyMidiCC(64, 127); // Sustain Pedal Down
 
-  engine.noteOn(60, 0.9f);
+  engine.noteOn(60, 0.9f); // C4
+  engine.noteOn(84, 0.9f); // C6
+  engine.noteOn(108, 0.9f); // C8 (verifica estabilidade e ausência de assovios nas oitavas agudas C4..C8)
   engine.noteOff(60); // Deve continuar soando por causa do pedal de sustain!
-  assert(engine.activeVoiceCount() == 1);
+  assert(engine.activeVoiceCount() == 3);
 
   float peak = 0.0f;
+  float maxStereoDiff = 0.0f;
   for (int i = 0; i < 4410; ++i) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
     assert(std::isfinite(l) && std::isfinite(r));
     assert(l >= -1.05f && l <= 1.05f);
+    assert(r >= -1.05f && r <= 1.05f);
     peak = std::max(peak, std::fabs(l));
+    maxStereoDiff = std::max(maxStereoDiff, std::fabs(l - r));
   }
   assert(peak > 0.05f);
+  assert(maxStereoDiff > 0.01f); // Confirma espacialização 3D do Roland BBD Stereo Ensemble
 
-  // Soltar pedal de sustain e verificar liberação das vozes
-  engine.applyLaunchkeyMidiCC(64, 0);
+  // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
+  engine.applyLaunchkeyMidiCC(64, 0); // Solta pedal
+  for (uint8_t n = 48; n < 72; ++n) {
+    engine.noteOn(n, 0.85f);
+    assert(engine.activeVoiceCount() <= JP8_MAX_VOICES);
+    for (int s = 0; s < 64; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+    }
+    engine.noteOff(n);
+  }
+
+  // Soltar todas as notas e verificar liberação rápida das vozes (-55 dB threshold)
   engine.allNotesOff();
-  for (int i = 0; i < 44100 * 6; ++i) {
+  for (int i = 0; i < 44100 * 3; ++i) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
   }

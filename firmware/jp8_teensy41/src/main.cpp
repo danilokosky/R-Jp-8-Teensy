@@ -50,8 +50,21 @@ struct TrsMidiSerialSettings : public midi::DefaultSettings {
   static const bool UseRunningStatus = true;
 };
 MIDI_CREATE_CUSTOM_INSTANCE(HardwareSerial, Serial1, trsMidi, TrsMidiSerialSettings);
-static uint8_t serial1RxBuffer[256];
+static uint8_t serial1RxBuffer[512];
 static uint8_t serial1TxBuffer[128];
+
+// Drenagem Ultra-Rápida de MIDI em Tempo Real (TRS Serial1 31.250 bps + USB MIDI):
+// Na biblioteca FortySevenEffects MIDI 5.0.2, trsMidi.read() consome APENAS 1 BYTE por chamada
+// e retorna false nos bytes intermediários (Status e Data1). Por isso, iteramos enquanto
+// Serial1.available() > 0 para processar todas as notas instantaneamente sem fila de espera!
+inline void serviceAllMidiFast() {
+  int uartGuard = 512;
+  while (Serial1.available() > 0 && uartGuard-- > 0) {
+    trsMidi.read();
+  }
+  int usbGuard = 64;
+  while (usbGuard-- > 0 && usbMIDI.read()) {}
+}
 
 // --- 3. Driver Framebuffer RAM 320x240 RGB565 para TFT 2.8" ILI9341 (60 FPS, Zero Falhas) ---
 // Todo o desenho (curvas sombreadas do filtro IR3109, polígono ADSR preenchido, barras de fader
@@ -469,7 +482,11 @@ public:
       for (int y = 0; y < kHeight; ++y) {
         gTftLineHash[y] = computeScanlineHash(y);
       }
-      flushDirtyRect(0, 0, kWidth - 1, kHeight - 1);
+      for (int y0 = 0; y0 < kHeight; y0 += 24) {
+        const int y1 = std::min(kHeight - 1, y0 + 23);
+        flushDirtyRect(0, y0, kWidth - 1, y1);
+        serviceAllMidiFast();
+      }
       return;
     }
 
@@ -483,7 +500,7 @@ public:
         int bandX1 = rowX1;
         gTftLineHash[y] = h;
         y++;
-        while (y < kHeight) {
+        while (y < kHeight && (y - yStart) < 24) {
           int nextX0 = -1, nextX1 = -1;
           const uint32_t hNext = computeScanlineHashAndBounds(y, nextX0, nextX1);
           if (hNext == gTftLineHash[y] || nextX0 < 0) break;
@@ -493,6 +510,7 @@ public:
           y++;
         }
         flushDirtyRect(bandX0, yStart, bandX1, y - 1);
+        serviceAllMidiFast();
       } else {
         y++;
       }
@@ -1946,9 +1964,8 @@ bool autoTestNoteGate = false;
 float autoSweepPhase = 0.0f;
 
 void loop() {
-  // Prioridade #1: Leitura UART Hardware Serial1 (TRS 3.5mm P2 @ 31.250 bps)
-  int serialBudget = 16;
-  while (serialBudget-- > 0 && trsMidi.read()) {}
+  // Prioridade #1 e #2: Drenagem imediata e completa de todos os bytes UART Serial1 (TRS 3.5mm P2 @ 31.250 bps) e USB MIDI
+  serviceAllMidiFast();
 
   // Pulso de Autoteste Hardware 31.250 bps no Pino 1 (TX1 -> Active Sensing 0xFE a cada 500 ms):
   // Permite testar o Pino 0 (RX1) na bancada ligando apenas 1 fio do Pino 1 ao Pino 0!
@@ -1956,10 +1973,6 @@ void loop() {
     tx1LoopbackBeaconTimer = 0;
     Serial1.write(0xFE);
   }
-
-  // Prioridade #2: USB MIDI Device (simultâneo com TRS P2)
-  int usbBudget = 16;
-  while (usbBudget-- > 0 && usbMIDI.read()) {}
 
   // Prioridade #3: Painel Modular I2C MCP23017 (Etapa 2)
   if (panelI2c.isPresent() && panelPollTimer >= 2) {
@@ -1996,8 +2009,8 @@ void loop() {
       if (autoSweepPhase > 6.2831853f) autoSweepPhase -= 6.2831853f;
       JP8Parameters p = jp8Synth.getParameters();
       const float lfo01 = 0.5f + 0.5f * std::sin(autoSweepPhase);
-      p.vcfCutoffHz = 420.0f + lfo01 * 4200.0f;
-      p.vcfResonance = 2.4f + (1.0f - lfo01) * 3.8f;
+      p.vcfCutoffHz = 420.0f + lfo01 * 2800.0f;
+      p.vcfResonance = 1.6f + (1.0f - lfo01) * 2.4f;
       jp8Synth.setParameters(p);
       surface.syncExternalParameters(p);
       scopePhaseOffset += 3;
@@ -2035,13 +2048,15 @@ void loop() {
     jp8Synth.allNotesOff();
   }
 
-  // Atualiza Framebuffer RAM -> ILI9341 a até 60 FPS (apenas retângulos 2D alterados a 16 MHz 16-bit FIFO!)
-  // e transmite telemetria USB SysEx para espelhar a interface gráfica no App Android
-  if (displayTimer >= 16) {
+  // Atualiza Framebuffer RAM -> ILI9341 com fatias SPI entrelaçadas com serviceAllMidiFast()
+  // (28 ms para mudanças imediatas de UI, 48 ms para animação do osciloscópio sem sobrecarregar o loop)
+  const uint32_t frameIntervalMs = uiDirty ? 28u : 48u;
+  if (displayTimer >= frameIntervalMs) {
     displayTimer = 0;
     if (uiDirty || jp8Synth.activeVoices() > 0) {
       scopePhaseOffset += 2;
       drawJupiterDashboard(false);
+      serviceAllMidiFast();
       sendUsbWorkstationTelemetry();
       uiDirty = false;
     }
