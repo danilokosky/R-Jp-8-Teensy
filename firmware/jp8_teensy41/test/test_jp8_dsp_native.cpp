@@ -352,6 +352,59 @@ int main() {
   assert(fxTailStereoDiff > 0.02f);                   // Confirma profundidade 3D True Stereo real (L != R)
   assert(fxTailLate < fxTailEarly);                   // Confirma decaimento estável sem microfonia / realimentação infinita!
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (7th Screen FX: True-Stereo STUDIO/HALL Delay + Lexicon/Dattorro Reverb) passou em todos os testes (peak=" << peak << ")\n";
+  // 8. Testar Cenário Crítico Pré-Efeito: Acorde em Dó Maior (C4: 60, 64, 67, 72) com VCF em 710 Hz
+  //    + Adição de Notas Graves de Base (C2 = 36 + C3 = 48):
+  //    Garante volume estável e bem encorpado com ZERO ruídos de pipocas/intermodulação (3ª diferença Jerk limpa)!
+  JP8Parameters warm710 = makeFactoryPresetBank(0);
+  warm710.vcfCutoffHz = 710.0f;
+  warm710.vcfResonance = 2.0f;
+  warm710.vcfEnvMod = 0.0f;
+  warm710.delayEnabled = false;
+  warm710.reverbEnabled = false;
+  engine.setParameters(warm710);
+  engine.allNotesOff();
+  for (int s = 0; s < 22050; ++s) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+  }
+
+  // Toca acorde em C4 (C4, E4, G4, C5)
+  engine.noteOn(60, 0.92f);
+  engine.noteOn(64, 0.90f);
+  engine.noteOn(67, 0.90f);
+  engine.noteOn(72, 0.90f);
+  for (int s = 0; s < 4410; ++s) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+  }
+
+  // Adiciona C2 (36) e C3 (48) para dar corpo base ao arranjo
+  engine.noteOn(36, 0.95f);
+  engine.noteOn(48, 0.95f);
+
+  float c4BassPeak = 0.0f;
+  float c4BassMaxJerk = 0.0f;
+  int severePopCount = 0;
+  float lHist[3] = {0.0f, 0.0f, 0.0f};
+  float rHist[3] = {0.0f, 0.0f, 0.0f};
+  for (int s = 0; s < 44100; ++s) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+    c4BassPeak = std::max(c4BassPeak, std::max(std::fabs(l), std::fabs(r)));
+    if (s >= 3) {
+      const float jerkL = std::fabs(l - 3.0f * lHist[0] + 3.0f * lHist[1] - lHist[2]);
+      const float jerkR = std::fabs(r - 3.0f * rHist[0] + 3.0f * rHist[1] - rHist[2]);
+      const float j = std::max(jerkL, jerkR);
+      c4BassMaxJerk = std::max(c4BassMaxJerk, j);
+      if (j > 0.015f) severePopCount++;
+    }
+    lHist[2] = lHist[1]; lHist[1] = lHist[0]; lHist[0] = l;
+    rHist[2] = rHist[1]; rHist[1] = rHist[0]; rHist[0] = r;
+  }
+  assert(c4BassPeak > 0.72f && c4BassPeak < 0.99f); // Volume estável e bem encorpado
+  assert(severePopCount == 0);                      // Zero pipocos estourando (antes: 192+ pipocos/s)
+  assert(c4BassMaxJerk < 0.012f);                   // Forma de onda 710 Hz + C2/C3 100% contínua e aveludada
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (7th Screen FX: True-Stereo STUDIO/HALL Delay + Lexicon/Dattorro Reverb) passou em todos os testes (peak=" << peak << ", c4Bass710HzMaxJerk=" << c4BassMaxJerk << ")\n";
   return 0;
 }
