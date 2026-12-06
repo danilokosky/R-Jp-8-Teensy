@@ -1723,38 +1723,36 @@ public:
         return true;
 
       case JP8Page::ENV:
-        if (k < 6) selectedParam_ = k;
+        selectedParam_ = k;
+        if (k < 4) {
+          editingEnv2_ = false; // Foca automaticamente o gráfico e faders em ENV-1 (VCF/Pitch)
+        } else {
+          editingEnv2_ = true;  // Foca automaticamente o gráfico e faders em ENV-2 (VCA Amp)
+        }
         switch (k) {
-          case 0: // Knob 1 (CC 21) -> Active Env Attack (1 ms..2500 ms)
-            if (editingEnv2_) activeParams_.env2AttackSec = 0.001f + norm * 2.5f;
-            else              activeParams_.env1AttackSec = 0.001f + norm * 2.5f;
-            break;
-          case 1: // Knob 2 (CC 22) -> Active Env Decay (10 ms..4000 ms)
-            if (editingEnv2_) activeParams_.env2DecaySec = 0.010f + norm * 4.0f;
-            else              activeParams_.env1DecaySec = 0.010f + norm * 4.0f;
-            break;
-          case 2: // Knob 3 (CC 23) -> Active Env Sustain (0%..100%)
-            if (editingEnv2_) activeParams_.env2Sustain = norm;
-            else              activeParams_.env1Sustain = norm;
-            break;
-          case 3: // Knob 4 (CC 24) -> Active Env Release (10 ms..4000 ms)
-            if (editingEnv2_) activeParams_.env2ReleaseSec = 0.010f + norm * 4.0f;
-            else              activeParams_.env1ReleaseSec = 0.010f + norm * 4.0f;
-            break;
-          case 4: // Knob 5 (CC 25) -> Active Env Key Follow (OFF / ON)
-            if (editingEnv2_) activeParams_.env2KeyFollow = (val0To127 >= 64);
-            else              activeParams_.env1KeyFollow = (val0To127 >= 64);
-            break;
-          case 5: // Knob 6 (CC 26) -> Source Mix (VCO-1 <-> VCO-2)
-            activeParams_.sourceMix = norm;
-            break;
-          case 6: // Knob 7 (CC 27) -> ENV-1 Attack Direto (1 ms..2500 ms)
+          case 0: // Knob 1 (CC 21) -> ENV-1 Attack (1 ms..2500 ms)
             activeParams_.env1AttackSec = 0.001f + norm * 2.5f;
-            selectedParam_ = 0;
             break;
-          case 7: // Knob 8 (CC 28) -> ENV-2 Release Direto (10 ms..4000 ms)
+          case 1: // Knob 2 (CC 22) -> ENV-1 Decay (10 ms..4000 ms)
+            activeParams_.env1DecaySec = 0.010f + norm * 4.0f;
+            break;
+          case 2: // Knob 3 (CC 23) -> ENV-1 Sustain (0%..100%)
+            activeParams_.env1Sustain = norm;
+            break;
+          case 3: // Knob 4 (CC 24) -> ENV-1 Release (10 ms..4000 ms)
+            activeParams_.env1ReleaseSec = 0.010f + norm * 4.0f;
+            break;
+          case 4: // Knob 5 (CC 25) -> ENV-2 Attack (1 ms..2500 ms)
+            activeParams_.env2AttackSec = 0.001f + norm * 2.5f;
+            break;
+          case 5: // Knob 6 (CC 26) -> ENV-2 Decay (10 ms..4000 ms)
+            activeParams_.env2DecaySec = 0.010f + norm * 4.0f;
+            break;
+          case 6: // Knob 7 (CC 27) -> ENV-2 Sustain (0%..100%)
+            activeParams_.env2Sustain = norm;
+            break;
+          case 7: // Knob 8 (CC 28) -> ENV-2 Release (10 ms..4000 ms)
             activeParams_.env2ReleaseSec = 0.010f + norm * 4.0f;
-            selectedParam_ = 3;
             break;
         }
         invalidateAllFaders();
@@ -1791,41 +1789,70 @@ public:
         return true;
 
       case JP8Page::PATCH: {
-        selectedParam_ = 0;
-        if (k == 1) {
-          const uint8_t bank = static_cast<uint8_t>(std::clamp<int>((val0To127 * 8) / 128, 0, 7));
-          currentSlot_ = static_cast<uint8_t>(bank * 8 + (currentSlot_ % 8));
-        } else if (k == 2) {
-          const uint8_t num = static_cast<uint8_t>(std::clamp<int>((val0To127 * 8) / 128, 0, 7));
-          currentSlot_ = static_cast<uint8_t>((currentSlot_ / 8) * 8 + num);
-        } else {
-          currentSlot_ = static_cast<uint8_t>(std::clamp<int>((val0To127 * 64) / 128, 0, 63));
+        selectedParam_ = k;
+        switch (k) {
+          case 0: // Knob 1 (CC 21) -> Varre todos os 64 Slots (A1..H8)
+            currentSlot_ = static_cast<uint8_t>(std::clamp<int>((val0To127 * 64) / 128, 0, 63));
+            return false;
+          case 1: { // Knob 2 (CC 22) -> Seleciona o Banco A..H (mantendo o número 1..8)
+            const uint8_t bank = static_cast<uint8_t>(std::clamp<int>((val0To127 * 8) / 128, 0, 7));
+            currentSlot_ = static_cast<uint8_t>(bank * 8 + (currentSlot_ % 8));
+            return false;
+          }
+          case 2: { // Knob 3 (CC 23) -> Seleciona o Patch 1..8 dentro do Banco atual
+            const uint8_t num = static_cast<uint8_t>(std::clamp<int>((val0To127 * 8) / 128, 0, 7));
+            currentSlot_ = static_cast<uint8_t>((currentSlot_ / 8) * 8 + num);
+            return false;
+          }
+          case 3: // Knob 4 (CC 24) -> Quick VCF Cutoff no Patch Atual
+            activeParams_.vcfCutoffHz = 30.0f * std::exp2(norm * 9.2f);
+            return true;
+          case 4: // Knob 5 (CC 25) -> Quick VCF Resonance no Patch Atual
+            activeParams_.vcfResonance = norm * 10.0f;
+            return true;
+          case 5: // Knob 6 (CC 26) -> Quick VCF Env Mod no Patch Atual
+            activeParams_.vcfEnvMod = norm * 10.0f;
+            return true;
+          case 6: // Knob 7 (CC 27) -> Quick VCO-2 Detune no Patch Atual
+            activeParams_.vco2FineCents = (norm - 0.5f) * 100.0f;
+            return true;
+          case 7: // Knob 8 (CC 28) -> Quick ENV-2 Release no Patch Atual
+            activeParams_.env2ReleaseSec = 0.010f + norm * 4.0f;
+            return true;
         }
         return false;
       }
 
       case JP8Page::SYS:
+        selectedParam_ = k;
         switch (k) {
-          case 0: // Knob 1 (CC 21) -> Fader Mode (CATCH / JUMP)
-            selectedParam_ = 1;
+          case 0: // Knob 1 (CC 21) -> Master VCA Volume (5%..100%)
+            activeParams_.vcaLevel = std::clamp(0.05f + norm * 0.95f, 0.05f, 1.0f);
+            return true;
+          case 1: // Knob 2 (CC 22) -> Unison Spread Detune (0..50 cents)
+            activeParams_.unisonDetuneCents = norm * 50.0f;
+            return true;
+          case 2: // Knob 3 (CC 23) -> Pitch Bend Range (+/-1..12 ST)
+            activeParams_.pitchBendRangeSemi = std::round(1.0f + norm * 11.0f);
+            return true;
+          case 3: // Knob 4 (CC 24) -> Portamento Glide Time (0..1.5 s)
+            activeParams_.portamentoSec = norm * 1.5f;
+            return true;
+          case 4: // Knob 5 (CC 25) -> VCO-1 PWM Depth (0..10)
+            activeParams_.vco1PwmDepth = norm * 10.0f;
+            return true;
+          case 5: // Knob 6 (CC 26) -> VCA LFO Tremolo Mod (0..10)
+            activeParams_.vcaLfoMod = norm * 10.0f;
+            return true;
+          case 6: // Knob 7 (CC 27) -> Fader Mode (CATCH / JUMP)
             faderPickupEnabled_ = (val0To127 >= 64);
             invalidateAllFaders();
             return false;
-          case 1: // Knob 2 (CC 22) -> MIDI Channel (OMNI / CH 1..16)
-            selectedParam_ = 2;
-            midiChannel_ = static_cast<uint8_t>(std::clamp<int>((val0To127 * 17) / 128, 0, 16));
-            return false;
-          case 2: // Knob 3 (CC 23) -> Master VCA Volume
-            selectedParam_ = 3;
-            activeParams_.vcaLevel = std::clamp(0.05f + norm * 0.95f, 0.05f, 1.0f);
-            return true;
-          case 3: // Knob 4 (CC 24) -> Fine / Coarse Mode
+          case 7: // Knob 8 (CC 28) -> Step Resolution (COARSE / FINE)
             fineMode_ = (val0To127 >= 64);
             return false;
-          default:
-            selectedParam_ = k % 4;
-            return false;
         }
+        return false;
     }
     return false;
   }
@@ -2074,11 +2101,13 @@ public:
     return SurfaceAction::NONE;
   }
 
-  float activeParamNormalized() const {
+  // Retorna valor normalizado [0.06..1.0] de qualquer um dos 8 Knobs (0..7) da página ativa
+  float knobNormalized(uint8_t knobIdx0To7) const {
+    const uint8_t k = knobIdx0To7 & 0x07u;
     float norm = 0.5f;
     switch (page_) {
       case JP8Page::VCO:
-        switch (selectedParam_ % 8) {
+        switch (k) {
           case 0: norm = static_cast<float>(activeParams_.vco1Wave) / 4.0f; break;
           case 1: norm = static_cast<float>(activeParams_.vco1OctaveShift + 1) / 3.0f; break;
           case 2: norm = (activeParams_.vco1Pw - 0.05f) / 0.90f; break;
@@ -2090,7 +2119,7 @@ public:
         }
         break;
       case JP8Page::VCF:
-        switch (selectedParam_ % 8) {
+        switch (k) {
           case 0: norm = std::log2(std::max(30.0f, activeParams_.vcfCutoffHz) / 30.0f) / 9.2f; break;
           case 1: norm = activeParams_.vcfResonance / 10.0f; break;
           case 2: norm = activeParams_.vcfEnvMod / 10.0f; break;
@@ -2101,24 +2130,20 @@ public:
           case 7: norm = activeParams_.vcfKeyFollow / 1.2f; break;
         }
         break;
-      case JP8Page::ENV: {
-        const float att = editingEnv2_ ? activeParams_.env2AttackSec  : activeParams_.env1AttackSec;
-        const float dec = editingEnv2_ ? activeParams_.env2DecaySec   : activeParams_.env1DecaySec;
-        const float sus = editingEnv2_ ? activeParams_.env2Sustain    : activeParams_.env1Sustain;
-        const float rel = editingEnv2_ ? activeParams_.env2ReleaseSec : activeParams_.env1ReleaseSec;
-        const bool  kf  = editingEnv2_ ? activeParams_.env2KeyFollow  : activeParams_.env1KeyFollow;
-        switch (selectedParam_ % 6) {
-          case 0: norm = (att - 0.001f) / 2.5f; break;
-          case 1: norm = (dec - 0.010f) / 4.0f; break;
-          case 2: norm = sus; break;
-          case 3: norm = (rel - 0.010f) / 4.0f; break;
-          case 4: norm = kf ? 1.0f : 0.1f; break;
-          case 5: norm = activeParams_.sourceMix; break;
+      case JP8Page::ENV:
+        switch (k) {
+          case 0: norm = (activeParams_.env1AttackSec - 0.001f) / 2.5f; break;
+          case 1: norm = (activeParams_.env1DecaySec - 0.010f) / 4.0f; break;
+          case 2: norm = activeParams_.env1Sustain; break;
+          case 3: norm = (activeParams_.env1ReleaseSec - 0.010f) / 4.0f; break;
+          case 4: norm = (activeParams_.env2AttackSec - 0.001f) / 2.5f; break;
+          case 5: norm = (activeParams_.env2DecaySec - 0.010f) / 4.0f; break;
+          case 6: norm = activeParams_.env2Sustain; break;
+          case 7: norm = (activeParams_.env2ReleaseSec - 0.010f) / 4.0f; break;
         }
         break;
-      }
       case JP8Page::MOD:
-        switch (selectedParam_ % 8) {
+        switch (k) {
           case 0: norm = static_cast<float>(activeParams_.lfoWave) / 4.0f; break;
           case 1: norm = (activeParams_.lfoRateHz - 0.1f) / 29.9f; break;
           case 2: norm = activeParams_.lfoDelaySec / 3.0f; break;
@@ -2130,18 +2155,35 @@ public:
         }
         break;
       case JP8Page::PATCH:
-        norm = static_cast<float>(currentSlot_) / 63.0f;
+        switch (k) {
+          case 0: norm = static_cast<float>(currentSlot_) / 63.0f; break;
+          case 1: norm = static_cast<float>(currentSlot_ / 8) / 7.0f; break;
+          case 2: norm = static_cast<float>(currentSlot_ % 8) / 7.0f; break;
+          case 3: norm = std::log2(std::max(30.0f, activeParams_.vcfCutoffHz) / 30.0f) / 9.2f; break;
+          case 4: norm = activeParams_.vcfResonance / 10.0f; break;
+          case 5: norm = activeParams_.vcfEnvMod / 10.0f; break;
+          case 6: norm = (activeParams_.vco2FineCents + 50.0f) / 100.0f; break;
+          case 7: norm = (activeParams_.env2ReleaseSec - 0.010f) / 4.0f; break;
+        }
         break;
       case JP8Page::SYS:
-        switch (selectedParam_ % 4) {
-          case 0: norm = 1.0f; break;
-          case 1: norm = faderPickupEnabled_ ? 1.0f : 0.2f; break;
-          case 2: norm = static_cast<float>(midiChannel_) / 16.0f; break;
-          case 3: norm = activeParams_.vcaLevel; break;
+        switch (k) {
+          case 0: norm = activeParams_.vcaLevel; break;
+          case 1: norm = activeParams_.unisonDetuneCents / 50.0f; break;
+          case 2: norm = (activeParams_.pitchBendRangeSemi - 1.0f) / 11.0f; break;
+          case 3: norm = activeParams_.portamentoSec / 1.5f; break;
+          case 4: norm = activeParams_.vco1PwmDepth / 10.0f; break;
+          case 5: norm = activeParams_.vcaLfoMod / 10.0f; break;
+          case 6: norm = faderPickupEnabled_ ? 1.0f : 0.2f; break;
+          case 7: norm = fineMode_ ? 1.0f : 0.2f; break;
         }
         break;
     }
     return std::clamp(norm, 0.06f, 1.0f);
+  }
+
+  float activeParamNormalized() const {
+    return knobNormalized(selectedParam_ & 0x07u);
   }
 
   // --- Botões de Seção (MCP23017 Port B: GPB0..GPB7) ---
@@ -2210,7 +2252,7 @@ public:
 
     switch (page_) {
       case JP8Page::VCO:
-        switch (selectedParam_) {
+        switch (selectedParam_ & 0x07u) {
           case 0: activeParams_.vco1Wave = cycleWave(activeParams_.vco1Wave, delta); break;
           case 1: activeParams_.vco1OctaveShift = static_cast<int8_t>(std::clamp(static_cast<int>(activeParams_.vco1OctaveShift) + delta, -1, 2)); break;
           case 2: activeParams_.vco1Pw = std::clamp(activeParams_.vco1Pw + d * (fineMode_ ? 0.005f : 0.03f), 0.05f, 0.95f); break;
@@ -2218,12 +2260,12 @@ public:
           case 4: activeParams_.vco2Wave = cycleWave(activeParams_.vco2Wave, delta); break;
           case 5: activeParams_.vco2OctaveShift = static_cast<int8_t>(std::clamp(static_cast<int>(activeParams_.vco2OctaveShift) + delta, -1, 2)); break;
           case 6: activeParams_.vco2FineCents = std::clamp(activeParams_.vco2FineCents + d * (fineMode_ ? 0.5f : 2.0f), -50.0f, 50.0f); break;
-          case 7: activeParams_.hardSync = (delta > 0); break;
+          case 7: activeParams_.sourceMix = std::clamp(activeParams_.sourceMix + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.0f); break;
         }
         break;
 
       case JP8Page::VCF:
-        switch (selectedParam_) {
+        switch (selectedParam_ & 0x07u) {
           case 0: {
             const float step = fineMode_ ? 5.0f : std::max(15.0f, activeParams_.vcfCutoffHz * 0.06f);
             activeParams_.vcfCutoffHz = std::clamp(activeParams_.vcfCutoffHz + d * step, 25.0f, 18000.0f);
@@ -2248,25 +2290,21 @@ public:
         }
         break;
 
-      case JP8Page::ENV: {
-        float& att = editingEnv2_ ? activeParams_.env2AttackSec  : activeParams_.env1AttackSec;
-        float& dec = editingEnv2_ ? activeParams_.env2DecaySec   : activeParams_.env1DecaySec;
-        float& sus = editingEnv2_ ? activeParams_.env2Sustain    : activeParams_.env1Sustain;
-        float& rel = editingEnv2_ ? activeParams_.env2ReleaseSec : activeParams_.env1ReleaseSec;
-        bool&  kf  = editingEnv2_ ? activeParams_.env2KeyFollow  : activeParams_.env1KeyFollow;
-        switch (selectedParam_) {
-          case 0: att = std::clamp(att + d * (fineMode_ ? 0.002f : 0.04f), 0.001f, 3.0f); invalidateFader(4); break;
-          case 1: dec = std::clamp(dec + d * (fineMode_ ? 0.005f : 0.06f), 0.010f, 5.0f); invalidateFader(5); break;
-          case 2: sus = std::clamp(sus + d * (fineMode_ ? 0.01f  : 0.05f), 0.0f,   1.0f); invalidateFader(6); break;
-          case 3: rel = std::clamp(rel + d * (fineMode_ ? 0.005f : 0.06f), 0.010f, 5.0f); invalidateFader(7); break;
-          case 4: kf  = (delta > 0); break;
-          case 5: activeParams_.sourceMix = std::clamp(activeParams_.sourceMix + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.0f); invalidateFader(3); break;
+      case JP8Page::ENV:
+        switch (selectedParam_ & 0x07u) {
+          case 0: activeParams_.env1AttackSec  = std::clamp(activeParams_.env1AttackSec  + d * (fineMode_ ? 0.002f : 0.04f), 0.001f, 3.0f); invalidateFader(4); break;
+          case 1: activeParams_.env1DecaySec   = std::clamp(activeParams_.env1DecaySec   + d * (fineMode_ ? 0.005f : 0.06f), 0.010f, 5.0f); invalidateFader(5); break;
+          case 2: activeParams_.env1Sustain    = std::clamp(activeParams_.env1Sustain    + d * (fineMode_ ? 0.01f  : 0.05f), 0.0f,   1.0f); invalidateFader(6); break;
+          case 3: activeParams_.env1ReleaseSec = std::clamp(activeParams_.env1ReleaseSec + d * (fineMode_ ? 0.005f : 0.06f), 0.010f, 5.0f); invalidateFader(7); break;
+          case 4: activeParams_.env2AttackSec  = std::clamp(activeParams_.env2AttackSec  + d * (fineMode_ ? 0.002f : 0.04f), 0.001f, 3.0f); invalidateFader(4); break;
+          case 5: activeParams_.env2DecaySec   = std::clamp(activeParams_.env2DecaySec   + d * (fineMode_ ? 0.005f : 0.06f), 0.010f, 5.0f); invalidateFader(5); break;
+          case 6: activeParams_.env2Sustain    = std::clamp(activeParams_.env2Sustain    + d * (fineMode_ ? 0.01f  : 0.05f), 0.0f,   1.0f); invalidateFader(6); break;
+          case 7: activeParams_.env2ReleaseSec = std::clamp(activeParams_.env2ReleaseSec + d * (fineMode_ ? 0.005f : 0.06f), 0.010f, 5.0f); invalidateFader(7); break;
         }
         break;
-      }
 
       case JP8Page::MOD:
-        switch (selectedParam_) {
+        switch (selectedParam_ & 0x07u) {
           case 0: activeParams_.lfoWave = cycleLfoWave(activeParams_.lfoWave, delta); break;
           case 1: activeParams_.lfoRateHz = std::clamp(activeParams_.lfoRateHz + d * (fineMode_ ? 0.05f : 0.5f), 0.05f, 40.0f); break;
           case 2: activeParams_.lfoDelaySec = std::clamp(activeParams_.lfoDelaySec + d * (fineMode_ ? 0.02f : 0.1f), 0.0f, 3.0f); break;
@@ -2286,17 +2324,15 @@ public:
       }
 
       case JP8Page::SYS:
-        switch (selectedParam_) {
-          case 0: return false; // Compu-Tune acionado por Push
-          case 1: faderPickupEnabled_ = (delta > 0); return false;
-          case 2: {
-            const int nextCh = (static_cast<int>(midiChannel_) + delta + 17) % 17; // 0=OMNI, 1..16
-            midiChannel_ = static_cast<uint8_t>(nextCh);
-            return false;
-          }
-          case 3:
-            activeParams_.vcaLevel = std::clamp(activeParams_.vcaLevel + d * (fineMode_ ? 0.01f : 0.05f), 0.05f, 1.0f);
-            break;
+        switch (selectedParam_ & 0x07u) {
+          case 0: activeParams_.vcaLevel = std::clamp(activeParams_.vcaLevel + d * (fineMode_ ? 0.01f : 0.05f), 0.05f, 1.0f); break;
+          case 1: activeParams_.unisonDetuneCents = std::clamp(activeParams_.unisonDetuneCents + d * (fineMode_ ? 0.5f : 2.0f), 0.0f, 50.0f); break;
+          case 2: activeParams_.pitchBendRangeSemi = std::clamp(activeParams_.pitchBendRangeSemi + d, 1.0f, 12.0f); break;
+          case 3: activeParams_.portamentoSec = std::clamp(activeParams_.portamentoSec + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.5f); break;
+          case 4: activeParams_.vco1PwmDepth = std::clamp(activeParams_.vco1PwmDepth + d * (0.3f * fineScale), 0.0f, 10.0f); break;
+          case 5: activeParams_.vcaLfoMod = std::clamp(activeParams_.vcaLfoMod + d * (0.3f * fineScale), 0.0f, 10.0f); break;
+          case 6: faderPickupEnabled_ = (delta > 0); return false;
+          case 7: fineMode_ = (delta > 0); return false;
         }
         break;
     }
@@ -2358,52 +2394,61 @@ public:
     return true;
   }
 
-  // --- Formatação de Labels & Valores para o Dock Dual-Encoder na Tela ILI9341 ---
+  // --- Formatação de Labels & Valores para os 8 Knobs (K1..K8) na Tela ILI9341 ---
   const char* activeParamLabel() const {
+    const uint8_t k = selectedParam_ & 0x07u;
     switch (page_) {
       case JP8Page::VCO: {
         static constexpr const char* kLabels[8] = {
           "VCO1 WAVE", "VCO1 RANGE", "VCO1 PW", "X-MOD DEPTH",
           "VCO2 WAVE", "VCO2 RANGE", "VCO2 FINE", "SOURCE MIX"
         };
-        return kLabels[selectedParam_ % 8];
+        return kLabels[k];
       }
       case JP8Page::VCF: {
         static constexpr const char* kLabels[8] = {
           "IR3109 CUTOFF", "RESONANCE", "VCF ENV MOD", "HPF CUTOFF",
           "VCF SLOPE", "ENV POLARITY", "VCF ENV SRC", "KEY FOLLOW"
         };
-        return kLabels[selectedParam_ % 8];
+        return kLabels[k];
       }
       case JP8Page::ENV: {
-        static constexpr const char* kLabels[6] = {
-          "ENV ATTACK", "ENV DECAY", "ENV SUSTAIN", "ENV RELEASE", "ENV KEY FOL", "SOURCE MIX"
+        static constexpr const char* kLabels[8] = {
+          "ENV1 ATTACK", "ENV1 DECAY", "ENV1 SUSTAIN", "ENV1 RELEASE",
+          "ENV2 ATTACK", "ENV2 DECAY", "ENV2 SUSTAIN", "ENV2 RELEASE"
         };
-        return kLabels[selectedParam_ % 6];
+        return kLabels[k];
       }
       case JP8Page::MOD: {
         static constexpr const char* kLabels[8] = {
           "LFO WAVE", "LFO RATE", "LFO DELAY", "VCF LFO MOD",
           "KEY ASSIGN", "UNISON DETUNE", "PORTAMENTO", "BEND RANGE"
         };
-        return kLabels[selectedParam_ % 8];
+        return kLabels[k];
       }
-      case JP8Page::PATCH:
-        return "PATCH SLOT";
-      case JP8Page::SYS: {
-        static constexpr const char* kLabels[4] = {
-          "COMPU-TUNE", "FADER MODE", "MIDI CHANNEL", "MASTER VCA"
+      case JP8Page::PATCH: {
+        static constexpr const char* kLabels[8] = {
+          "PATCH SLOT", "PATCH BANK", "PATCH NUM", "QUICK CUTOFF",
+          "QUICK RESO", "QUICK ENVMOD", "QUICK DETUNE", "QUICK RELEAS"
         };
-        return kLabels[selectedParam_ % 4];
+        return kLabels[k];
+      }
+      case JP8Page::SYS: {
+        static constexpr const char* kLabels[8] = {
+          "MASTER VCA", "UNISON SPREAD", "BEND RANGE", "PORTAMENTO",
+          "VCO1 PWM DEP", "VCA TREMOLO", "FADER MODE", "ENC STEP"
+        };
+        return kLabels[k];
       }
     }
     return "PARAM";
   }
 
   void formatActiveParamValue(char* out, size_t len) const {
+    const uint8_t k = selectedParam_ & 0x07u;
     switch (page_) {
       case JP8Page::VCO:
-        switch (selectedParam_) {
+        switch (k) {
           case 0: std::snprintf(out, len, "%s", waveName(activeParams_.vco1Wave)); return;
           case 1: std::snprintf(out, len, "%s", octaveFootName(activeParams_.vco1OctaveShift)); return;
           case 2: std::snprintf(out, len, "%.0f%%", activeParams_.vco1Pw * 100.0f); return;
@@ -2415,7 +2460,7 @@ public:
         }
         break;
       case JP8Page::VCF:
-        switch (selectedParam_) {
+        switch (k) {
           case 0: std::snprintf(out, len, "%.0f Hz", activeParams_.vcfCutoffHz); return;
           case 1: std::snprintf(out, len, "%.2f", activeParams_.vcfResonance); return;
           case 2: std::snprintf(out, len, "%.2f", activeParams_.vcfEnvMod); return;
@@ -2426,24 +2471,20 @@ public:
           case 7: std::snprintf(out, len, "%.0f%%", activeParams_.vcfKeyFollow * 100.0f); return;
         }
         break;
-      case JP8Page::ENV: {
-        const float att = editingEnv2_ ? activeParams_.env2AttackSec  : activeParams_.env1AttackSec;
-        const float dec = editingEnv2_ ? activeParams_.env2DecaySec   : activeParams_.env1DecaySec;
-        const float sus = editingEnv2_ ? activeParams_.env2Sustain    : activeParams_.env1Sustain;
-        const float rel = editingEnv2_ ? activeParams_.env2ReleaseSec : activeParams_.env1ReleaseSec;
-        const bool  kf  = editingEnv2_ ? activeParams_.env2KeyFollow  : activeParams_.env1KeyFollow;
-        switch (selectedParam_) {
-          case 0: std::snprintf(out, len, "%.0f ms", att * 1000.0f); return;
-          case 1: std::snprintf(out, len, "%.0f ms", dec * 1000.0f); return;
-          case 2: std::snprintf(out, len, "%.0f%%", sus * 100.0f); return;
-          case 3: std::snprintf(out, len, "%.0f ms", rel * 1000.0f); return;
-          case 4: std::snprintf(out, len, "%s", kf ? "ON" : "OFF"); return;
-          case 5: std::snprintf(out, len, "%.0f%%", activeParams_.sourceMix * 100.0f); return;
+      case JP8Page::ENV:
+        switch (k) {
+          case 0: std::snprintf(out, len, "%.0f ms", activeParams_.env1AttackSec * 1000.0f); return;
+          case 1: std::snprintf(out, len, "%.0f ms", activeParams_.env1DecaySec * 1000.0f); return;
+          case 2: std::snprintf(out, len, "%.0f%%", activeParams_.env1Sustain * 100.0f); return;
+          case 3: std::snprintf(out, len, "%.0f ms", activeParams_.env1ReleaseSec * 1000.0f); return;
+          case 4: std::snprintf(out, len, "%.0f ms", activeParams_.env2AttackSec * 1000.0f); return;
+          case 5: std::snprintf(out, len, "%.0f ms", activeParams_.env2DecaySec * 1000.0f); return;
+          case 6: std::snprintf(out, len, "%.0f%%", activeParams_.env2Sustain * 100.0f); return;
+          case 7: std::snprintf(out, len, "%.0f ms", activeParams_.env2ReleaseSec * 1000.0f); return;
         }
         break;
-      }
       case JP8Page::MOD:
-        switch (selectedParam_) {
+        switch (k) {
           case 0: std::snprintf(out, len, "%s", lfoWaveName(activeParams_.lfoWave)); return;
           case 1: std::snprintf(out, len, "%.2f Hz", activeParams_.lfoRateHz); return;
           case 2: std::snprintf(out, len, "%.2f s", activeParams_.lfoDelaySec); return;
@@ -2457,18 +2498,28 @@ public:
       case JP8Page::PATCH: {
         char code[8];
         formatSlotCode(currentSlot_, code, sizeof(code));
-        std::snprintf(out, len, "SD [%s]", code);
+        switch (k) {
+          case 0: std::snprintf(out, len, "SD [%s]", code); return;
+          case 1: std::snprintf(out, len, "BANK %c [%s]", static_cast<char>('A' + (currentSlot_ / 8)), code); return;
+          case 2: std::snprintf(out, len, "NUM %u [%s]", static_cast<unsigned>((currentSlot_ % 8) + 1), code); return;
+          case 3: std::snprintf(out, len, "%.0f Hz", activeParams_.vcfCutoffHz); return;
+          case 4: std::snprintf(out, len, "%.2f", activeParams_.vcfResonance); return;
+          case 5: std::snprintf(out, len, "%.2f", activeParams_.vcfEnvMod); return;
+          case 6: std::snprintf(out, len, "%+.1fc", activeParams_.vco2FineCents); return;
+          case 7: std::snprintf(out, len, "%.0f ms", activeParams_.env2ReleaseSec * 1000.0f); return;
+        }
         return;
       }
       case JP8Page::SYS:
-        switch (selectedParam_) {
-          case 0: std::snprintf(out, len, "PUSH ENC1"); return;
-          case 1: std::snprintf(out, len, "%s", faderPickupEnabled_ ? "CATCH" : "JUMP"); return;
-          case 2:
-            if (midiChannel_ == 0) std::snprintf(out, len, "OMNI");
-            else std::snprintf(out, len, "CH %u", static_cast<unsigned>(midiChannel_));
-            return;
-          case 3: std::snprintf(out, len, "%.0f%%", activeParams_.vcaLevel * 100.0f); return;
+        switch (k) {
+          case 0: std::snprintf(out, len, "%.0f%%", activeParams_.vcaLevel * 100.0f); return;
+          case 1: std::snprintf(out, len, "%.1fc", activeParams_.unisonDetuneCents); return;
+          case 2: std::snprintf(out, len, "+/-%.0f ST", activeParams_.pitchBendRangeSemi); return;
+          case 3: std::snprintf(out, len, "%.0f ms", activeParams_.portamentoSec * 1000.0f); return;
+          case 4: std::snprintf(out, len, "%.1f", activeParams_.vco1PwmDepth); return;
+          case 5: std::snprintf(out, len, "%.1f", activeParams_.vcaLfoMod); return;
+          case 6: std::snprintf(out, len, "%s", faderPickupEnabled_ ? "CATCH" : "JUMP"); return;
+          case 7: std::snprintf(out, len, "%s", fineMode_ ? "FINE" : "COARSE"); return;
         }
         break;
     }
@@ -2476,15 +2527,8 @@ public:
   }
 
   static uint8_t paramCountForPage(JP8Page p) {
-    switch (p) {
-      case JP8Page::VCO:   return 8;
-      case JP8Page::VCF:   return 8;
-      case JP8Page::ENV:   return 6;
-      case JP8Page::MOD:   return 8;
-      case JP8Page::PATCH: return 1;
-      case JP8Page::SYS:   return 4;
-    }
-    return 4;
+    (void)p;
+    return 8;
   }
 
 private:
@@ -3525,7 +3569,6 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
 
 void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   if (channel < 1 || channel > 16 || note > 127 || velocity > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel() && channel != 10) return;
   trsMidiPacketCount++;
   lastMidiChannel = channel;
   if (velocity == 0) {
@@ -3551,7 +3594,6 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
 void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
   (void)velocity;
   if (channel < 1 || channel > 16 || note > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   jp8Synth.noteOff(note);
   uiDirty = true;
@@ -3559,7 +3601,6 @@ void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
 
 void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (channel < 1 || channel > 16 || cc > 127 || val > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   lastMidiChannel = channel;
 
   // --- 1. Matriz de 16 Pads do Launchkey MK4 em modo CC (Top: CC 44..51, Bottom: CC 36..43) ---
@@ -3574,19 +3615,26 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
     return;
   }
 
-  // --- 2. Os 8 Knobs / Encoders do Launchkey MK4 (CC 21..28) -> Mapa Contextual da Página Ativa! ---
-  if (cc >= 21 && cc <= 28) {
+  // --- 2. Os 8 Knobs / Encoders do Launchkey MK4 (Page 1: CC 21..28 | Page 2: CC 29..35) ---
+  if (cc >= 21 && cc <= 35) {
     trsMidiPacketCount++;
     lastMovedCC = cc;
     lastMovedVal = val;
-    const uint8_t knobIdx = cc - 21;
+    const uint8_t knobIdx = (cc <= 28) ? static_cast<uint8_t>(cc - 21) : static_cast<uint8_t>(cc - 29);
+    const uint8_t prevSlot = surface.currentSlot();
     if (surface.applyContextualKnob(knobIdx, val)) {
       jp8Synth.setParameters(surface.parameters());
+    } else if (surface.activePage() == jp8::JP8Page::PATCH && knobIdx <= 2) {
+      if (surface.currentSlot() != prevSlot) {
+        loadPatchFromSdOrFactory(surface.currentSlot());
+        surface.setSelectedParam(knobIdx);
+      }
     }
     char valFormatted[24];
     surface.formatActiveParamValue(valFormatted, sizeof(valFormatted));
-    std::snprintf(statusBanner, sizeof(statusBanner), "KNOB %u -> %s: %s",
-                  static_cast<unsigned>(knobIdx + 1), surface.activeParamLabel(), valFormatted);
+    std::snprintf(statusBanner, sizeof(statusBanner), "K%u (CC%u) %s: %s",
+                  static_cast<unsigned>(knobIdx + 1), static_cast<unsigned>(cc),
+                  surface.activeParamLabel(), valFormatted);
     uiDirty = true;
     sendUsbWorkstationTelemetry();
     return;
@@ -3784,7 +3832,6 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
 
 void handlePitchBend(uint8_t channel, int bend) {
   if (channel < 1 || channel > 16) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   const float norm = std::clamp(static_cast<float>(bend) / 8192.0f, -1.0f, 1.0f);
   jp8Synth.setPitchBend(norm);
@@ -3793,7 +3840,6 @@ void handlePitchBend(uint8_t channel, int bend) {
 
 void handleProgramChange(uint8_t channel, uint8_t program) {
   if (channel < 1 || channel > 16 || program > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   lastMidiChannel = channel;
   loadPatchFromSdOrFactory(program % 64);
@@ -3804,7 +3850,6 @@ void handleProgramChange(uint8_t channel, uint8_t program) {
 
 void handleAfterTouchChannel(uint8_t channel, uint8_t pressure) {
   if (channel < 1 || channel > 16 || pressure > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   lastMidiChannel = channel;
   uiDirty = true;
@@ -3969,9 +4014,9 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.printf("IR3109 -%udB | CUT:%4.0fHz | RES:%.1f",
                static_cast<unsigned>(p.vcfSlopeDb), p.vcfCutoffHz, p.vcfResonance);
 
-    const float cutNorm = std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.3f, 0.06f, 0.92f);
-    const float hpfNorm = std::clamp(std::log2(std::max(20.0f, p.hpfCutoffHz) / 20.0f) / 6.5f, 0.0f, 0.35f);
-    const int hpfX  = gx + 8 + static_cast<int>(hpfNorm * 48.0f);
+    const float cutNorm = std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.2f, 0.06f, 0.96f);
+    const float hpfNorm = std::clamp(std::log2(std::max(20.0f, p.hpfCutoffHz) / 20.0f) / 6.2f, 0.0f, 1.0f);
+    const int hpfX  = gx + 8 + static_cast<int>(hpfNorm * 40.0f);
     const int kneeX = std::clamp(gx + 22 + static_cast<int>(cutNorm * (gw - 52)), hpfX + 14, gx + gw - 24);
     const int passY = gy + 44;
     const int peakY = std::clamp(passY - static_cast<int>(p.vcfResonance * 3.4f), gy + 6, passY);
@@ -3997,10 +4042,10 @@ void drawJupiterDashboard(bool forceFull = false) {
       prevSy = sy;
     }
 
-    drawRolandVerticalFader(218, 60, 20, 96, hpfNorm, "HPF", COL_JP8_CYAN);
-    drawRolandVerticalFader(242, 60, 20, 96, cutNorm, "CUT", COL_JP8_ORANGE);
-    drawRolandVerticalFader(266, 60, 20, 96, p.vcfResonance * 0.1f, "RES", COL_JP8_AMBER);
-    drawRolandVerticalFader(290, 60, 20, 96, p.vcfEnvMod * 0.1f, "MOD", COL_JP8_EMERALD);
+    drawRolandVerticalFader(218, 60, 20, 96, cutNorm,              "CUT", COL_JP8_ORANGE);
+    drawRolandVerticalFader(242, 60, 20, 96, p.vcfResonance * 0.1f, "RES", COL_JP8_AMBER);
+    drawRolandVerticalFader(266, 60, 20, 96, p.vcfEnvMod * 0.1f,    "ENV", COL_JP8_EMERALD);
+    drawRolandVerticalFader(290, 60, 20, 96, hpfNorm,               "HPF", COL_JP8_CYAN);
 
     tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
     tft.setCursor(8, 162);
@@ -4017,7 +4062,7 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.setTextSize(1);
     tft.setCursor(8, 51);
     tft.printf("%s | A:%.2fs D:%.2fs S:%3.0f%% R:%.2fs",
-               isEnv2 ? "ENV-2 (VCA)" : "ENV-1 (VCF)", att, dec, sus * 100.0f, rel);
+               isEnv2 ? "ENV-2 (K5..K8)" : "ENV-1 (K1..K4)", att, dec, sus * 100.0f, rel);
 
     const int gx = 8, gy = 62, gw = 204, gh = 96;
     tft.fillRect(gx, gy, gw, gh, COL_CARD_BG);
@@ -4029,10 +4074,10 @@ void drawJupiterDashboard(bool forceFull = false) {
 
     const int botY = gy + gh - 4;
     const int topY = gy + 8;
-    const float aNorm = std::clamp(att / 1.8f, 0.04f, 1.0f);
-    const float dNorm = std::clamp(dec / 2.5f, 0.05f, 1.0f);
+    const float aNorm = std::clamp(att / 2.5f, 0.04f, 1.0f);
+    const float dNorm = std::clamp(dec / 4.0f, 0.05f, 1.0f);
     const float sNorm = std::clamp(sus, 0.0f, 1.0f);
-    const float rNorm = std::clamp(rel / 3.0f, 0.05f, 1.0f);
+    const float rNorm = std::clamp(rel / 4.0f, 0.05f, 1.0f);
 
     const int x0 = gx + 6;
     const int xA = x0 + 10 + static_cast<int>(aNorm * 42.0f);
@@ -4057,94 +4102,113 @@ void drawJupiterDashboard(bool forceFull = false) {
 
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
     tft.setCursor(8, 162);
-    tft.printf("IR3R01 ENVELOPE GENERATOR | %-14.14s", statusBanner);
+    tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::VCO) {
     static constexpr const char* kWaveNames[5] = {"TRI", "SAW", "PULSE", "SQUARE", "NOISE"};
-    tft.fillRect(8, 54, 148, 92, COL_CARD_BG);
-    tft.drawRect(8, 54, 148, 92, COL_JP8_ORANGE);
-    tft.fillRect(8, 54, 148, 14, COL_JP8_ORANGE);
+    tft.fillRect(8, 52, 148, 86, COL_CARD_BG);
+    tft.drawRect(8, 52, 148, 86, COL_JP8_ORANGE);
+    tft.fillRect(8, 52, 148, 13, COL_JP8_ORANGE);
     tft.setTextColor(COL_BLACK, COL_JP8_ORANGE);
     tft.setTextSize(1);
-    tft.setCursor(14, 57);
-    tft.printf("VCO-1 MASTER (%+d OCT)", static_cast<int>(p.vco1OctaveShift));
+    tft.setCursor(14, 55);
+    tft.printf("VCO-1 K1..K4 (%+d OCT)", static_cast<int>(p.vco1OctaveShift));
 
-    drawWaveIcon(14, 73, 52, 34, p.vco1Wave, COL_JP8_CYAN);
+    drawWaveIcon(14, 70, 50, 32, p.vco1Wave, COL_JP8_CYAN);
     tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
-    tft.setCursor(72, 74);
-    tft.printf("WAVE:%s", kWaveNames[static_cast<int>(p.vco1Wave) % 5]);
+    tft.setCursor(70, 71);
+    tft.printf("K1:%s", kWaveNames[static_cast<int>(p.vco1Wave) % 5]);
     tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
-    tft.setCursor(72, 86);
-    tft.printf("PW:  %2.0f%%", p.vco1Pw * 100.0f);
+    tft.setCursor(70, 82);
+    tft.printf("K3:PW %2.0f%%", p.vco1Pw * 100.0f);
     tft.setTextColor(COL_JP8_CYAN, COL_CARD_BG);
-    tft.setCursor(72, 98);
-    tft.printf("XMOD:%.1f", p.crossModDepth);
+    tft.setCursor(70, 93);
+    tft.printf("K4:XM %.1f", p.crossModDepth);
 
-    tft.fillRect(14, 114, 136, 8, COL_BG_DEEP);
-    tft.fillRect(15, 115, static_cast<int>(std::clamp(p.crossModDepth * 0.1f, 0.0f, 1.0f) * 134.0f), 6, COL_JP8_ORANGE);
+    tft.fillRect(14, 108, 136, 7, COL_BG_DEEP);
+    tft.fillRect(15, 109, static_cast<int>(std::clamp(p.crossModDepth * 0.1f, 0.0f, 1.0f) * 134.0f), 5, COL_JP8_ORANGE);
     tft.setTextColor(COL_TEXT_MUTED, COL_CARD_BG);
-    tft.setCursor(14, 126);
+    tft.setCursor(14, 120);
     tft.printf("PWM DEPTH: %.1f", p.vco1PwmDepth);
 
-    tft.fillRect(164, 54, 148, 92, COL_CARD_BG);
-    tft.drawRect(164, 54, 148, 92, COL_JP8_CYAN);
-    tft.fillRect(164, 54, 148, 14, COL_JP8_CYAN);
+    tft.fillRect(164, 52, 148, 86, COL_CARD_BG);
+    tft.drawRect(164, 52, 148, 86, COL_JP8_CYAN);
+    tft.fillRect(164, 52, 148, 13, COL_JP8_CYAN);
     tft.setTextColor(COL_BLACK, COL_JP8_CYAN);
-    tft.setCursor(170, 57);
-    tft.printf("VCO-2MOD (%s)", p.hardSync ? "SYNC ON" : "FREE");
+    tft.setCursor(170, 55);
+    tft.printf("VCO-2 K5..K7 (%s)", p.hardSync ? "SYNC" : "FREE");
 
-    drawWaveIcon(170, 73, 52, 34, p.vco2Wave, COL_JP8_ORANGE);
+    drawWaveIcon(170, 70, 50, 32, p.vco2Wave, COL_JP8_ORANGE);
     tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
-    tft.setCursor(228, 74);
-    tft.printf("WAVE:%s", kWaveNames[static_cast<int>(p.vco2Wave) % 5]);
+    tft.setCursor(226, 71);
+    tft.printf("K5:%s", kWaveNames[static_cast<int>(p.vco2Wave) % 5]);
     tft.setTextColor(COL_JP8_EMERALD, COL_CARD_BG);
-    tft.setCursor(228, 86);
-    tft.printf("DET:%+3.0fc", p.vco2FineCents);
+    tft.setCursor(226, 82);
+    tft.printf("K7:%+3.0fc", p.vco2FineCents);
     tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
-    tft.setCursor(228, 98);
-    tft.printf("OCT: %+d", static_cast<int>(p.vco2OctaveShift));
+    tft.setCursor(226, 93);
+    tft.printf("K6:OCT %+d", static_cast<int>(p.vco2OctaveShift));
 
     tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
-    tft.setCursor(8, 152);
-    tft.printf("MIX VCO1 %2.0f%%", (1.0f - p.sourceMix) * 100.0f);
-    tft.fillRect(88, 152, 144, 10, COL_BG_DEEP);
-    tft.drawRect(88, 152, 144, 10, COL_BORDER_SLATE);
-    const int mixPos = 90 + static_cast<int>(std::clamp(p.sourceMix, 0.0f, 1.0f) * 132.0f);
-    tft.fillRect(mixPos - 4, 153, 8, 8, COL_JP8_ORANGE);
-    tft.setCursor(238, 152);
-    tft.printf("VCO2 %2.0f%%", p.sourceMix * 100.0f);
+    tft.setCursor(8, 143);
+    tft.printf("K8 MIX V1:%2.0f%%", (1.0f - p.sourceMix) * 100.0f);
+    tft.fillRect(94, 143, 136, 9, COL_BG_DEEP);
+    tft.drawRect(94, 143, 136, 9, COL_BORDER_SLATE);
+    const int mixPos = 96 + static_cast<int>(std::clamp(p.sourceMix, 0.0f, 1.0f) * 124.0f);
+    tft.fillRect(mixPos - 4, 144, 8, 7, COL_JP8_ORANGE);
+    tft.setCursor(236, 143);
+    tft.printf("V2:%2.0f%%", p.sourceMix * 100.0f);
+
+    tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
+    tft.setCursor(8, 159);
+    tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::MOD) {
-    tft.fillRect(8, 54, 198, 104, COL_CARD_BG);
-    tft.drawRect(8, 54, 198, 104, COL_BORDER_SLATE);
+    static constexpr const char* kLfoNames[5] = {"SINE", "TRI", "SAW", "SQR", "S&H"};
+    static constexpr const char* kModeNames[4] = {"POLY-1", "POLY-2", "UNISON", "SOLO"};
+    tft.fillRect(8, 52, 204, 104, COL_CARD_BG);
+    tft.drawRect(8, 52, 204, 104, COL_BORDER_SLATE);
     tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
-    tft.setCursor(14, 60);
-    tft.printf("LFO RATE: %4.1f Hz | DELAY: %.2fs", p.lfoRateHz, p.lfoDelaySec);
+    tft.setCursor(14, 57);
+    tft.printf("K1:%s | K2:%.1fHz | K3:%.1fs",
+               kLfoNames[static_cast<int>(p.lfoWave) % 5], p.lfoRateHz, p.lfoDelaySec);
 
-    const int midY = 104;
+    const int midY = 100;
     int prevY = midY;
-    for (int x = 0; x < 180; x += 3) {
-      const float ph = static_cast<float>(x) / 45.0f;
-      const float tri = 1.0f - 4.0f * std::fabs((ph - std::floor(ph)) - 0.5f);
-      const int y = midY - static_cast<int>(tri * 22.0f);
+    for (int x = 0; x < 186; x += 3) {
+      const float ph = static_cast<float>(x) / 46.5f;
+      const float frac = ph - std::floor(ph);
+      float val = 0.0f;
+      switch (p.lfoWave) {
+        case JP8LfoWave::SINE:      val = std::sin(frac * 6.2831853f); break;
+        case JP8LfoWave::TRIANGLE:  val = 1.0f - 4.0f * std::fabs(frac - 0.5f); break;
+        case JP8LfoWave::SAWTOOTH:  val = 1.0f - 2.0f * frac; break;
+        case JP8LfoWave::SQUARE:    val = (frac < 0.5f) ? 1.0f : -1.0f; break;
+        case JP8LfoWave::RANDOM_SH: val = (((static_cast<int>(ph * 2.0f) * 73) & 0x07) / 3.5f) - 1.0f; break;
+      }
+      const int y = midY - static_cast<int>(val * 20.0f);
       if (x > 0) tft.drawThickLine(14 + x - 3, prevY, 14 + x, y, COL_JP8_CYAN);
       prevY = y;
     }
 
-    static constexpr const char* kModeNames[4] = {"POLY-8", "UNISON", "SOLO", "SPLIT"};
     tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
-    tft.setCursor(14, 138);
-    tft.printf("KEY MODE: %-7s DETUNE:%.0fc",
-               kModeNames[static_cast<int>(p.keyMode) % 4], p.unisonDetuneCents);
+    tft.setCursor(14, 130);
+    tft.printf("K5:%-6s K6:%.0fc K8:+/-%.0fST",
+               kModeNames[static_cast<int>(p.keyMode) % 4], p.unisonDetuneCents, p.pitchBendRangeSemi);
 
-    drawRolandVerticalFader(218, 60, 26, 96, std::clamp(p.lfoRateHz / 25.0f, 0.0f, 1.0f), "LFO", COL_JP8_CYAN);
-    drawRolandVerticalFader(250, 60, 26, 96, std::clamp(p.lfoDelaySec / 2.5f, 0.0f, 1.0f), "DLY", COL_JP8_ORANGE);
-    drawRolandVerticalFader(282, 60, 26, 96, std::clamp(p.portamentoSec / 1.5f, 0.0f, 1.0f), "GLD", COL_JP8_EMERALD);
+    drawRolandVerticalFader(218, 60, 20, 96, std::clamp(p.lfoRateHz / 30.0f, 0.0f, 1.0f),    "RAT", COL_JP8_CYAN);
+    drawRolandVerticalFader(242, 60, 20, 96, std::clamp(p.lfoDelaySec / 3.0f, 0.0f, 1.0f),   "DLY", COL_JP8_ORANGE);
+    drawRolandVerticalFader(266, 60, 20, 96, std::clamp(p.vcfLfoMod / 10.0f, 0.0f, 1.0f),    "VCF", COL_JP8_AMBER);
+    drawRolandVerticalFader(290, 60, 20, 96, std::clamp(p.portamentoSec / 1.5f, 0.0f, 1.0f), "GLD", COL_JP8_EMERALD);
+
+    tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
+    tft.setCursor(8, 160);
+    tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::PATCH) {
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
     tft.setCursor(8, 52);
-    tft.printf("64-PATCH MICROSD MATRIX | ACTIVE: %s", slotCode);
+    tft.printf("64-PATCH MATRIX | K1:SLOT K2:BANK K3:NUM [%s]", slotCode);
 
     const uint8_t curSlot = surface.currentSlot();
     const uint8_t baseBankSlot = (curSlot / 16) * 16;
@@ -4170,7 +4234,7 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.printf("PATCH: %-26.26s", p.patchName);
     tft.setTextColor(COL_JP8_CYAN, COL_PANEL_SLATE);
     tft.setCursor(8, 158);
-    tft.printf("STATUS: %-28.28s", statusBanner);
+    tft.printf("%-50.50s", statusBanner);
 
   } else {
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
@@ -4200,28 +4264,38 @@ void drawJupiterDashboard(bool forceFull = false) {
                AudioProcessorUsage(), static_cast<unsigned>(AudioMemoryUsage()));
     tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
     tft.setCursor(8, 159);
-    tft.printf("MIDI RX1 (31250) + USB | %-18.18s", statusBanner);
+    tft.printf("%-50.50s", statusBanner);
   }
 
-  // 4. DOCK INFERIOR DUAL-ENCODER CONTEXTUAL (y = 177..239)
+  // 4. DOCK INFERIOR: KNOB ATIVO + RACK VISUAL AO VIVO DOS 8 KNOBS (K1..K8)
+  const uint8_t activeK = surface.selectedParamIndex() & 0x07u;
+
   tft.fillRect(3, 178, 155, 59, COL_PANEL_SLATE);
   tft.drawRect(3, 178, 155, 59, COL_JP8_ORANGE);
   tft.fillRect(3, 178, 155, 13, COL_JP8_ORANGE);
   tft.setTextColor(COL_BLACK, COL_JP8_ORANGE);
   tft.setTextSize(1);
   tft.setCursor(8, 181);
-  tft.printf("ENC 1 - PARAM (%u/%u)",
-             static_cast<unsigned>(surface.selectedParamIndex() + 1),
-             static_cast<unsigned>(jp8::JP8ControlSurface::paramCountForPage(page)));
+  tft.printf("KNOB K%u (CC%u) [%s]",
+             static_cast<unsigned>(activeK + 1),
+             static_cast<unsigned>(21 + activeK),
+             kTabNames[static_cast<int>(page) % 6]);
 
   tft.setTextColor(COL_WHITE, COL_PANEL_SLATE);
+  tft.setTextSize(1);
+  tft.setCursor(8, 195);
+  tft.printf("%-23.23s", surface.activeParamLabel());
+
+  char valStr[24];
+  surface.formatActiveParamValue(valStr, sizeof(valStr));
+  tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
   tft.setTextSize(2);
-  tft.setCursor(8, 198);
-  tft.printf("%-12.12s", surface.activeParamLabel());
+  tft.setCursor(8, 206);
+  tft.printf("%-11.11s", valStr);
 
   tft.setTextColor(trsMidiPacketCount > 0 ? COL_JP8_EMERALD : (trsHeartbeatCount > 0 ? COL_JP8_CYAN : COL_TEXT_MUTED), COL_PANEL_SLATE);
   tft.setTextSize(1);
-  tft.setCursor(8, 224);
+  tft.setCursor(8, 226);
   if (trsMidiPacketCount > 0) {
     tft.printf("RX1 OK! CH:%u PKT:%lu",
                static_cast<unsigned>(lastMidiChannel),
@@ -4238,20 +4312,27 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.fillRect(162, 178, 155, 13, COL_JP8_CYAN);
   tft.setTextColor(COL_BLACK, COL_JP8_CYAN);
   tft.setTextSize(1);
-  tft.setCursor(168, 181);
-  tft.print(surface.isFineMode() ? "ENC 2 - VALUE [FINE]" : "ENC 2 - VALUE [COARSE]");
+  tft.setCursor(167, 181);
+  tft.printf("8 KNOBS DA TELA (%s)", kTabNames[static_cast<int>(page) % 6]);
 
-  char valStr[24];
-  surface.formatActiveParamValue(valStr, sizeof(valStr));
-  tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
-  tft.setTextSize(2);
-  tft.setCursor(168, 198);
-  tft.printf("%-12.12s", valStr);
+  for (uint8_t k = 0; k < 8; ++k) {
+    const int kx = 166 + k * 18;
+    const int ky = 194;
+    const int kw = 15;
+    const int kh = 30;
+    const bool isSel = (k == activeK);
+    const float kn = surface.knobNormalized(k);
+    const int fillH = std::clamp(static_cast<int>(kn * static_cast<float>(kh - 4)), 2, kh - 4);
 
-  const float barNorm = surface.activeParamNormalized();
-  tft.fillRect(168, 223, 142, 8, COL_BG_DEEP);
-  tft.drawRect(168, 223, 142, 8, COL_BORDER_SLATE);
-  tft.fillRect(170, 225, static_cast<int>(barNorm * 138.0f), 4, COL_JP8_ORANGE);
+    tft.fillRect(kx, ky, kw, kh, COL_BG_DEEP);
+    tft.drawRect(kx, ky, kw, kh, isSel ? COL_JP8_ORANGE : COL_BORDER_SLATE);
+    tft.fillRect(kx + 2, ky + (kh - 2 - fillH), kw - 4, fillH, isSel ? COL_JP8_ORANGE : COL_JP8_CYAN);
+
+    tft.setTextColor(isSel ? COL_JP8_ORANGE : COL_JP8_IVORY, COL_PANEL_SLATE);
+    tft.setTextSize(1);
+    tft.setCursor(kx + 2, ky + kh + 3);
+    tft.printf("K%u", static_cast<unsigned>(k + 1));
+  }
 
   tft.present(forceFull);
 }

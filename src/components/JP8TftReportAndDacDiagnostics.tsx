@@ -848,7 +848,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
               onClick={() =>
                 handleCopy(
                   'termux_cmd',
-                  `DEV=$(termux-usb -l | tr -d '[]," ' | grep "/001/" | tail -n 1) && echo "Teensy em: $DEV (Olhe a tela do celular/DeX e toque em OK no pop-up USB!)" && termux-usb -r "$DEV" && termux-usb -e "$HOME/run_tlc.sh" "$DEV"`
+                  `DEV=$(termux-usb -l | tr -d '[]," ' | grep "/001/" | tail -n 1) && echo "Teensy em: $DEV (Olhe a tela do celular/DeX e toque em OK no pop-up USB)" && termux-usb -r "$DEV" && termux-usb -e "$HOME/run_tlc.sh" "$DEV"`
                 )
               }
               className="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-mono text-xs font-bold transition-all flex items-center gap-2 shadow-lg cursor-pointer"

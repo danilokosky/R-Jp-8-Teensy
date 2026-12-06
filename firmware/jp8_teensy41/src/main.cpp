@@ -931,7 +931,6 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
 // --- Callbacks Unificados de Performance (TRS 3.5mm MIDI + USB) ---
 void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   if (channel < 1 || channel > 16 || note > 127 || velocity > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel() && channel != 10) return;
   trsMidiPacketCount++;
   lastMidiChannel = channel;
   if (velocity == 0) {
@@ -959,7 +958,6 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
 void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
   (void)velocity;
   if (channel < 1 || channel > 16 || note > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   jp8Synth.noteOff(note);
   uiDirty = true;
@@ -967,7 +965,6 @@ void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
 
 void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (channel < 1 || channel > 16 || cc > 127 || val > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   lastMidiChannel = channel;
 
   // --- 1. Matriz de 16 Pads do Launchkey MK4 em modo CC (Top: CC 44..51, Bottom: CC 36..43) ---
@@ -986,20 +983,28 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
     return;
   }
 
-  // --- 2. Os 8 Knobs / Encoders do Launchkey MK4 (CC 21..28) -> Mapa Contextual da Página Ativa! ---
-  // Não trocam de tela: alteram diretamente os parâmetros 1..8 da tela selecionada no momento!
-  if (cc >= 21 && cc <= 28) {
+  // --- 2. Os 8 Knobs / Encoders do Launchkey MK4 (Page 1: CC 21..28 | Page 2: CC 29..35) ---
+  // Mapa Contextual Exclusivo da Página Ativa (VCO, VCF, ENV, MOD, PATCH, SYS):
+  // Cada knob altera diretamente o parâmetro 1..8 da tela selecionada no momento!
+  if (cc >= 21 && cc <= 35) {
     trsMidiPacketCount++;
     lastMovedCC = cc;
     lastMovedVal = val;
-    const uint8_t knobIdx = cc - 21; // 0..7 (Knob 1..8)
+    const uint8_t knobIdx = (cc <= 28) ? static_cast<uint8_t>(cc - 21) : static_cast<uint8_t>(cc - 29); // 0..7 (Knob 1..8)
+    const uint8_t prevSlot = surface.currentSlot();
     if (surface.applyContextualKnob(knobIdx, val)) {
       jp8Synth.setParameters(surface.parameters());
+    } else if (surface.activePage() == jp8::JP8Page::PATCH && knobIdx <= 2) {
+      if (surface.currentSlot() != prevSlot) {
+        loadPatchFromSdOrFactory(surface.currentSlot());
+        surface.setSelectedParam(knobIdx);
+      }
     }
     char valFormatted[24];
     surface.formatActiveParamValue(valFormatted, sizeof(valFormatted));
-    std::snprintf(statusBanner, sizeof(statusBanner), "KNOB %u -> %s: %s",
-                  static_cast<unsigned>(knobIdx + 1), surface.activeParamLabel(), valFormatted);
+    std::snprintf(statusBanner, sizeof(statusBanner), "K%u (CC%u) %s: %s",
+                  static_cast<unsigned>(knobIdx + 1), static_cast<unsigned>(cc),
+                  surface.activeParamLabel(), valFormatted);
     uiDirty = true;
     sendUsbWorkstationTelemetry();
     return;
@@ -1200,7 +1205,6 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
 
 void handlePitchBend(uint8_t channel, int bend) {
   if (channel < 1 || channel > 16) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   const float norm = std::clamp(static_cast<float>(bend) / 8192.0f, -1.0f, 1.0f);
   jp8Synth.setPitchBend(norm);
@@ -1209,7 +1213,6 @@ void handlePitchBend(uint8_t channel, int bend) {
 
 void handleProgramChange(uint8_t channel, uint8_t program) {
   if (channel < 1 || channel > 16 || program > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   lastMidiChannel = channel;
   loadPatchFromSdOrFactory(program % 64);
@@ -1220,7 +1223,6 @@ void handleProgramChange(uint8_t channel, uint8_t program) {
 
 void handleAfterTouchChannel(uint8_t channel, uint8_t pressure) {
   if (channel < 1 || channel > 16 || pressure > 127) return;
-  if (surface.midiChannel() != 0 && channel != surface.midiChannel()) return;
   trsMidiPacketCount++;
   lastMidiChannel = channel;
   uiDirty = true;
@@ -1388,7 +1390,7 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.drawRect(3, 48, 314, 127, COL_BORDER_SLATE);
 
   if (page == jp8::JP8Page::VCF) {
-    // --- PÁGINA CONTEXTUAL VCF: Curva Bode Sombreada IR3109 + Osciloscópio + 4 Faders ---
+    // --- PÁGINA CONTEXTUAL VCF: Curva Bode Sombreada IR3109 + Osciloscópio + 4 Faders (K1..K4) ---
     const int gx = 8, gy = 62, gw = 204, gh = 96;
     tft.fillRect(gx, gy, gw, gh, COL_CARD_BG);
     tft.drawRect(gx, gy, gw, gh, COL_BORDER_SLATE);
@@ -1407,9 +1409,9 @@ void drawJupiterDashboard(bool forceFull = false) {
                static_cast<unsigned>(p.vcfSlopeDb), p.vcfCutoffHz, p.vcfResonance);
 
     // Geometria da curva de resposta do filtro HPF + LPF IR3109
-    const float cutNorm = std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.3f, 0.06f, 0.92f);
-    const float hpfNorm = std::clamp(std::log2(std::max(20.0f, p.hpfCutoffHz) / 20.0f) / 6.5f, 0.0f, 0.35f);
-    const int hpfX  = gx + 8 + static_cast<int>(hpfNorm * 48.0f);
+    const float cutNorm = std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.2f, 0.06f, 0.96f);
+    const float hpfNorm = std::clamp(std::log2(std::max(20.0f, p.hpfCutoffHz) / 20.0f) / 6.2f, 0.0f, 1.0f);
+    const int hpfX  = gx + 8 + static_cast<int>(hpfNorm * 40.0f);
     const int kneeX = std::clamp(gx + 22 + static_cast<int>(cutNorm * (gw - 52)), hpfX + 14, gx + gw - 24);
     const int passY = gy + 44;
     const int peakY = std::clamp(passY - static_cast<int>(p.vcfResonance * 3.4f), gy + 6, passY);
@@ -1438,18 +1440,18 @@ void drawJupiterDashboard(bool forceFull = false) {
       prevSy = sy;
     }
 
-    // 4 Faders Verticais Roland Jupiter-8 à direita (HPF, CUT, RES, MOD)
-    drawRolandVerticalFader(218, 60, 20, 96, hpfNorm, "HPF", COL_JP8_CYAN);
-    drawRolandVerticalFader(242, 60, 20, 96, cutNorm, "CUT", COL_JP8_ORANGE);
-    drawRolandVerticalFader(266, 60, 20, 96, p.vcfResonance * 0.1f, "RES", COL_JP8_AMBER);
-    drawRolandVerticalFader(290, 60, 20, 96, p.vcfEnvMod * 0.1f, "MOD", COL_JP8_EMERALD);
+    // 4 Faders Verticais Roland Jupiter-8 à direita na ordem exata dos Knobs K1..K4 (CUT, RES, ENV, HPF)
+    drawRolandVerticalFader(218, 60, 20, 96, cutNorm,              "CUT", COL_JP8_ORANGE);
+    drawRolandVerticalFader(242, 60, 20, 96, p.vcfResonance * 0.1f, "RES", COL_JP8_AMBER);
+    drawRolandVerticalFader(266, 60, 20, 96, p.vcfEnvMod * 0.1f,    "ENV", COL_JP8_EMERALD);
+    drawRolandVerticalFader(290, 60, 20, 96, hpfNorm,               "HPF", COL_JP8_CYAN);
 
     tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
     tft.setCursor(8, 162);
     tft.printf("%-34.34s", statusBanner);
 
   } else if (page == jp8::JP8Page::ENV) {
-    // --- PÁGINA CONTEXTUAL ENV: Polígono ADSR Preenchido + 4 Faders Físicos A/D/S/R ---
+    // --- PÁGINA CONTEXTUAL ENV: Polígono ADSR Preenchido (K1..K4=ENV-1, K5..K8=ENV-2) ---
     const bool isEnv2 = surface.isEditingEnv2();
     const float att = isEnv2 ? p.env2AttackSec  : p.env1AttackSec;
     const float dec = isEnv2 ? p.env2DecaySec   : p.env1DecaySec;
@@ -1460,7 +1462,7 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.setTextSize(1);
     tft.setCursor(8, 51);
     tft.printf("%s | A:%.2fs D:%.2fs S:%3.0f%% R:%.2fs",
-               isEnv2 ? "ENV-2 (VCA)" : "ENV-1 (VCF)", att, dec, sus * 100.0f, rel);
+               isEnv2 ? "ENV-2 (K5..K8)" : "ENV-1 (K1..K4)", att, dec, sus * 100.0f, rel);
 
     const int gx = 8, gy = 62, gw = 204, gh = 96;
     tft.fillRect(gx, gy, gw, gh, COL_CARD_BG);
@@ -1472,10 +1474,10 @@ void drawJupiterDashboard(bool forceFull = false) {
 
     const int botY = gy + gh - 4;
     const int topY = gy + 8;
-    const float aNorm = std::clamp(att / 1.8f, 0.04f, 1.0f);
-    const float dNorm = std::clamp(dec / 2.5f, 0.05f, 1.0f);
+    const float aNorm = std::clamp(att / 2.5f, 0.04f, 1.0f);
+    const float dNorm = std::clamp(dec / 4.0f, 0.05f, 1.0f);
     const float sNorm = std::clamp(sus, 0.0f, 1.0f);
-    const float rNorm = std::clamp(rel / 3.0f, 0.05f, 1.0f);
+    const float rNorm = std::clamp(rel / 4.0f, 0.05f, 1.0f);
 
     const int x0 = gx + 6;
     const int xA = x0 + 10 + static_cast<int>(aNorm * 42.0f);
@@ -1500,102 +1502,121 @@ void drawJupiterDashboard(bool forceFull = false) {
 
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
     tft.setCursor(8, 162);
-    tft.printf("IR3R01 ENVELOPE GENERATOR | %-14.14s", statusBanner);
+    tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::VCO) {
-    // --- PÁGINA CONTEXTUAL VCO: Dual Oscillator Rack (VCO-1 & VCO-2) + Source Mix ---
+    // --- PÁGINA CONTEXTUAL VCO: Dual Oscillator Rack (K1..K4=VCO1, K5..K7=VCO2, K8=MIX) ---
     static constexpr const char* kWaveNames[5] = {"TRI", "SAW", "PULSE", "SQUARE", "NOISE"};
     // Card VCO-1
-    tft.fillRect(8, 54, 148, 92, COL_CARD_BG);
-    tft.drawRect(8, 54, 148, 92, COL_JP8_ORANGE);
-    tft.fillRect(8, 54, 148, 14, COL_JP8_ORANGE);
+    tft.fillRect(8, 52, 148, 86, COL_CARD_BG);
+    tft.drawRect(8, 52, 148, 86, COL_JP8_ORANGE);
+    tft.fillRect(8, 52, 148, 13, COL_JP8_ORANGE);
     tft.setTextColor(COL_BLACK, COL_JP8_ORANGE);
     tft.setTextSize(1);
-    tft.setCursor(14, 57);
-    tft.printf("VCO-1 MASTER (%+d OCT)", static_cast<int>(p.vco1OctaveShift));
+    tft.setCursor(14, 55);
+    tft.printf("VCO-1 K1..K4 (%+d OCT)", static_cast<int>(p.vco1OctaveShift));
 
-    drawWaveIcon(14, 73, 52, 34, p.vco1Wave, COL_JP8_CYAN);
+    drawWaveIcon(14, 70, 50, 32, p.vco1Wave, COL_JP8_CYAN);
     tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
-    tft.setCursor(72, 74);
-    tft.printf("WAVE:%s", kWaveNames[static_cast<int>(p.vco1Wave) % 5]);
+    tft.setCursor(70, 71);
+    tft.printf("K1:%s", kWaveNames[static_cast<int>(p.vco1Wave) % 5]);
     tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
-    tft.setCursor(72, 86);
-    tft.printf("PW:  %2.0f%%", p.vco1Pw * 100.0f);
+    tft.setCursor(70, 82);
+    tft.printf("K3:PW %2.0f%%", p.vco1Pw * 100.0f);
     tft.setTextColor(COL_JP8_CYAN, COL_CARD_BG);
-    tft.setCursor(72, 98);
-    tft.printf("XMOD:%.1f", p.crossModDepth);
+    tft.setCursor(70, 93);
+    tft.printf("K4:XM %.1f", p.crossModDepth);
 
     // Barra X-MOD no VCO-1
-    tft.fillRect(14, 114, 136, 8, COL_BG_DEEP);
-    tft.fillRect(15, 115, static_cast<int>(std::clamp(p.crossModDepth * 0.1f, 0.0f, 1.0f) * 134.0f), 6, COL_JP8_ORANGE);
+    tft.fillRect(14, 108, 136, 7, COL_BG_DEEP);
+    tft.fillRect(15, 109, static_cast<int>(std::clamp(p.crossModDepth * 0.1f, 0.0f, 1.0f) * 134.0f), 5, COL_JP8_ORANGE);
     tft.setTextColor(COL_TEXT_MUTED, COL_CARD_BG);
-    tft.setCursor(14, 126);
+    tft.setCursor(14, 120);
     tft.printf("PWM DEPTH: %.1f", p.vco1PwmDepth);
 
     // Card VCO-2
-    tft.fillRect(164, 54, 148, 92, COL_CARD_BG);
-    tft.drawRect(164, 54, 148, 92, COL_JP8_CYAN);
-    tft.fillRect(164, 54, 148, 14, COL_JP8_CYAN);
+    tft.fillRect(164, 52, 148, 86, COL_CARD_BG);
+    tft.drawRect(164, 52, 148, 86, COL_JP8_CYAN);
+    tft.fillRect(164, 52, 148, 13, COL_JP8_CYAN);
     tft.setTextColor(COL_BLACK, COL_JP8_CYAN);
-    tft.setCursor(170, 57);
-    tft.printf("VCO-2MOD (%s)", p.hardSync ? "SYNC ON" : "FREE");
+    tft.setCursor(170, 55);
+    tft.printf("VCO-2 K5..K7 (%s)", p.hardSync ? "SYNC" : "FREE");
 
-    drawWaveIcon(170, 73, 52, 34, p.vco2Wave, COL_JP8_ORANGE);
+    drawWaveIcon(170, 70, 50, 32, p.vco2Wave, COL_JP8_ORANGE);
     tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
-    tft.setCursor(228, 74);
-    tft.printf("WAVE:%s", kWaveNames[static_cast<int>(p.vco2Wave) % 5]);
+    tft.setCursor(226, 71);
+    tft.printf("K5:%s", kWaveNames[static_cast<int>(p.vco2Wave) % 5]);
     tft.setTextColor(COL_JP8_EMERALD, COL_CARD_BG);
-    tft.setCursor(228, 86);
-    tft.printf("DET:%+3.0fc", p.vco2FineCents);
+    tft.setCursor(226, 82);
+    tft.printf("K7:%+3.0fc", p.vco2FineCents);
     tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
-    tft.setCursor(228, 98);
-    tft.printf("OCT: %+d", static_cast<int>(p.vco2OctaveShift));
+    tft.setCursor(226, 93);
+    tft.printf("K6:OCT %+d", static_cast<int>(p.vco2OctaveShift));
 
-    // Barra Source Mix (VCO-1 <-> VCO-2) na base da página VCO
+    // Barra Source Mix (K8: VCO-1 <-> VCO-2) + statusBanner na base da página VCO
     tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
-    tft.setCursor(8, 152);
-    tft.printf("MIX VCO1 %2.0f%%", (1.0f - p.sourceMix) * 100.0f);
-    tft.fillRect(88, 152, 144, 10, COL_BG_DEEP);
-    tft.drawRect(88, 152, 144, 10, COL_BORDER_SLATE);
-    const int mixPos = 90 + static_cast<int>(std::clamp(p.sourceMix, 0.0f, 1.0f) * 132.0f);
-    tft.fillRect(mixPos - 4, 153, 8, 8, COL_JP8_ORANGE);
-    tft.setCursor(238, 152);
-    tft.printf("VCO2 %2.0f%%", p.sourceMix * 100.0f);
+    tft.setCursor(8, 143);
+    tft.printf("K8 MIX V1:%2.0f%%", (1.0f - p.sourceMix) * 100.0f);
+    tft.fillRect(94, 143, 136, 9, COL_BG_DEEP);
+    tft.drawRect(94, 143, 136, 9, COL_BORDER_SLATE);
+    const int mixPos = 96 + static_cast<int>(std::clamp(p.sourceMix, 0.0f, 1.0f) * 124.0f);
+    tft.fillRect(mixPos - 4, 144, 8, 7, COL_JP8_ORANGE);
+    tft.setCursor(236, 143);
+    tft.printf("V2:%2.0f%%", p.sourceMix * 100.0f);
+
+    tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
+    tft.setCursor(8, 159);
+    tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::MOD) {
-    // --- PÁGINA CONTEXTUAL MOD: LFO + Key Assign Mode + Portamento ---
-    tft.fillRect(8, 54, 198, 104, COL_CARD_BG);
-    tft.drawRect(8, 54, 198, 104, COL_BORDER_SLATE);
+    // --- PÁGINA CONTEXTUAL MOD: LFO Wave/Rate/Delay/VCF + Key Assign/Detune/Glide/Bend ---
+    static constexpr const char* kLfoNames[5] = {"SINE", "TRI", "SAW", "SQR", "S&H"};
+    static constexpr const char* kModeNames[4] = {"POLY-1", "POLY-2", "UNISON", "SOLO"};
+    tft.fillRect(8, 52, 204, 104, COL_CARD_BG);
+    tft.drawRect(8, 52, 204, 104, COL_BORDER_SLATE);
     tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
-    tft.setCursor(14, 60);
-    tft.printf("LFO RATE: %4.1f Hz | DELAY: %.2fs", p.lfoRateHz, p.lfoDelaySec);
+    tft.setCursor(14, 57);
+    tft.printf("K1:%s | K2:%.1fHz | K3:%.1fs",
+               kLfoNames[static_cast<int>(p.lfoWave) % 5], p.lfoRateHz, p.lfoDelaySec);
 
-    // Desenha onda senoidal/triangular modulada do LFO
-    const int midY = 104;
+    // Desenha a forma de onda real selecionada para o LFO (K1)
+    const int midY = 100;
     int prevY = midY;
-    for (int x = 0; x < 180; x += 3) {
-      const float ph = static_cast<float>(x) / 45.0f;
-      const float tri = 1.0f - 4.0f * std::fabs((ph - std::floor(ph)) - 0.5f);
-      const int y = midY - static_cast<int>(tri * 22.0f);
+    for (int x = 0; x < 186; x += 3) {
+      const float ph = static_cast<float>(x) / 46.5f;
+      const float frac = ph - std::floor(ph);
+      float val = 0.0f;
+      switch (p.lfoWave) {
+        case JP8LfoWave::SINE:      val = std::sin(frac * 6.2831853f); break;
+        case JP8LfoWave::TRIANGLE:  val = 1.0f - 4.0f * std::fabs(frac - 0.5f); break;
+        case JP8LfoWave::SAWTOOTH:  val = 1.0f - 2.0f * frac; break;
+        case JP8LfoWave::SQUARE:    val = (frac < 0.5f) ? 1.0f : -1.0f; break;
+        case JP8LfoWave::RANDOM_SH: val = (((static_cast<int>(ph * 2.0f) * 73) & 0x07) / 3.5f) - 1.0f; break;
+      }
+      const int y = midY - static_cast<int>(val * 20.0f);
       if (x > 0) tft.drawThickLine(14 + x - 3, prevY, 14 + x, y, COL_JP8_CYAN);
       prevY = y;
     }
 
-    static constexpr const char* kModeNames[4] = {"POLY-8", "UNISON", "SOLO", "SPLIT"};
     tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
-    tft.setCursor(14, 138);
-    tft.printf("KEY MODE: %-7s DETUNE:%.0fc",
-               kModeNames[static_cast<int>(p.keyMode) % 4], p.unisonDetuneCents);
+    tft.setCursor(14, 130);
+    tft.printf("K5:%-6s K6:%.0fc K8:+/-%.0fST",
+               kModeNames[static_cast<int>(p.keyMode) % 4], p.unisonDetuneCents, p.pitchBendRangeSemi);
 
-    drawRolandVerticalFader(218, 60, 26, 96, std::clamp(p.lfoRateHz / 25.0f, 0.0f, 1.0f), "LFO", COL_JP8_CYAN);
-    drawRolandVerticalFader(250, 60, 26, 96, std::clamp(p.lfoDelaySec / 2.5f, 0.0f, 1.0f), "DLY", COL_JP8_ORANGE);
-    drawRolandVerticalFader(282, 60, 26, 96, std::clamp(p.portamentoSec / 1.5f, 0.0f, 1.0f), "GLD", COL_JP8_EMERALD);
+    drawRolandVerticalFader(218, 60, 20, 96, std::clamp(p.lfoRateHz / 30.0f, 0.0f, 1.0f),    "RAT", COL_JP8_CYAN);
+    drawRolandVerticalFader(242, 60, 20, 96, std::clamp(p.lfoDelaySec / 3.0f, 0.0f, 1.0f),   "DLY", COL_JP8_ORANGE);
+    drawRolandVerticalFader(266, 60, 20, 96, std::clamp(p.vcfLfoMod / 10.0f, 0.0f, 1.0f),    "VCF", COL_JP8_AMBER);
+    drawRolandVerticalFader(290, 60, 20, 96, std::clamp(p.portamentoSec / 1.5f, 0.0f, 1.0f), "GLD", COL_JP8_EMERALD);
+
+    tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
+    tft.setCursor(8, 160);
+    tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::PATCH) {
     // --- PÁGINA CONTEXTUAL PATCH: Matriz Visual 8x2 de Bancos (A1..B8 / 64 Slots) ---
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
     tft.setCursor(8, 52);
-    tft.printf("64-PATCH MICROSD MATRIX | ACTIVE: %s", slotCode);
+    tft.printf("64-PATCH MATRIX | K1:SLOT K2:BANK K3:NUM [%s]", slotCode);
 
     const uint8_t curSlot = surface.currentSlot();
     const uint8_t baseBankSlot = (curSlot / 16) * 16;
@@ -1621,7 +1642,7 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.printf("PATCH: %-26.26s", p.patchName);
     tft.setTextColor(COL_JP8_CYAN, COL_PANEL_SLATE);
     tft.setCursor(8, 158);
-    tft.printf("STATUS: %-28.28s", statusBanner);
+    tft.printf("%-50.50s", statusBanner);
 
   } else {
     // --- PÁGINA CONTEXTUAL SYS: Compu-Tune 14-Bit Calibration (8 Vozes V1..V8) ---
@@ -1653,31 +1674,41 @@ void drawJupiterDashboard(bool forceFull = false) {
                AudioProcessorUsage(), static_cast<unsigned>(AudioMemoryUsage()));
     tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
     tft.setCursor(8, 159);
-    tft.printf("MIDI RX1 (31250) + USB | %-18.18s", statusBanner);
+    tft.printf("%-50.50s", statusBanner);
   }
 
   // ==========================================================================
-  // 4. DOCK INFERIOR DUAL-ENCODER CONTEXTUAL (y = 177..239)
+  // 4. DOCK INFERIOR: KNOB ATIVO + RACK VISUAL AO VIVO DOS 8 KNOBS (K1..K8)
   // ==========================================================================
-  // Card Esquerdo: ENC 1 (PARÂMETRO ATIVO)
+  const uint8_t activeK = surface.selectedParamIndex() & 0x07u;
+
+  // Card Esquerdo: KNOB SELECIONADO (NOME DO PARÂMETRO + VALOR + STATUS RX1)
   tft.fillRect(3, 178, 155, 59, COL_PANEL_SLATE);
   tft.drawRect(3, 178, 155, 59, COL_JP8_ORANGE);
   tft.fillRect(3, 178, 155, 13, COL_JP8_ORANGE);
   tft.setTextColor(COL_BLACK, COL_JP8_ORANGE);
   tft.setTextSize(1);
   tft.setCursor(8, 181);
-  tft.printf("ENC 1 - PARAM (%u/%u)",
-             static_cast<unsigned>(surface.selectedParamIndex() + 1),
-             static_cast<unsigned>(jp8::JP8ControlSurface::paramCountForPage(page)));
+  tft.printf("KNOB K%u (CC%u) [%s]",
+             static_cast<unsigned>(activeK + 1),
+             static_cast<unsigned>(21 + activeK),
+             kTabNames[static_cast<int>(page) % 6]);
 
   tft.setTextColor(COL_WHITE, COL_PANEL_SLATE);
+  tft.setTextSize(1);
+  tft.setCursor(8, 195);
+  tft.printf("%-23.23s", surface.activeParamLabel());
+
+  char valStr[24];
+  surface.formatActiveParamValue(valStr, sizeof(valStr));
+  tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
   tft.setTextSize(2);
-  tft.setCursor(8, 198);
-  tft.printf("%-12.12s", surface.activeParamLabel());
+  tft.setCursor(8, 206);
+  tft.printf("%-11.11s", valStr);
 
   tft.setTextColor(trsMidiPacketCount > 0 ? COL_JP8_EMERALD : (trsHeartbeatCount > 0 ? COL_JP8_CYAN : COL_TEXT_MUTED), COL_PANEL_SLATE);
   tft.setTextSize(1);
-  tft.setCursor(8, 224);
+  tft.setCursor(8, 226);
   if (trsMidiPacketCount > 0) {
     tft.printf("RX1 OK! CH:%u PKT:%lu",
                static_cast<unsigned>(lastMidiChannel),
@@ -1689,27 +1720,33 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.print("RX1 PIN0: WAIT 31250");
   }
 
-  // Card Direito: ENC 2 (VALOR FORMATADO + BARRA DE PROGRESSO)
+  // Card Direito: RACK VISUAL AO VIVO DOS 8 KNOBS (K1..K8) DA PÁGINA ATIVA
   tft.fillRect(162, 178, 155, 59, COL_PANEL_SLATE);
   tft.drawRect(162, 178, 155, 59, COL_JP8_CYAN);
   tft.fillRect(162, 178, 155, 13, COL_JP8_CYAN);
   tft.setTextColor(COL_BLACK, COL_JP8_CYAN);
   tft.setTextSize(1);
-  tft.setCursor(168, 181);
-  tft.print(surface.isFineMode() ? "ENC 2 - VALUE [FINE]" : "ENC 2 - VALUE [COARSE]");
+  tft.setCursor(167, 181);
+  tft.printf("8 KNOBS DA TELA (%s)", kTabNames[static_cast<int>(page) % 6]);
 
-  char valStr[24];
-  surface.formatActiveParamValue(valStr, sizeof(valStr));
-  tft.setTextColor(COL_JP8_IVORY, COL_PANEL_SLATE);
-  tft.setTextSize(2);
-  tft.setCursor(168, 198);
-  tft.printf("%-12.12s", valStr);
+  for (uint8_t k = 0; k < 8; ++k) {
+    const int kx = 166 + k * 18;
+    const int ky = 194;
+    const int kw = 15;
+    const int kh = 30;
+    const bool isSel = (k == activeK);
+    const float kn = surface.knobNormalized(k);
+    const int fillH = std::clamp(static_cast<int>(kn * static_cast<float>(kh - 4)), 2, kh - 4);
 
-  // Barra de progresso analógica do parâmetro ativo no rodapé direito
-  const float barNorm = surface.activeParamNormalized();
-  tft.fillRect(168, 223, 142, 8, COL_BG_DEEP);
-  tft.drawRect(168, 223, 142, 8, COL_BORDER_SLATE);
-  tft.fillRect(170, 225, static_cast<int>(barNorm * 138.0f), 4, COL_JP8_ORANGE);
+    tft.fillRect(kx, ky, kw, kh, COL_BG_DEEP);
+    tft.drawRect(kx, ky, kw, kh, isSel ? COL_JP8_ORANGE : COL_BORDER_SLATE);
+    tft.fillRect(kx + 2, ky + (kh - 2 - fillH), kw - 4, fillH, isSel ? COL_JP8_ORANGE : COL_JP8_CYAN);
+
+    tft.setTextColor(isSel ? COL_JP8_ORANGE : COL_JP8_IVORY, COL_PANEL_SLATE);
+    tft.setTextSize(1);
+    tft.setCursor(kx + 2, ky + kh + 3);
+    tft.printf("K%u", static_cast<unsigned>(k + 1));
+  }
 
   // Transmite APENAS as scanlines que mudaram em janela contínua SPI!
   tft.present(forceFull);
