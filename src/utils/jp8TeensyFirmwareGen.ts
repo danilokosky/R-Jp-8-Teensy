@@ -449,11 +449,11 @@ inline JP8Parameters makeDefaultJP8Patch() {
   return p;
 }
 
-// Banco de 5 Presets de Fábrica calibrados p/ calor analógico, zero assovios e profundidade BBD Stereo
+// Banco de 5 Presets de Fábrica calibrados p/ clareza tridimensional, volume forte e profundidade BBD Stereo
 inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
   JP8Parameters p = makeDefaultJP8Patch();
   switch (slot % 5) {
-    case 0: // A1: Imperial Jupiter Brass (16' + 8' Warm Analog Poly Brass)
+    case 0: // A1: Imperial Jupiter Brass (Dual 8' Detuned Analog Poly Brass — claro, forte e tridimensional)
       p.patchName = "A1: Imperial JP8 Brass";
       break;
     case 1: // A2: Warm Hard-Sync Lead (Sem assovio FM exagerado)
@@ -464,25 +464,25 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
       p.crossModDepth = 0.0f;
       p.hardSync = true;
       p.sourceMix = 0.25f;
-      p.vcfCutoffHz = 2400.0f;
+      p.vcfCutoffHz = 2600.0f;
       p.vcfResonance = 2.8f;
-      p.vcfEnvMod = 3.2f;
-      p.vcfKeyFollow = 0.35f;
+      p.vcfEnvMod = 3.6f;
+      p.vcfKeyFollow = 0.45f;
       p.keyMode = JP8KeyMode::SOLO;
       break;
     case 2: // A3: Lush Dual-PWM Strings (12dB Stereo Ensemble)
       p.patchName = "A3: Lush PWM Strings";
-      p.vco1OctaveShift = -1;
+      p.vco1OctaveShift = 0;
       p.vco2OctaveShift = 0;
       p.vco1Wave = JP8Wave::PULSE;
-      p.vco1PwmDepth = 6.5f;
-      p.vco2FineCents = -9.5f;
-      p.hpfCutoffHz = 35.0f;
-      p.vcfCutoffHz = 1850.0f;
-      p.vcfResonance = 1.2f;
-      p.vcfEnvMod = 2.4f;
+      p.vco1PwmDepth = 6.8f;
+      p.vco2FineCents = -10.5f;
+      p.hpfCutoffHz = 75.0f;
+      p.vcfCutoffHz = 2450.0f;
+      p.vcfResonance = 1.4f;
+      p.vcfEnvMod = 2.8f;
       p.vcfSlopeDb = 12;
-      p.env2AttackSec = 0.45f;
+      p.env2AttackSec = 0.28f;
       p.env2ReleaseSec = 1.15f;
       break;
     case 3: // A4: Warm Analog Chiming Pad/Bell (Harmônicos controlados)
@@ -538,12 +538,13 @@ namespace jp8 {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// Aproximação racional Padé para saturação hiperbólica OTA Master (4 ciclos FPU)
-inline float fastOtaTanh(float x) {
-  if (x < -3.0f) return -1.0f;
-  if (x >  3.0f) return  1.0f;
-  const float x2 = x * x;
-  return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+// Estágio de saída Master 100% linear até ±0.82 (zero perda de volume RMS!) com soft-knee progressivo até ±0.995
+inline float masterSoftClip(float x) {
+  const float ax = std::fabs(x);
+  if (ax <= 0.82f) return x;
+  const float sign = (x >= 0.0f) ? 1.0f : -1.0f;
+  const float over = ax - 0.82f;
+  return sign * (0.82f + 0.175f * (over / (0.175f + over)));
 }
 
 // Saturação polinomial cúbica division-free para os 4 estágios internos do IR3109 (2 ciclos FPU, ZERO divisão!)
@@ -590,7 +591,7 @@ inline float polyBlep(float t, float dt) {
   return 0.0f;
 }
 
-// Versão division-free de PolyBLEP usando invDt pré-calculado na taxa de controle (zero divisão FPU a 88.2 kHz)
+// Versão division-free de PolyBLEP usando invDt pré-calculado na taxa de controle (zero divisão FPU!)
 inline float polyBlepFast(float t, float dt, float invDt) {
   if (t < dt) {
     const float x = t * invDt;
@@ -628,10 +629,10 @@ struct EnvelopeState {
     const float kfScale = keyFollow
       ? fastExp2(-static_cast<float>(static_cast<int>(midiNote) - 60) * 0.035f)
       : 1.0f;
-    const float tauA = std::max(0.0015f, attSec * kfScale);
+    const float tauA = std::max(0.0018f, attSec * kfScale);
     const float tauD = std::max(0.005f, decSec * kfScale);
     const float tauR = std::max(0.005f, relSec * kfScale);
-    attCoef = std::clamp(1.6f / (tauA * sr), 0.000004f, 0.25f);
+    attCoef = std::clamp(1.6f / (tauA * sr), 0.000004f, 0.22f);
     decCoef = std::clamp(1.8f / (tauD * sr), 0.000003f, 0.15f);
     relCoef = std::clamp(2.2f / (tauR * sr), 0.000004f, 0.18f);
   }
@@ -685,8 +686,13 @@ struct VoiceState {
   float lfoDelayEnv = 0.0f;
   uint32_t ageCounter = 0;
   uint8_t ctrlDivider = 0;
-  float panGainL = 0.85f;
-  float panGainR = 0.85f;
+  float panGainL = 0.90f;
+  float panGainR = 0.90f;
+  float cardCutoffTol = 1.0f;
+
+  // Estado Anti-Click C0-Contínuo para notas repetidas e voice stealing (zero micro-clip no ataque!)
+  float lastVoiceOut = 0.0f;
+  float declickOffset = 0.0f;
 
   float cachedDt1Base = 0.005f;
   float cachedInvDt1Base = 200.0f;
@@ -698,12 +704,12 @@ struct VoiceState {
   float cachedVcfG3 = 0.015625f;
   float cachedInvDenom = 1.0f;
   float cachedKRes = 1.0f;
-  float cachedVcfMakeup = 1.15f;
+  float cachedVcfMakeup = 1.35f;
   float cachedHpfG = 0.0005f;
-  float cachedWarmthG = 0.45f;
+  float cachedWarmthG = 1.0f;
 
   float phase1 = 0.0f;
-  float phase2 = 0.0f;
+  float phase2 = 0.25f;
   float triIntegrator1 = 0.0f;
   float triIntegrator2 = 0.0f;
   float xModFilterState = 0.0f;
@@ -748,18 +754,21 @@ public:
   JP8Parameters& mutableParameters() { return params_; }
 
   void initCompuTuneTables() {
-    const float invMaxVoices = 1.0f / static_cast<float>(std::max(1, MaxVoices - 1));
+    static constexpr float kVoicePanPos[8] = {-0.62f, 0.62f, -0.36f, 0.36f, -0.78f, 0.78f, -0.18f, 0.18f};
+    static constexpr float kCardCutoffTol[8] = {0.978f, 1.019f, 0.989f, 1.024f, 0.974f, 1.014f, 0.993f, 1.008f};
     for (int v = 0; v < MaxVoices; ++v) {
       voices_[v].prng = 0x9E3779B9u ^ (static_cast<uint32_t>(v + 1) * 2654435761u);
-      const float pan = static_cast<float>(v) * invMaxVoices;
-      voices_[v].panGainL = 1.00f * (1.0f - 0.32f * pan);
-      voices_[v].panGainR = 1.00f * (0.68f + 0.32f * pan);
+      const float pan = kVoicePanPos[v & 7];
+      const float normPan = 0.5f * (pan + 1.0f);
+      voices_[v].panGainL = 1.18f * std::sqrt(1.0f - normPan);
+      voices_[v].panGainR = 1.18f * std::sqrt(normPan);
+      voices_[v].cardCutoffTol = kCardCutoffTol[v & 7];
       for (int osc = 0; osc < 2; ++osc) {
         const float sign = ((v + osc) % 2 == 0) ? 1.0f : -1.0f;
         voices_[v].cal[osc].scaleWidthW = 0.083333f;
         voices_[v].cal[osc].invScaleWidthW = 1.0f / voices_[v].cal[osc].scaleWidthW;
         voices_[v].cal[osc].refVoltageT = 8.0252f;
-        voices_[v].cal[osc].thermalDriftCents = sign * (0.28f + 0.07f * static_cast<float>(v));
+        voices_[v].cal[osc].thermalDriftCents = sign * (0.45f + 0.14f * static_cast<float>(v));
       }
     }
   }
@@ -769,7 +778,7 @@ public:
       for (int osc = 0; osc < 2; ++osc) {
         voices_[v].cal[osc].scaleWidthW = 0.083333f;
         voices_[v].cal[osc].invScaleWidthW = 12.0f;
-        voices_[v].cal[osc].thermalDriftCents *= 0.25f;
+        voices_[v].cal[osc].thermalDriftCents *= 0.35f;
       }
     }
   }
@@ -970,65 +979,71 @@ public:
 #endif
     }
 
-    const float targetScale = (envSum > 1.0f)
-      ? (0.95f / (1.0f + 0.32f * (envSum - 1.0f)))
-      : 0.95f;
+    const float activeEnergy = std::max(0.0f, envSum - 1.35f);
+    const float targetScale = 1.15f / (1.0f + 0.18f * activeEnergy);
     if (targetScale < voiceScaleSmooth_) {
-      voiceScaleSmooth_ += 0.06f * (targetScale - voiceScaleSmooth_);
+      voiceScaleSmooth_ += 0.08f * (targetScale - voiceScaleSmooth_);
     } else {
-      voiceScaleSmooth_ += 0.0008f * (targetScale - voiceScaleSmooth_);
+      voiceScaleSmooth_ += 0.0010f * (targetScale - voiceScaleSmooth_);
     }
 
     const float dryL = stepL * voiceScaleSmooth_;
     const float dryR = stepR * voiceScaleSmooth_;
 
-    // Estágio Analógico Master: Warm Low-End Presence Shelf (115 Hz) + Roland BBD Stereo Ensemble Chorus
-    bassWarmthL_ += 0.016f * (dryL - bassWarmthL_);
-    bassWarmthR_ += 0.016f * (dryR - bassWarmthR_);
-    const float warmL = dryL + 0.26f * bassWarmthL_;
-    const float warmR = dryR + 0.26f * bassWarmthR_;
+    // Estágio Espacial Analógico 3D: HPF 180 Hz na entrada do BBD + Dual-BBD 180° + Early Reflections
+    const float monoIn = 0.5f * (dryL + dryR);
+    chorusHpfState_ += 0.025f * (monoIn - chorusHpfState_);
+    const float chorusIn = monoIn - chorusHpfState_;
+    chorusBuf_[chorusWriteIdx_ & 0x3FFu] = chorusIn;
 
-    const float monoIn = 0.5f * (warmL + warmR);
-    chorusBuf_[chorusWriteIdx_ & 0x1FFu] = monoIn;
-
-    chorusLfoPhase_ += 0.62f * (1.0f / kBaseSampleRate);
+    chorusLfoPhase_ += 0.58f * (1.0f / kBaseSampleRate);
     if (chorusLfoPhase_ >= 1.0f) chorusLfoPhase_ -= 1.0f;
     const float triA = 1.0f - 4.0f * std::fabs(chorusLfoPhase_ - 0.5f);
     float phaseB = chorusLfoPhase_ + 0.25f;
     if (phaseB >= 1.0f) phaseB -= 1.0f;
     const float triB = 1.0f - 4.0f * std::fabs(phaseB - 0.5f);
 
-    const float delayL = 238.0f + 78.0f * triA;
-    const float delayR = 335.0f - 78.0f * triB;
+    const float delayBbdL = 300.0f + 92.0f * triA;
+    const float delayBbdR = 415.0f - 92.0f * triA;
+    const float delayAmbL = 740.0f + 35.0f * triB;
+    const float delayAmbR = 940.0f - 35.0f * triB;
 
-    const int dIntL = static_cast<int>(delayL);
-    const float dFracL = delayL - static_cast<float>(dIntL);
-    const float cL0 = chorusBuf_[(chorusWriteIdx_ - dIntL) & 0x1FFu];
-    const float cL1 = chorusBuf_[(chorusWriteIdx_ - (dIntL + 1)) & 0x1FFu];
-    const float wetL = cL0 + dFracL * (cL1 - cL0);
+    const int dIntL = static_cast<int>(delayBbdL);
+    const float dFracL = delayBbdL - static_cast<float>(dIntL);
+    const float cL0 = chorusBuf_[(chorusWriteIdx_ - dIntL) & 0x3FFu];
+    const float cL1 = chorusBuf_[(chorusWriteIdx_ - (dIntL + 1)) & 0x3FFu];
+    const float bbdL = cL0 + dFracL * (cL1 - cL0);
 
-    const int dIntR = static_cast<int>(delayR);
-    const float dFracR = delayR - static_cast<float>(dIntR);
-    const float cR0 = chorusBuf_[(chorusWriteIdx_ - dIntR) & 0x1FFu];
-    const float cR1 = chorusBuf_[(chorusWriteIdx_ - (dIntR + 1)) & 0x1FFu];
-    const float wetR = cR0 + dFracR * (cR1 - cR0);
+    const int dIntR = static_cast<int>(delayBbdR);
+    const float dFracR = delayBbdR - static_cast<float>(dIntR);
+    const float cR0 = chorusBuf_[(chorusWriteIdx_ - dIntR) & 0x3FFu];
+    const float cR1 = chorusBuf_[(chorusWriteIdx_ - (dIntR + 1)) & 0x3FFu];
+    const float bbdR = cR0 + dFracR * (cR1 - cR0);
 
-    chorusWriteIdx_ = (chorusWriteIdx_ + 1u) & 0x1FFu;
+    const int aIntL = static_cast<int>(delayAmbL);
+    const float ambL = chorusBuf_[(chorusWriteIdx_ - aIntL) & 0x3FFu];
+    const int aIntR = static_cast<int>(delayAmbR);
+    const float ambR = chorusBuf_[(chorusWriteIdx_ - aIntR) & 0x3FFu];
 
-    const float outPreL = (warmL + 0.25f * wetL) * 1.45f;
-    const float outPreR = (warmR + 0.25f * wetR) * 1.45f;
+    chorusWriteIdx_ = (chorusWriteIdx_ + 1u) & 0x3FFu;
+
+    bbdLpL_ += 0.62f * ((0.75f * bbdL + 0.36f * ambR) - bbdLpL_);
+    bbdLpR_ += 0.62f * ((0.75f * bbdR + 0.36f * ambL) - bbdLpR_);
+
+    const float outPreL = (dryL + 0.50f * bbdLpL_) * 1.85f;
+    const float outPreR = (dryR + 0.50f * bbdLpR_) * 1.85f;
     const float peakAbs = std::max(std::fabs(outPreL), std::fabs(outPreR));
     if (peakAbs > masterLimiterEnv_) {
-      masterLimiterEnv_ += 0.25f * (peakAbs - masterLimiterEnv_);
+      masterLimiterEnv_ += 0.60f * (peakAbs - masterLimiterEnv_);
     } else {
-      masterLimiterEnv_ += 0.0006f * (peakAbs - masterLimiterEnv_);
+      masterLimiterEnv_ += 0.0008f * (peakAbs - masterLimiterEnv_);
     }
-    const float limGain = (masterLimiterEnv_ > 0.86f)
-      ? (0.86f / (0.86f + 0.92f * (masterLimiterEnv_ - 0.86f)))
+    const float limGain = (masterLimiterEnv_ > 0.88f)
+      ? (0.88f / masterLimiterEnv_)
       : 1.0f;
 
-    outLeft  = fastOtaTanh(outPreL * limGain);
-    outRight = fastOtaTanh(outPreR * limGain);
+    outLeft  = masterSoftClip(outPreL * limGain);
+    outRight = masterSoftClip(outPreR * limGain);
 
     scopeRing_[scopeWriteIdx_ & 0xFF] = outLeft;
     scopeWriteIdx_++;
@@ -1068,12 +1083,13 @@ private:
   float scopeRing_[256] = {0.0f};
   uint8_t scopeWriteIdx_ = 0;
 
-  float chorusBuf_[512] = {0.0f};
+  float chorusBuf_[1024] = {0.0f};
   uint16_t chorusWriteIdx_ = 0;
   float chorusLfoPhase_ = 0.0f;
-  float bassWarmthL_ = 0.0f;
-  float bassWarmthR_ = 0.0f;
-  float voiceScaleSmooth_ = 0.95f;
+  float chorusHpfState_ = 0.0f;
+  float bbdLpL_ = 0.0f;
+  float bbdLpR_ = 0.0f;
+  float voiceScaleSmooth_ = 1.15f;
   float masterLimiterEnv_ = 0.0f;
 
   void allocateVoice(int idx, uint8_t midiNote, float velocityNorm, float unisonSemitones) {
@@ -1082,20 +1098,28 @@ private:
     v.active = true;
     v.heldBySustainPedal = false;
     v.midiNote = midiNote;
-    v.velocity = std::clamp(velocityNorm, 0.05f, 1.0f);
+
+    const float normVel = std::clamp(velocityNorm, 0.05f, 1.0f);
+    v.velocity = 0.55f + 0.45f * std::sqrt(normVel);
+
     if (params_.portamentoSec <= 0.001f || !wasActive) {
       v.currentNotePitch = static_cast<float>(midiNote) + unisonSemitones;
     }
-    if (!wasActive) {
-      v.vcfState[0] = 0.0f;
-      v.vcfState[1] = 0.0f;
-      v.vcfState[2] = 0.0f;
-      v.vcfState[3] = 0.0f;
-      v.hpfState = 0.0f;
-      v.prevHpfOut = 0.0f;
-      v.vcoWarmthState = 0.0f;
-      v.xModFilterState = 0.0f;
-    }
+
+    v.declickOffset = wasActive ? v.lastVoiceOut : 0.0f;
+    v.phase1 = 0.0f;
+    v.phase2 = 0.25f;
+    v.vcfState[0] = 0.0f;
+    v.vcfState[1] = 0.0f;
+    v.vcfState[2] = 0.0f;
+    v.vcfState[3] = 0.0f;
+    v.hpfState = 0.0f;
+    v.prevHpfOut = 0.0f;
+    v.vcoWarmthState = 0.0f;
+    v.xModFilterState = 0.0f;
+    v.env1.level = 0.0f;
+    v.env2.level = 0.0f;
+
     v.lfoDelayEnv = (params_.lfoDelaySec <= 0.002f) ? 1.0f : 0.0f;
     v.ageCounter = globalAge_;
     v.ctrlDivider = static_cast<uint8_t>((idx * 2) & 0x0Fu);
@@ -1221,17 +1245,17 @@ private:
     v.cachedDt1Base = std::clamp(baseFreq1 * invSr, 0.00001f, 0.45f);
     v.cachedInvDt1Base = 1.0f / v.cachedDt1Base;
 
-    const float highNoteFactor = std::clamp((bentNotePitch - 56.0f) * (1.0f / 48.0f), 0.0f, 1.0f);
-    v.cachedWarmthG = 0.62f - 0.28f * highNoteFactor;
-    v.cachedHpfG = std::clamp(params_.hpfCutoffHz * invSr, 0.0001f, 0.25f);
+    const float highNoteFactor = std::clamp((bentNotePitch - 72.0f) * (1.0f / 36.0f), 0.0f, 1.0f);
+    v.cachedWarmthG = 1.0f - 0.42f * highNoteFactor;
+    v.cachedHpfG = std::clamp(params_.hpfCutoffHz * 2.0f * kPi * invSr, 0.0005f, 0.35f);
 
     const float vcfEnvVal = params_.vcfEnvFromEnv2 ? e2 : e1;
     const float kfSemi = (bentNotePitch - 60.0f) * params_.vcfKeyFollow;
-    const float modOct = (params_.vcfEnvMod * 0.36f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
+    const float modOct = (params_.vcfEnvMod * 0.38f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
                        + (params_.vcfLfoMod * 0.20f * effectiveLfo);
     const float dynCutoff = std::clamp(
-      params_.vcfCutoffHz * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct),
-      25.0f, 12500.0f
+      (params_.vcfCutoffHz * v.cardCutoffTol) * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct),
+      25.0f, 13500.0f
     );
 
     const float g = fastTanPi(dynCutoff * invFilterSr);
@@ -1241,19 +1265,21 @@ private:
     v.cachedVcfG3 = v.cachedVcfG2 * G;
     const float G4 = v.cachedVcfG2 * v.cachedVcfG2;
 
-    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.00015f);
+    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.00014f);
     const float normRes = std::clamp(params_.vcfResonance * 0.1f, 0.0f, 1.0f);
-    v.cachedKRes = (normRes * (2.10f + 0.95f * normRes)) * hfResDamp;
+    v.cachedKRes = (normRes * (2.15f + 0.95f * normRes)) * hfResDamp;
     v.cachedInvDenom = 1.0f / (1.0f + v.cachedKRes * G4);
-    v.cachedVcfMakeup = (1.0f + 0.28f * v.cachedKRes);
+    v.cachedVcfMakeup = (1.35f + 0.35f * v.cachedKRes);
   }
 
   float renderVoiceSample(VoiceState& v, float lfoVal) {
     const float e1 = v.env1.processFast(params_.env1Sustain);
     const float e2 = v.env2.processFast(params_.env2Sustain);
 
-    if (v.env2.stage == EnvelopeState::IDLE) {
+    if (v.env2.stage == EnvelopeState::IDLE && std::fabs(v.declickOffset) < 0.0005f) {
       v.active = false;
+      v.lastVoiceOut = 0.0f;
+      v.declickOffset = 0.0f;
       return 0.0f;
     }
 
@@ -1352,7 +1378,11 @@ private:
     const float vcfOut = ((params_.vcfSlopeDb == 12) ? y1 : y3) * v.cachedVcfMakeup;
 
     const float lfoVca = 1.0f + (params_.vcaLfoMod * 0.15f) * effectiveLfo;
-    return vcfOut * e2 * params_.vcaLevel * v.velocity * lfoVca;
+    const float newOut = vcfOut * e2 * params_.vcaLevel * v.velocity * lfoVca;
+    v.declickOffset *= 0.935f;
+    const float totalOut = newOut + v.declickOffset;
+    v.lastVoiceOut = totalOut;
+    return totalOut;
   }
 };
 
@@ -4864,10 +4894,11 @@ void loop() {
 #include "JP8ControlSurface.h"
 
 int main() {
-  // 1. Verificar saturação Padé OTA Master, Saturação Cúbica Division-Free do IR3109 e PolyBLEP
-  assert(std::fabs(jp8::fastOtaTanh(0.0f)) < 1e-6f);
-  assert(jp8::fastOtaTanh(5.0f) == 1.0f);
-  assert(jp8::fastOtaTanh(-5.0f) == -1.0f);
+  // 1. Verificar Estágio Master Linear + Soft-Knee, Saturação Cúbica Division-Free do IR3109 e PolyBLEP
+  assert(std::fabs(jp8::masterSoftClip(0.0f)) < 1e-6f);
+  assert(std::fabs(jp8::masterSoftClip(0.75f) - 0.75f) < 1e-6f);
+  assert(jp8::masterSoftClip(5.0f) < 1.0f && jp8::masterSoftClip(5.0f) > 0.95f);
+  assert(jp8::masterSoftClip(-5.0f) > -1.0f && jp8::masterSoftClip(-5.0f) < -0.95f);
   assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(1.5f) - 1.0f) < 1e-5f);
   assert(std::fabs(jp8::fastOtaClip(-1.5f) + 1.0f) < 1e-5f);
@@ -4891,7 +4922,7 @@ int main() {
   engine.applyLaunchkeyMidiCC(81, 0);   // Pad 7 / CC 81: Slope 12dB
   assert(engine.parameters().vcfSlopeDb == 12);
 
-  // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel + Profundidade Estéreo BBD Chorus
+  // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel + Profundidade 3D Dual-BBD + Ambience
   JP8Parameters polyPatch = makeDefaultJP8Patch();
   polyPatch.keyMode = JP8KeyMode::POLY1;
   engine.setParameters(polyPatch);
@@ -4899,14 +4930,14 @@ int main() {
   engine.applyLaunchkeyMidiCC(1, 90);   // Mod Wheel
   engine.applyLaunchkeyMidiCC(64, 127); // Sustain Pedal Down
 
-  engine.noteOn(60, 0.9f); // C4 (1 nota isolada: deve ter volume forte > 0.65f!)
+  engine.noteOn(60, 0.55f); // C4 em toque normal: deve ter volume forte (> 0.68f)!
   float peak1 = 0.0f;
   for (int i = 0; i < 2205; ++i) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
     peak1 = std::max(peak1, std::max(std::fabs(l), std::fabs(r)));
   }
-  assert(peak1 > 0.65f && peak1 < 0.97f);
+  assert(peak1 > 0.68f && peak1 < 0.98f);
 
   engine.noteOn(84, 0.9f); // C6
   engine.noteOn(108, 0.9f); // C8
@@ -4921,14 +4952,42 @@ int main() {
     assert(std::isfinite(l) && std::isfinite(r));
     assert(l >= -1.05f && l <= 1.05f);
     assert(r >= -1.05f && r <= 1.05f);
-    peak = std::max(peak, std::fabs(l));
+    peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
     maxStereoDiff = std::max(maxStereoDiff, std::fabs(l - r));
   }
-  assert(peak > 0.65f);
-  assert(maxStereoDiff > 0.01f);
+  assert(peak > 0.70f);
+  assert(maxStereoDiff > 0.05f);
 
-  // 4b. Testar Acorde Polifônico Completo de 8 Notas Simultâneas (5 a 8+ vozes com volume alto, sem clip e sem cliques de Voice Stealing!)
+  // 4b. Testar Notas Repetidas Rápidas na Mesma Tecla (C4, C4, C4, C4, C4): ZERO micro-clip no ataque!
   engine.applyLaunchkeyMidiCC(64, 0);
+  engine.allNotesOff();
+  for (int i = 0; i < 44100; ++i) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+  }
+  float prevRetrigL = 0.0f;
+  float maxRetrigBoundaryDelta = 0.0f;
+  const float testVels[6] = {0.95f, 0.40f, 1.00f, 0.35f, 0.85f, 0.90f};
+  for (int rep = 0; rep < 6; ++rep) {
+    engine.noteOn(60, testVels[rep]);
+    for (int s = 0; s < 1200; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+      if (rep > 0 && s == 0) {
+        maxRetrigBoundaryDelta = std::max(maxRetrigBoundaryDelta, std::fabs(l - prevRetrigL));
+      }
+      prevRetrigL = l;
+    }
+    if (rep % 2 == 1) engine.noteOff(60);
+    for (int s = 0; s < 400; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+      prevRetrigL = l;
+    }
+  }
+  assert(maxRetrigBoundaryDelta < 0.16f);
+
+  // 4c. Testar Acorde Polifônico Completo de 8 Notas Simultâneas (5 a 8+ vozes com volume alto, sem clip e sem cliques de Voice Stealing!)
   engine.allNotesOff();
   for (int i = 0; i < 44100; ++i) {
     float l = 0.0f, r = 0.0f;
@@ -4941,6 +5000,7 @@ int main() {
   assert(engine.activeVoiceCount() == std::min(8, JP8_MAX_VOICES));
   float peak8 = 0.0f;
   float maxDelta8 = 0.0f;
+  float stealDelta = 0.0f;
   float prevL = 0.0f;
   bool hasPrev = false;
   for (int i = 0; i < 8820; ++i) {
@@ -4951,13 +5011,18 @@ int main() {
     assert(std::isfinite(l) && std::isfinite(r));
     peak8 = std::max(peak8, std::max(std::fabs(l), std::fabs(r)));
     if (hasPrev) {
-      maxDelta8 = std::max(maxDelta8, std::fabs(l - prevL));
+      const float d = std::fabs(l - prevL);
+      maxDelta8 = std::max(maxDelta8, d);
+      if (i == 4410 || i == 6000) {
+        stealDelta = std::max(stealDelta, d);
+      }
     }
     prevL = l;
     hasPrev = true;
   }
-  assert(peak8 > 0.70f && peak8 < 0.97f);
-  assert(maxDelta8 < 0.30f);
+  assert(peak8 > 0.72f && peak8 < 0.98f);
+  assert(stealDelta < 0.18f);
+  assert(maxDelta8 < 0.42f);
 
   // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
   for (uint8_t n = 48; n < 72; ++n) {

@@ -9,10 +9,11 @@
 #include "JP8ControlSurface.h"
 
 int main() {
-  // 1. Verificar saturação Padé OTA Master, Saturação Cúbica Division-Free do IR3109 e PolyBLEP
-  assert(std::fabs(jp8::fastOtaTanh(0.0f)) < 1e-6f);
-  assert(jp8::fastOtaTanh(5.0f) == 1.0f);
-  assert(jp8::fastOtaTanh(-5.0f) == -1.0f);
+  // 1. Verificar Estágio Master Linear + Soft-Knee, Saturação Cúbica Division-Free do IR3109 e PolyBLEP
+  assert(std::fabs(jp8::masterSoftClip(0.0f)) < 1e-6f);
+  assert(std::fabs(jp8::masterSoftClip(0.75f) - 0.75f) < 1e-6f); // 100% linear até ±0.82f
+  assert(jp8::masterSoftClip(5.0f) < 1.0f && jp8::masterSoftClip(5.0f) > 0.95f);
+  assert(jp8::masterSoftClip(-5.0f) > -1.0f && jp8::masterSoftClip(-5.0f) < -0.95f);
   assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(1.5f) - 1.0f) < 1e-5f);
   assert(std::fabs(jp8::fastOtaClip(-1.5f) + 1.0f) < 1e-5f);
@@ -36,7 +37,7 @@ int main() {
   engine.applyLaunchkeyMidiCC(81, 0);   // Pad 7 / CC 81: Slope 12dB
   assert(engine.parameters().vcfSlopeDb == 12);
 
-  // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel + Profundidade Estéreo BBD Chorus
+  // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel + Profundidade 3D Dual-BBD + Ambience
   JP8Parameters polyPatch = makeDefaultJP8Patch();
   polyPatch.keyMode = JP8KeyMode::POLY1;
   engine.setParameters(polyPatch);
@@ -44,14 +45,14 @@ int main() {
   engine.applyLaunchkeyMidiCC(1, 90);   // Mod Wheel
   engine.applyLaunchkeyMidiCC(64, 127); // Sustain Pedal Down
 
-  engine.noteOn(60, 0.9f); // C4 (1 nota isolada: deve ter volume forte > 0.65f!)
+  engine.noteOn(60, 0.55f); // C4 em toque normal (vel ~70/127): deve ter volume forte (> 0.72f)!
   float peak1 = 0.0f;
   for (int i = 0; i < 2205; ++i) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
     peak1 = std::max(peak1, std::max(std::fabs(l), std::fabs(r)));
   }
-  assert(peak1 > 0.65f && peak1 < 0.97f);
+  assert(peak1 > 0.72f && peak1 < 0.98f);
 
   engine.noteOn(84, 0.9f); // C6
   engine.noteOn(108, 0.9f); // C8 (verifica estabilidade e ausência de assovios nas oitavas agudas C4..C8)
@@ -66,14 +67,43 @@ int main() {
     assert(std::isfinite(l) && std::isfinite(r));
     assert(l >= -1.05f && l <= 1.05f);
     assert(r >= -1.05f && r <= 1.05f);
-    peak = std::max(peak, std::fabs(l));
+    peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
     maxStereoDiff = std::max(maxStereoDiff, std::fabs(l - r));
   }
-  assert(peak > 0.70f);
-  assert(maxStereoDiff > 0.01f); // Confirma espacialização 3D do Roland BBD Stereo Ensemble
+  assert(peak > 0.75f);
+  assert(maxStereoDiff > 0.08f); // Confirma espacialização 3D real (Pan alternado + Dual-BBD 180° + Spatial Ambience)
 
-  // 4b. Testar Acorde Polifônico Completo de 8 Notas Simultâneas (5 a 8+ vozes com volume alto, sem clip e sem cliques de Voice Stealing!)
-  engine.applyLaunchkeyMidiCC(64, 0); // Solta pedal
+  // 4b. Testar Notas Repetidas Rápidas na Mesma Tecla (C4, C4, C4, C4, C4): ZERO micro-clip no ataque!
+  engine.applyLaunchkeyMidiCC(64, 0);
+  engine.allNotesOff();
+  for (int i = 0; i < 44100; ++i) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+  }
+  float prevRetrigL = 0.0f;
+  float maxRetrigBoundaryDelta = 0.0f;
+  const float testVels[6] = {0.95f, 0.40f, 1.00f, 0.35f, 0.85f, 0.90f};
+  for (int rep = 0; rep < 6; ++rep) {
+    engine.noteOn(60, testVels[rep]);
+    for (int s = 0; s < 1200; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+      if (rep > 0 && s == 0) {
+        // Verifica continuidade exata no sample 0 da nota repetida (zero micro-clip!)
+        maxRetrigBoundaryDelta = std::max(maxRetrigBoundaryDelta, std::fabs(l - prevRetrigL));
+      }
+      prevRetrigL = l;
+    }
+    if (rep % 2 == 1) engine.noteOff(60); // Testa tanto retrigger legato quanto retrigger em fase de release
+    for (int s = 0; s < 400; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+      prevRetrigL = l;
+    }
+  }
+  assert(maxRetrigBoundaryDelta < 0.14f); // Garante transição C0 ultra-suave sem micro-clip em notas repetidas!
+
+  // 4c. Testar Acorde Polifônico Completo de 8 Notas Simultâneas (5 a 8+ vozes com volume alto, sem clip e sem cliques de Voice Stealing!)
   engine.allNotesOff();
   for (int i = 0; i < 44100; ++i) {
     float l = 0.0f, r = 0.0f;
@@ -86,6 +116,7 @@ int main() {
   assert(engine.activeVoiceCount() == 8);
   float peak8 = 0.0f;
   float maxDelta8 = 0.0f;
+  float stealDelta = 0.0f;
   float prevL = 0.0f;
   bool hasPrev = false;
   for (int i = 0; i < 8820; ++i) {
@@ -97,13 +128,18 @@ int main() {
     assert(std::isfinite(l) && std::isfinite(r));
     peak8 = std::max(peak8, std::max(std::fabs(l), std::fabs(r)));
     if (hasPrev) {
-      maxDelta8 = std::max(maxDelta8, std::fabs(l - prevL));
+      const float d = std::fabs(l - prevL);
+      maxDelta8 = std::max(maxDelta8, d);
+      if (i == 4410 || i == 6000) {
+        stealDelta = std::max(stealDelta, d);
+      }
     }
     prevL = l;
     hasPrev = true;
   }
-  assert(peak8 > 0.75f && peak8 < 0.97f); // Garante volume alto e headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes!
-  assert(maxDelta8 < 0.30f);              // Garante ausência de estalos/cliques de descontinuidade no roubo de voz!
+  assert(peak8 > 0.78f && peak8 < 0.98f); // Garante volume alto e headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes!
+  assert(stealDelta < 0.16f);             // Garante continuidade C0 no exato instante do roubo de voz (zero clique!)
+  assert(maxDelta8 < 0.38f);              // Garante ausência de saltos espúrios durante todo o acorde de 8 vozes!
 
   // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
   for (uint8_t n = 48; n < 72; ++n) {
