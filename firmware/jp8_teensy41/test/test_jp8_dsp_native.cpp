@@ -278,6 +278,8 @@ int main() {
   assert(surface.activePage() == jp8::JP8Page::FX);
   assert(surface.parameters().delayEnabled == false);
   assert(surface.parameters().reverbEnabled == false);
+  assert(surface.parameters().delayMode == 1);  // Default: STUDIO
+  assert(surface.parameters().reverbMode == 2); // Default: HALL
 
   // Switches R1 (Pad 8 / CC 51 -> Delay ON) e R2 (Pad 7 / CC 50 -> Reverb ON)
   surface.applyContextualRightPad(1, rightPadChanged, bannerBuf, sizeof(bannerBuf));
@@ -285,40 +287,71 @@ int main() {
   surface.applyContextualRightPad(2, rightPadChanged, bannerBuf, sizeof(bannerBuf));
   assert(rightPadChanged == true && surface.parameters().reverbEnabled == true);
 
+  // Switch R4 (Pad 16 / CC 43 -> Reverb Mode: STEREO -> STUDIO -> HALL)
+  surface.applyContextualRightPad(4, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged == true && surface.parameters().reverbMode == 0); // STEREO
+  surface.applyContextualRightPad(4, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged == true && surface.parameters().reverbMode == 1); // STUDIO
+  surface.applyContextualRightPad(4, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged == true && surface.parameters().reverbMode == 2); // HALL
+
+  // Switch R5 (Pad 15 / CC 42 -> Delay Mode: STEREO -> STUDIO -> HALL)
+  surface.applyContextualRightPad(5, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged == true && surface.parameters().delayMode == 2); // HALL
+  surface.applyContextualRightPad(5, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged == true && surface.parameters().delayMode == 0); // STEREO
+  surface.applyContextualRightPad(5, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged == true && surface.parameters().delayMode == 1); // STUDIO
+
   // Knobs K1..K4 (Delay Time, Feedback, Tone, Mix) e K5..K8 (Reverb Size, Decay, Tone, Mix)
   assert(surface.applyContextualKnob(0, 64) == true);  // K1: Delay Time (~380 ms)
   assert(surface.parameters().delayTimeSec > 0.30f && surface.parameters().delayTimeSec < 0.45f);
-  assert(surface.applyContextualKnob(1, 90) == true);  // K2: Delay Feedback (~62%)
-  assert(surface.parameters().delayFeedback > 0.55f);
-  assert(surface.applyContextualKnob(3, 80) == true);  // K4: Delay Mix (~63%)
-  assert(surface.parameters().delayMix > 0.55f);
-  assert(surface.applyContextualKnob(4, 100) == true); // K5: Reverb Room Size (~81%)
-  assert(surface.parameters().reverbSize > 0.75f);
-  assert(surface.applyContextualKnob(5, 105) == true); // K6: Reverb Decay (~80%)
-  assert(surface.parameters().reverbDecay > 0.75f);
-  assert(surface.applyContextualKnob(7, 85) == true);  // K8: Reverb Mix (~67%)
-  assert(surface.parameters().reverbMix > 0.60f);
+  assert(surface.applyContextualKnob(1, 108) == true); // K2: Delay Feedback alto (~75%) para testar zero microfonia
+  assert(surface.parameters().delayFeedback > 0.70f);
+  assert(surface.applyContextualKnob(3, 85) == true);  // K4: Delay Mix (~67%)
+  assert(surface.parameters().delayMix > 0.60f);
+  assert(surface.applyContextualKnob(4, 110) == true); // K5: Reverb Room Size (~88%)
+  assert(surface.parameters().reverbSize > 0.80f);
+  assert(surface.applyContextualKnob(5, 115) == true); // K6: Reverb Decay longo (~87%) para testar zero microfonia
+  assert(surface.parameters().reverbDecay > 0.82f);
+  assert(surface.applyContextualKnob(7, 90) == true);  // K8: Reverb Mix (~71%)
+  assert(surface.parameters().reverbMix > 0.65f);
 
-  // Processar áudio estéreo com Master Delay (Ping-Pong) + Master Hall Reverb ativos
+  // Processar áudio estéreo com Master True-Stereo Delay (STUDIO) + Lexicon/Dattorro Modulated Reverb (HALL) ativos
   engine.setParameters(surface.parameters());
-  engine.noteOn(60, 0.90f);
-  for (int s = 0; s < 4410; ++s) {
+  engine.noteOn(60, 0.92f);
+  engine.noteOn(64, 0.90f);
+  engine.noteOn(67, 0.90f);
+  float fxActivePeak = 0.0f;
+  for (int s = 0; s < 8820; ++s) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
     assert(std::isfinite(l) && std::isfinite(r));
+    fxActivePeak = std::max(fxActivePeak, std::max(std::fabs(l), std::fabs(r)));
   }
-  engine.noteOff(60);
-  // Mesmo após a voz encerrar o release rápido, a cauda estéreo do Master Delay + Reverb continua soando no barramento Master
-  float fxTailEnergy = 0.0f;
-  for (int s = 0; s < 22050; ++s) {
+  assert(fxActivePeak < 0.999f); // Garante zero microfonia/estouro mesmo com Decay e Feedback elevados!
+  engine.allNotesOff();
+
+  // Verificar cauda estéreo 3D rica, encorpada, larga (|L - R|) e decrescente (zero microfonia!)
+  float fxTailEarly = 0.0f;
+  float fxTailLate  = 0.0f;
+  float fxTailStereoDiff = 0.0f;
+  for (int s = 0; s < 44100; ++s) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
-    if (s > 12000) {
-      fxTailEnergy = std::max(fxTailEnergy, std::max(std::fabs(l), std::fabs(r)));
+    const float mag = std::max(std::fabs(l), std::fabs(r));
+    if (s > 10000 && s < 22000) {
+      fxTailEarly = std::max(fxTailEarly, mag);
+      fxTailStereoDiff = std::max(fxTailStereoDiff, std::fabs(l - r));
+    }
+    if (s > 34000) {
+      fxTailLate = std::max(fxTailLate, mag);
     }
   }
-  assert(fxTailEnergy > 0.01f); // Confirma eco do Delay + cauda espacial do Reverb no Master Bus!
+  assert(fxTailEarly > 0.03f && fxTailEarly < 0.95f); // Confirma cauda encorpada no Master Bus
+  assert(fxTailStereoDiff > 0.02f);                   // Confirma profundidade 3D True Stereo real (L != R)
+  assert(fxTailLate < fxTailEarly);                   // Confirma decaimento estável sem microfonia / realimentação infinita!
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (7th Screen FX: Delay + Reverb) passou em todos os testes (peak=" << peak << ")\n";
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (7th Screen FX: True-Stereo STUDIO/HALL Delay + Lexicon/Dattorro Reverb) passou em todos os testes (peak=" << peak << ")\n";
   return 0;
 }

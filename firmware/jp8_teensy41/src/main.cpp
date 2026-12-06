@@ -1692,16 +1692,17 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.printf("%-50.50s", statusBanner);
 
   } else if (page == jp8::JP8Page::FX) {
-    // --- 7ª TELA CONTEXTUAL FX (MASTER EFFECT PLUS: STEREO DELAY + STUDIO HALL REVERB) ---
+    // --- 7ª TELA CONTEXTUAL FX (MASTER EFFECT PLUS: TRUE-STEREO DELAY + LEXICON/DATTORRO REVERB) ---
     // Mapeada no Pad 4 (Topo Coluna 4 / CC 47); Switches R1..R6 nos Pads da Direita; Knobs K1..K8
-    // Card Esquerdo: DELAY UNIT (Switches R1=ON/OFF, R4=PING-PONG/STEREO | Knobs K1..K4)
+    static constexpr const char* kFxModes[3] = {"STEREO", "STUDIO", "HALL"};
+    // Card Esquerdo: TRUE-STEREO DELAY (Switches R1=ON/OFF, R5=STEREO/STUDIO/HALL | Knobs K1..K4)
     tft.fillRect(8, 52, 148, 92, COL_CARD_BG);
     tft.drawRect(8, 52, 148, 92, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
     tft.fillRect(8, 52, 148, 13, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
     tft.setTextColor(p.delayEnabled ? COL_BLACK : COL_JP8_IVORY, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
     tft.setTextSize(1);
     tft.setCursor(12, 55);
-    tft.printf("DELAY R1:%s R4:%s", p.delayEnabled ? "ON " : "OFF", p.delayPingPong ? "P-P" : "STR");
+    tft.printf("DELAY R1:%s [%s]", p.delayEnabled ? "ON " : "OFF", kFxModes[p.delayMode % 3u]);
 
     tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
     tft.setCursor(12, 69);
@@ -1720,17 +1721,17 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.fillRect(12, 120, 138, 7, COL_BG_DEEP);
     tft.fillRect(13, 121, static_cast<int>(std::clamp(p.delayMix, 0.0f, 1.0f) * 136.0f), 5,
                  p.delayEnabled ? COL_JP8_ORANGE : COL_TEXT_MUTED);
-    tft.setTextColor(COL_TEXT_MUTED, COL_CARD_BG);
+    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
     tft.setCursor(12, 132);
-    tft.print("K1..K4:DLY | SW R1:ON/OFF");
+    tft.printf("R5 MODE: %s", kFxModes[p.delayMode % 3u]);
 
-    // Card Direito: REVERB HALL (Switches R2=ON/OFF, R3=CHORUS BBD | Knobs K5..K8)
+    // Card Direito: TRUE-STEREO REVERB (Switches R2=ON/OFF, R4=STEREO/STUDIO/HALL | Knobs K5..K8)
     tft.fillRect(164, 52, 148, 92, COL_CARD_BG);
     tft.drawRect(164, 52, 148, 92, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
     tft.fillRect(164, 52, 148, 13, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
     tft.setTextColor(p.reverbEnabled ? COL_BLACK : COL_JP8_IVORY, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
     tft.setCursor(168, 55);
-    tft.printf("REVERB R2:%s R3:CH-%s", p.reverbEnabled ? "ON " : "OFF", p.chorusEnabled ? "ON" : "OF");
+    tft.printf("REVERB R2:%s [%s]", p.reverbEnabled ? "ON " : "OFF", kFxModes[p.reverbMode % 3u]);
 
     tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
     tft.setCursor(168, 69);
@@ -1749,13 +1750,13 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.fillRect(168, 120, 138, 7, COL_BG_DEEP);
     tft.fillRect(169, 121, static_cast<int>(std::clamp(p.reverbMix, 0.0f, 1.0f) * 136.0f), 5,
                  p.reverbEnabled ? COL_JP8_CYAN : COL_TEXT_MUTED);
-    tft.setTextColor(COL_TEXT_MUTED, COL_CARD_BG);
+    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
     tft.setCursor(168, 132);
-    tft.print("K5..K8:REV | SW R2:ON/OFF");
+    tft.printf("R4:%s | R3:CH-%s", kFxModes[p.reverbMode % 3u], p.chorusEnabled ? "ON" : "OF");
 
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
     tft.setCursor(8, 148);
-    tft.print("R1:DLY R2:REV R3:CHR R4:P-P R5:80sFX R6:BYPASS");
+    tft.print("R1:DLY R2:REV R3:CHR R4:R-MOD R5:D-MOD R6:MACRO");
     tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
     tft.setCursor(8, 160);
     tft.printf("%-50.50s", statusBanner);

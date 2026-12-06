@@ -123,19 +123,21 @@ struct JP8PatchRecord {
   float   unisonDetuneCents = 10.0f;
   float   pitchBendRangeSemi = 2.0f;
 
-  // Master Effect Plus (Delay + Reverb + Chorus)
+  // Master Effect Plus (True-Stereo Delay + Lexicon/Dattorro Reverb + Chorus)
   uint8_t chorusEnabled = 1;
   uint8_t delayEnabled = 0;
+  uint8_t delayMode = 1; // 0=STEREO, 1=STUDIO, 2=HALL
   uint8_t delayPingPong = 1;
-  float   delayTimeSec = 0.320f;
-  float   delayFeedback = 0.380f;
-  float   delayToneHz = 5200.0f;
-  float   delayMix = 0.280f;
+  float   delayTimeSec = 0.360f;
+  float   delayFeedback = 0.420f;
+  float   delayToneHz = 4800.0f;
+  float   delayMix = 0.340f;
   uint8_t reverbEnabled = 0;
-  float   reverbSize = 0.720f;
-  float   reverbDecay = 0.620f;
-  float   reverbToneHz = 6400.0f;
-  float   reverbMix = 0.320f;
+  uint8_t reverbMode = 2; // 0=STEREO, 1=STUDIO, 2=HALL
+  float   reverbSize = 0.780f;
+  float   reverbDecay = 0.720f;
+  float   reverbToneHz = 5800.0f;
+  float   reverbMix = 0.380f;
 
   uint32_t checksum = 0;
 
@@ -219,12 +221,14 @@ struct JP8PatchRecord {
 
     r.chorusEnabled = p.chorusEnabled ? 1 : 0;
     r.delayEnabled = p.delayEnabled ? 1 : 0;
+    r.delayMode = p.delayMode % 3u;
     r.delayPingPong = p.delayPingPong ? 1 : 0;
     r.delayTimeSec = p.delayTimeSec;
     r.delayFeedback = p.delayFeedback;
     r.delayToneHz = p.delayToneHz;
     r.delayMix = p.delayMix;
     r.reverbEnabled = p.reverbEnabled ? 1 : 0;
+    r.reverbMode = p.reverbMode % 3u;
     r.reverbSize = p.reverbSize;
     r.reverbDecay = p.reverbDecay;
     r.reverbToneHz = p.reverbToneHz;
@@ -293,12 +297,14 @@ struct JP8PatchRecord {
 
     p.chorusEnabled = (chorusEnabled != 0);
     p.delayEnabled = (delayEnabled != 0);
+    p.delayMode = delayMode % 3u;
     p.delayPingPong = (delayPingPong != 0);
     p.delayTimeSec = std::clamp(delayTimeSec, 0.040f, 0.720f);
     p.delayFeedback = std::clamp(delayFeedback, 0.0f, 0.88f);
     p.delayToneHz = std::clamp(delayToneHz, 800.0f, 12000.0f);
     p.delayMix = std::clamp(delayMix, 0.0f, 1.0f);
     p.reverbEnabled = (reverbEnabled != 0);
+    p.reverbMode = reverbMode % 3u;
     p.reverbSize = std::clamp(reverbSize, 0.10f, 1.0f);
     p.reverbDecay = std::clamp(reverbDecay, 0.10f, 0.95f);
     p.reverbToneHz = std::clamp(reverbToneHz, 1000.0f, 14000.0f);
@@ -845,51 +851,56 @@ public:
         }
         return SurfaceAction::NONE;
 
-      case JP8Page::FX:
+      case JP8Page::FX: {
+        static constexpr const char* kFxModes[3] = {"STEREO", "STUDIO", "HALL"};
         switch (rightIdx1To6) {
           case 1: // R1 (Pad 8 / CC 51): Switch DELAY ON / OFF
             activeParams_.delayEnabled = !activeParams_.delayEnabled;
             outParamsChanged = true;
-            std::snprintf(bannerOut, bannerLen, "SW R1 (PAD8) -> DELAY: %s", activeParams_.delayEnabled ? "ON" : "OFF");
+            std::snprintf(bannerOut, bannerLen, "SW R1 (PAD8) -> DELAY: %s (%s)",
+                          activeParams_.delayEnabled ? "ON" : "OFF",
+                          kFxModes[activeParams_.delayMode % 3u]);
             break;
           case 2: // R2 (Pad 7 / CC 50): Switch REVERB ON / OFF
             activeParams_.reverbEnabled = !activeParams_.reverbEnabled;
             outParamsChanged = true;
-            std::snprintf(bannerOut, bannerLen, "SW R2 (PAD7) -> REVERB: %s", activeParams_.reverbEnabled ? "ON" : "OFF");
+            std::snprintf(bannerOut, bannerLen, "SW R2 (PAD7) -> REVERB: %s (%s)",
+                          activeParams_.reverbEnabled ? "ON" : "OFF",
+                          kFxModes[activeParams_.reverbMode % 3u]);
             break;
           case 3: // R3 (Pad 6 / CC 49): Switch CHORUS BBD ON / OFF
             activeParams_.chorusEnabled = !activeParams_.chorusEnabled;
             outParamsChanged = true;
             std::snprintf(bannerOut, bannerLen, "SW R3 (PAD6) -> CHORUS BBD: %s", activeParams_.chorusEnabled ? "ON" : "OFF");
             break;
-          case 4: // R4 (Pad 16 / CC 43): Switch DELAY MODE (PING-PONG <-> STEREO)
-            activeParams_.delayPingPong = !activeParams_.delayPingPong;
+          case 4: // R4 (Pad 16 / CC 43): Switch REVERB MODE (STEREO -> STUDIO -> HALL)
+            activeParams_.reverbMode = static_cast<uint8_t>((activeParams_.reverbMode + 1u) % 3u);
             outParamsChanged = true;
-            std::snprintf(bannerOut, bannerLen, "SW R4 (PAD16) -> DLY MODE: %s", activeParams_.delayPingPong ? "PING-PONG" : "STEREO");
+            std::snprintf(bannerOut, bannerLen, "SW R4 (PAD16) -> REV MODE: %s", kFxModes[activeParams_.reverbMode]);
             break;
-          case 5: // R5 (Pad 15 / CC 42): Switch Macro 80s STUDIO FX (Liga Delay Ping-Pong + Hall Reverb)
-            activeParams_.delayEnabled = true;
-            activeParams_.delayPingPong = true;
-            activeParams_.delayTimeSec = 0.340f;
-            activeParams_.delayFeedback = 0.420f;
-            activeParams_.delayToneHz = 5400.0f;
-            activeParams_.delayMix = 0.300f;
-            activeParams_.reverbEnabled = true;
-            activeParams_.reverbSize = 0.780f;
-            activeParams_.reverbDecay = 0.680f;
-            activeParams_.reverbToneHz = 6800.0f;
-            activeParams_.reverbMix = 0.340f;
+          case 5: // R5 (Pad 15 / CC 42): Switch DELAY MODE (STEREO -> STUDIO -> HALL)
+            activeParams_.delayMode = static_cast<uint8_t>((activeParams_.delayMode + 1u) % 3u);
+            activeParams_.delayPingPong = (activeParams_.delayMode != 0u);
             outParamsChanged = true;
-            std::snprintf(bannerOut, bannerLen, "SW R5 (PAD15) -> 80s STUDIO DLY+REV ON");
+            std::snprintf(bannerOut, bannerLen, "SW R5 (PAD15) -> DLY MODE: %s", kFxModes[activeParams_.delayMode]);
             break;
-          case 6: // R6 (Pad 14 / CC 41): Switch FX BYPASS (Desliga Delay e Reverb p/ comparar Dry vs Wet)
-            activeParams_.delayEnabled = false;
-            activeParams_.reverbEnabled = false;
+          case 6: // R6 (Pad 14 / CC 41): Switch Macro STUDIO+HALL FX ON <-> BYPASS
+            if (!activeParams_.delayEnabled || !activeParams_.reverbEnabled) {
+              activeParams_.delayEnabled = true;
+              activeParams_.delayMode = 1u; // STUDIO
+              activeParams_.reverbEnabled = true;
+              activeParams_.reverbMode = 2u; // HALL
+              std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> STUDIO DLY + HALL REV ON");
+            } else {
+              activeParams_.delayEnabled = false;
+              activeParams_.reverbEnabled = false;
+              std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> FX BYPASS (DLY+REV OFF)");
+            }
             outParamsChanged = true;
-            std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> FX BYPASS (DLY+REV OFF)");
             break;
         }
         return SurfaceAction::NONE;
+      }
     }
     return SurfaceAction::NONE;
   }
