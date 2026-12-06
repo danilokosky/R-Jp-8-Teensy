@@ -44,7 +44,15 @@ int main() {
   engine.applyLaunchkeyMidiCC(1, 90);   // Mod Wheel
   engine.applyLaunchkeyMidiCC(64, 127); // Sustain Pedal Down
 
-  engine.noteOn(60, 0.9f); // C4
+  engine.noteOn(60, 0.9f); // C4 (1 nota isolada: deve ter volume forte > 0.65f!)
+  float peak1 = 0.0f;
+  for (int i = 0; i < 2205; ++i) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+    peak1 = std::max(peak1, std::max(std::fabs(l), std::fabs(r)));
+  }
+  assert(peak1 > 0.65f && peak1 < 0.97f);
+
   engine.noteOn(84, 0.9f); // C6
   engine.noteOn(108, 0.9f); // C8 (verifica estabilidade e ausência de assovios nas oitavas agudas C4..C8)
   engine.noteOff(60); // Deve continuar soando por causa do pedal de sustain!
@@ -61,10 +69,10 @@ int main() {
     peak = std::max(peak, std::fabs(l));
     maxStereoDiff = std::max(maxStereoDiff, std::fabs(l - r));
   }
-  assert(peak > 0.05f);
+  assert(peak > 0.70f);
   assert(maxStereoDiff > 0.01f); // Confirma espacialização 3D do Roland BBD Stereo Ensemble
 
-  // 4b. Testar Acorde Polifônico Completo de 8 Notas Simultâneas (5 a 8+ vozes sem clip e sem cliques de Voice Stealing!)
+  // 4b. Testar Acorde Polifônico Completo de 8 Notas Simultâneas (5 a 8+ vozes com volume alto, sem clip e sem cliques de Voice Stealing!)
   engine.applyLaunchkeyMidiCC(64, 0); // Solta pedal
   engine.allNotesOff();
   for (int i = 0; i < 44100; ++i) {
@@ -94,8 +102,8 @@ int main() {
     prevL = l;
     hasPrev = true;
   }
-  assert(peak8 > 0.15f && peak8 < 0.96f); // Garante headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes no talo!
-  assert(maxDelta8 < 0.25f);              // Garante ausência de estalos/cliques de descontinuidade no roubo de voz!
+  assert(peak8 > 0.75f && peak8 < 0.97f); // Garante volume alto e headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes!
+  assert(maxDelta8 < 0.30f);              // Garante ausência de estalos/cliques de descontinuidade no roubo de voz!
 
   // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
   for (uint8_t n = 48; n < 72; ++n) {
