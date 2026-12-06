@@ -590,6 +590,19 @@ inline float polyBlep(float t, float dt) {
   return 0.0f;
 }
 
+// Versão division-free de PolyBLEP usando invDt pré-calculado na taxa de controle (zero divisão FPU a 88.2 kHz)
+inline float polyBlepFast(float t, float dt, float invDt) {
+  if (t < dt) {
+    const float x = t * invDt;
+    return x + x - x * x - 1.0f;
+  }
+  if (t > 1.0f - dt) {
+    const float x = (t - 1.0f) * invDt;
+    return x * x + x + x + 1.0f;
+  }
+  return 0.0f;
+}
+
 struct VoiceCalibration {
   float refVoltageT = 8.0252f;   // Equação (2) Pág. 50: T = VKn84
   float scaleWidthW = 0.083333f; // Ideal 1/12V por semitom
@@ -671,8 +684,11 @@ struct VoiceState {
   float lfoDelayEnv = 0.0f;
   uint32_t ageCounter = 0;
   uint8_t ctrlDivider = 0;
+  float panGainL = 0.85f;
+  float panGainR = 0.85f;
 
   float cachedDt1Base = 0.005f;
+  float cachedInvDt1Base = 200.0f;
   float cachedDt2 = 0.005f;
   float cachedInvDt2 = 200.0f;
   float cachedBasePitch1 = 60.0f;
@@ -730,8 +746,12 @@ public:
   JP8Parameters& mutableParameters() { return params_; }
 
   void initCompuTuneTables() {
+    const float invMaxVoices = 1.0f / static_cast<float>(std::max(1, MaxVoices - 1));
     for (int v = 0; v < MaxVoices; ++v) {
       voices_[v].prng = 0x9E3779B9u ^ (static_cast<uint32_t>(v + 1) * 2654435761u);
+      const float pan = static_cast<float>(v) * invMaxVoices;
+      voices_[v].panGainL = 1.00f * (1.0f - 0.32f * pan);
+      voices_[v].panGainR = 1.00f * (0.68f + 0.32f * pan);
       for (int osc = 0; osc < 2; ++osc) {
         const float sign = ((v + osc) % 2 == 0) ? 1.0f : -1.0f;
         voices_[v].cal[osc].scaleWidthW = 0.083333f;
@@ -929,9 +949,9 @@ public:
   void processSampleStereo(float& outLeft, float& outRight) {
     float accumL = 0.0f;
     float accumR = 0.0f;
+    const float lfoVal = stepLfo(kBaseSampleRate);
 
     for (int os = 0; os < Oversample; ++os) {
-      const float lfoVal = stepLfo(kInternalSampleRate);
       float stepL = 0.0f;
       float stepR = 0.0f;
 
@@ -940,11 +960,8 @@ public:
         const float sample = renderVoiceSubStep(voices_[v], lfoVal);
 
 #if JP8_STEREO_PAN
-        const float pan = (static_cast<float>(v) / std::max(1, MaxVoices - 1));
-        const float gainL = 1.00f * (1.0f - 0.32f * pan);
-        const float gainR = 1.00f * (0.68f + 0.32f * pan);
-        stepL += sample * gainL;
-        stepR += sample * gainR;
+        stepL += sample * voices_[v].panGainL;
+        stepR += sample * voices_[v].panGainR;
 #else
         stepL += sample;
         stepR += sample;
@@ -954,15 +971,15 @@ public:
       accumR += stepR;
     }
 
-    const float invOs = (1.0f / static_cast<float>(Oversample)) * 0.52f;
+    const float invOs = (1.0f / static_cast<float>(Oversample)) * 0.24f;
     const float dryL = accumL * invOs;
     const float dryR = accumR * invOs;
 
     // Estágio Analógico Master: Warm Low-End Presence Shelf (115 Hz) + Roland BBD Stereo Ensemble Chorus
     bassWarmthL_ += 0.016f * (dryL - bassWarmthL_);
     bassWarmthR_ += 0.016f * (dryR - bassWarmthR_);
-    const float warmL = dryL + 0.28f * bassWarmthL_;
-    const float warmR = dryR + 0.28f * bassWarmthR_;
+    const float warmL = dryL + 0.20f * bassWarmthL_;
+    const float warmR = dryR + 0.20f * bassWarmthR_;
 
     const float monoIn = 0.5f * (warmL + warmR);
     chorusBuf_[chorusWriteIdx_ & 0x1FFu] = monoIn;
@@ -991,8 +1008,21 @@ public:
 
     chorusWriteIdx_ = (chorusWriteIdx_ + 1u) & 0x1FFu;
 
-    outLeft  = fastOtaTanh((warmL + 0.26f * wetL) * 1.35f);
-    outRight = fastOtaTanh((warmR + 0.26f * wetR) * 1.35f);
+    // Limitador Analógico Master Anti-Clip (protege acordes densos de 5 a 8 notas contra saturação dura)
+    const float outPreL = (warmL + 0.22f * wetL) * 1.10f;
+    const float outPreR = (warmR + 0.22f * wetR) * 1.10f;
+    const float peakAbs = std::max(std::fabs(outPreL), std::fabs(outPreR));
+    if (peakAbs > masterLimiterEnv_) {
+      masterLimiterEnv_ += 0.12f * (peakAbs - masterLimiterEnv_);
+    } else {
+      masterLimiterEnv_ += 0.0004f * (peakAbs - masterLimiterEnv_);
+    }
+    const float limGain = (masterLimiterEnv_ > 0.72f)
+      ? (0.72f / (0.72f + 0.90f * (masterLimiterEnv_ - 0.72f)))
+      : 1.0f;
+
+    outLeft  = fastOtaTanh(outPreL * limGain);
+    outRight = fastOtaTanh(outPreR * limGain);
 
     scopeRing_[scopeWriteIdx_ & 0xFF] = outLeft;
     scopeWriteIdx_++;
@@ -1037,6 +1067,7 @@ private:
   float chorusLfoPhase_ = 0.0f;
   float bassWarmthL_ = 0.0f;
   float bassWarmthR_ = 0.0f;
+  float masterLimiterEnv_ = 0.0f;
 
   void allocateVoice(int idx, uint8_t midiNote, float velocityNorm, float unisonSemitones) {
     VoiceState& v = voices_[idx];
@@ -1048,12 +1079,7 @@ private:
     if (params_.portamentoSec <= 0.001f || !wasActive) {
       v.currentNotePitch = static_cast<float>(midiNote) + unisonSemitones;
     }
-    if (wasActive) {
-      v.vcfState[0] *= 0.25f;
-      v.vcfState[1] *= 0.25f;
-      v.vcfState[2] *= 0.25f;
-      v.vcfState[3] *= 0.25f;
-    } else {
+    if (!wasActive) {
       v.vcfState[0] = 0.0f;
       v.vcfState[1] = 0.0f;
       v.vcfState[2] = 0.0f;
@@ -1104,30 +1130,30 @@ private:
     return 0.0f;
   }
 
-  static float renderOscSample(JP8Wave wave, float phase, float dt, float pw,
+  static float renderOscSample(JP8Wave wave, float phase, float dt, float invDt, float pw,
                                float& triState, VoiceState& v, bool pinkNoise) {
     if (wave == JP8Wave::NOISE) {
       return v.nextNoise(pinkNoise);
     }
     if (wave == JP8Wave::SAWTOOTH) {
       float saw = 2.0f * phase - 1.0f;
-      saw -= polyBlep(phase, dt);
+      saw -= polyBlepFast(phase, dt, invDt);
       return saw;
     }
     if (wave == JP8Wave::SQUARE || wave == JP8Wave::PULSE) {
       const float duty = (wave == JP8Wave::SQUARE) ? 0.5f : std::clamp(pw, 0.05f, 0.95f);
       float sq = (phase < duty) ? 1.0f : -1.0f;
-      sq += polyBlep(phase, dt);
+      sq += polyBlepFast(phase, dt, invDt);
       float shifted = phase - duty;
       if (shifted < 0.0f) shifted += 1.0f;
-      sq -= polyBlep(shifted, dt);
+      sq -= polyBlepFast(shifted, dt, invDt);
       return sq;
     }
     float sq = (phase < 0.5f) ? 1.0f : -1.0f;
-    sq += polyBlep(phase, dt);
+    sq += polyBlepFast(phase, dt, invDt);
     float shifted = phase - 0.5f;
     if (shifted < 0.0f) shifted += 1.0f;
-    sq -= polyBlep(shifted, dt);
+    sq -= polyBlepFast(shifted, dt, invDt);
     triState = triState * 0.999f + (4.0f * dt) * sq;
     return std::clamp(triState, -1.0f, 1.0f);
   }
@@ -1192,6 +1218,7 @@ private:
       const float lfoOctaves = ((params_.vco1ModLfo * 0.06f) + (modWheelNorm_ * 0.10f)) * effectiveLfo;
       const float baseFreq1 = 440.0f * fastExp2(((v.cachedBasePitch1 - 69.0f) * (1.0f / 12.0f)) + envOctaves + lfoOctaves);
       v.cachedDt1Base = std::clamp(baseFreq1 * invSr, 0.00001f, 0.42f);
+      v.cachedInvDt1Base = 1.0f / v.cachedDt1Base;
 
       const float highNoteFactor = std::clamp((bentNotePitch - 56.0f) * (1.0f / 48.0f), 0.0f, 1.0f);
       v.cachedWarmthG = 0.52f - 0.26f * highNoteFactor;
@@ -1231,14 +1258,17 @@ private:
       syncFrac = v.phase2 * v.cachedInvDt2;
     }
 
-    const float vco2Out = renderOscSample(params_.vco2Wave, v.phase2, dt2, params_.vco2Pw,
+    const float vco2Out = renderOscSample(params_.vco2Wave, v.phase2, dt2, v.cachedInvDt2, params_.vco2Pw,
                                           v.triIntegrator2, v, params_.vco2LowFreq);
 
     float dt1 = v.cachedDt1Base;
+    float invDt1 = v.cachedInvDt1Base;
     if (params_.crossModDepth > 0.005f) {
       v.xModFilterState += 0.35f * (vco2Out - v.xModFilterState);
       const float xModOctaves = (params_.crossModDepth * 0.35f) * v.xModFilterState;
-      dt1 = std::clamp(v.cachedDt1Base * fastExp2(xModOctaves), 0.00001f, 0.42f);
+      const float xModScale = fastExp2(xModOctaves);
+      dt1 = std::clamp(v.cachedDt1Base * xModScale, 0.00001f, 0.42f);
+      invDt1 = v.cachedInvDt1Base / xModScale;
     }
 
     v.phase1 += dt1;
@@ -1248,7 +1278,7 @@ private:
     }
 
     const float pw1 = std::clamp(params_.vco1Pw + (params_.vco1PwmDepth * 0.04f) * effectiveLfo, 0.05f, 0.95f);
-    const float vco1Out = renderOscSample(params_.vco1Wave, v.phase1, dt1, pw1,
+    const float vco1Out = renderOscSample(params_.vco1Wave, v.phase1, dt1, invDt1, pw1,
                                           v.triIntegrator1, v, false);
 
     const float rawMix = vco1Out * (1.0f - params_.sourceMix) + vco2Out * params_.sourceMix;
@@ -4848,8 +4878,39 @@ int main() {
   assert(peak > 0.05f);
   assert(maxStereoDiff > 0.01f);
 
-  // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
+  // 4b. Testar Acorde Polifônico Completo de 8 Notas Simultâneas (5 a 8+ vozes sem clip e sem cliques de Voice Stealing!)
   engine.applyLaunchkeyMidiCC(64, 0);
+  engine.allNotesOff();
+  for (int i = 0; i < 44100; ++i) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+  }
+  const uint8_t chord8[8] = {48, 52, 55, 59, 60, 64, 67, 72};
+  for (int n = 0; n < 8; ++n) {
+    engine.noteOn(chord8[n], 1.0f);
+  }
+  assert(engine.activeVoiceCount() == std::min(8, JP8_MAX_VOICES));
+  float peak8 = 0.0f;
+  float maxDelta8 = 0.0f;
+  float prevL = 0.0f;
+  bool hasPrev = false;
+  for (int i = 0; i < 8820; ++i) {
+    if (i == 4410) engine.noteOn(76, 1.0f);
+    if (i == 6000) engine.noteOn(79, 1.0f);
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+    assert(std::isfinite(l) && std::isfinite(r));
+    peak8 = std::max(peak8, std::max(std::fabs(l), std::fabs(r)));
+    if (hasPrev) {
+      maxDelta8 = std::max(maxDelta8, std::fabs(l - prevL));
+    }
+    prevL = l;
+    hasPrev = true;
+  }
+  assert(peak8 > 0.15f && peak8 < 0.96f);
+  assert(maxDelta8 < 0.25f);
+
+  // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
   for (uint8_t n = 48; n < 72; ++n) {
     engine.noteOn(n, 0.85f);
     assert(engine.activeVoiceCount() <= JP8_MAX_VOICES);

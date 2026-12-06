@@ -64,8 +64,40 @@ int main() {
   assert(peak > 0.05f);
   assert(maxStereoDiff > 0.01f); // Confirma espacialização 3D do Roland BBD Stereo Ensemble
 
-  // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
+  // 4b. Testar Acorde Polifônico Completo de 8 Notas Simultâneas (5 a 8+ vozes sem clip e sem cliques de Voice Stealing!)
   engine.applyLaunchkeyMidiCC(64, 0); // Solta pedal
+  engine.allNotesOff();
+  for (int i = 0; i < 44100; ++i) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+  }
+  const uint8_t chord8[8] = {48, 52, 55, 59, 60, 64, 67, 72};
+  for (int n = 0; n < 8; ++n) {
+    engine.noteOn(chord8[n], 1.0f);
+  }
+  assert(engine.activeVoiceCount() == 8);
+  float peak8 = 0.0f;
+  float maxDelta8 = 0.0f;
+  float prevL = 0.0f;
+  bool hasPrev = false;
+  for (int i = 0; i < 8820; ++i) {
+    // No meio do acorde de 8 vozes, dispara 9ª e 10ª notas para testar roubo de voz sem clique (clickless steal)
+    if (i == 4410) engine.noteOn(76, 1.0f);
+    if (i == 6000) engine.noteOn(79, 1.0f);
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+    assert(std::isfinite(l) && std::isfinite(r));
+    peak8 = std::max(peak8, std::max(std::fabs(l), std::fabs(r)));
+    if (hasPrev) {
+      maxDelta8 = std::max(maxDelta8, std::fabs(l - prevL));
+    }
+    prevL = l;
+    hasPrev = true;
+  }
+  assert(peak8 > 0.15f && peak8 < 0.96f); // Garante headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes no talo!
+  assert(maxDelta8 < 0.25f);              // Garante ausência de estalos/cliques de descontinuidade no roubo de voz!
+
+  // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
   for (uint8_t n = 48; n < 72; ++n) {
     engine.noteOn(n, 0.85f);
     assert(engine.activeVoiceCount() <= JP8_MAX_VOICES);
