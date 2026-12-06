@@ -66,30 +66,30 @@ struct JP8Parameters {
   float   hpfCutoffHz     = 20.0f;  // 20 Hz (Flat): preserva 100% do sub-grave fundamental nas notas graves!
 
   // VCF Roland IR3109 (IC27A Quad OTA + BA662 IC25A, Pág. 16 — Oversampled 4x @ 176.4 kHz!)
-  float   vcfCutoffHz     = 1850.0f; // Filtro aberto, cremoso e expressivo com dinâmica real
+  float   vcfCutoffHz     = 2350.0f; // Filtro aberto, brilhante, cremoso e expressivo com dinâmica real
   float   vcfResonance    = 2.00f;   // 0..10 (Ressonância analógica com compensação exata no passband)
   uint8_t vcfSlopeDb      = 24;      // 12 ou 24 dB/oct
-  float   vcfEnvMod       = 4.60f;   // 0..10 (Sweep clássico de Brass analógico do Jupiter-8)
+  float   vcfEnvMod       = 4.80f;   // 0..10 (Sweep clássico de Brass analógico do Jupiter-8)
   int8_t  vcfEnvPolarity  = 1;       // +1 ou -1
   bool    vcfEnvFromEnv2  = false;
   float   vcfLfoMod       = 0.10f;
-  float   vcfKeyFollow    = 0.650f;  // 0..1.2 (Tracking natural que abre os acordes médios/agudos com clareza)
+  float   vcfKeyFollow    = 0.680f;  // 0..1.2 (Tracking natural que abre os acordes médios/agudos com clareza)
 
   // VCA (BA662A Selecionado por Offset IC29A/IC30A — Volume 100% Full-Scale)
   float   vcaLevel        = 1.000f;
   float   vcaLfoMod       = 0.00f;
 
   // ENV-1 (IR3R01 IC38A — Modulação viva e dinâmica do filtro IR3109)
-  float   env1AttackSec   = 0.0220f;
+  float   env1AttackSec   = 0.0180f;
   float   env1DecaySec    = 0.6500f;
-  float   env1Sustain     = 0.580f;
+  float   env1Sustain     = 0.680f;
   float   env1ReleaseSec  = 0.4200f;
   bool    env1KeyFollow   = true;
 
   // ENV-2 (IR3R01 IC36A — Ataque encorpado, Sustain cheio e Release orgânico de 450 ms)
-  float   env2AttackSec   = 0.0050f;
+  float   env2AttackSec   = 0.0040f;
   float   env2DecaySec    = 0.7500f;
-  float   env2Sustain     = 0.880f;
+  float   env2Sustain     = 0.940f;
   float   env2ReleaseSec  = 0.4500f;
   bool    env2KeyFollow   = false;
 

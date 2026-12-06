@@ -22,20 +22,20 @@ inline float masterSoftClip(float x) {
 }
 
 // Transcondutância Analógica C-Infinito do Master VCA BA662 (IC10/IC11 da Motherboard OPH-125, Service Notes Pág. 18):
-// Curva algébrica analítica C-infinito de 0.985 * tanh(x) do par diferencial bipolar sem NENHUM limiar piecewise (if/else),
-// eliminando 100% da quina de 3ª derivada em ±0.65 e os clips em 499 Hz / 710 Hz!
+// Curva algébrica analítica C-infinito com make-up calibrado (1.12x) e teto full-scale 0.992 (-0.07 dBFS no DAC PCM5102A)
+// sem NENHUM limiar piecewise (if/else), garantindo volume forte e encorpado com zero clips em 499 Hz / 710 Hz!
 inline float oph125Ba662MasterVca(float x) {
   const float x2 = x * x;
   const float num = x * (1.0f + 0.11111111f * x2);
   const float den = std::sqrt(1.0f + x2 * (0.88888889f + x2 * (0.22222222f + 0.01234568f * x2)));
-  return 0.985f * (num / den);
+  return 0.992f * (num / den);
 }
 
 // Buffer Analógico Individual C-Infinito por Canal de Voz (BA662A VCA + Buffer IC30 da placa OPH-124):
-// Curva transcondutância OTA suave que regula o teto individual de cada cartão de voz antes do barramento OPH-125
+// Mantém alta linearidade no nível normal saturando suavemente apenas em picos altos
 inline float voiceChannelSat(float x) {
   const float x2 = x * x;
-  return x * (1.0f + 0.10f * x2) / (1.0f + 0.34f * x2 + 0.035f * x2 * x2);
+  return x * (1.0f + 0.16f * x2) / (1.0f + 0.26f * x2 + 0.035f * x2 * x2);
 }
 
 // Saturação analógica suave do par diferencial OTA (BA662 IC25A / IR3109 IC27A):
@@ -283,7 +283,7 @@ public:
   static constexpr float kFilterSampleRate = kBaseSampleRate * static_cast<float>(Oversample);
   // Ganho Fixo Calibrado do VCA BA662A (IC30 OPH-124) -> Barramento Somador M5218L (IC12 OPH-125):
   // Zero auto-ducking e zero compressor artificial pré-efeito!
-  static constexpr float kVoiceChannelFixedGain = 0.64f;
+  static constexpr float kVoiceChannelFixedGain = 0.74f;
 
   JP8DspEngine() {
     lowerParams_ = makeFactoryPresetBank(params_.dualLowerSlot);
@@ -675,10 +675,10 @@ public:
 
     chorusWriteIdx_ = (chorusWriteIdx_ + 1u) & 0x1FFu;
 
-    bbdLpL_ += 0.65f * ((bbdL + 0.35f * bbdR) - bbdLpL_);
-    bbdLpR_ += 0.65f * ((bbdR - 0.35f * bbdL) - bbdLpR_);
-    bbdLp2L_ += 0.65f * (bbdLpL_ - bbdLp2L_);
-    bbdLp2R_ += 0.65f * (bbdLpR_ - bbdLp2R_);
+    bbdLpL_ += 0.68f * ((bbdL + 0.35f * bbdR) - bbdLpL_);
+    bbdLpR_ += 0.68f * ((bbdR - 0.35f * bbdL) - bbdLpR_);
+    bbdLp2L_ += 0.68f * (bbdLpL_ - bbdLp2L_);
+    bbdLp2R_ += 0.68f * (bbdLpR_ - bbdLp2R_);
 
     const float targetChorusGate = params_.chorusEnabled ? 0.42f : 0.0f;
     chorusGateSmooth_ += 0.0025f * (targetChorusGate - chorusGateSmooth_);
@@ -1262,11 +1262,11 @@ private:
     const float rawEnvVal = params_.vcfEnvFromEnv2 ? e2 : e1;
     const float vcfEnvVal = rawEnvVal * (0.82f + 0.18f * v.velSmooth);
     const float kfSemi = (bentNotePitch - 60.0f) * params_.vcfKeyFollow;
-    const float modOct = (cvEnvMod2_ * 0.40f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
-                       + (cvLfoMod2_ * 0.20f * effectiveLfo);
+    const float modOct = (cvEnvMod2_ * 0.62f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
+                       + (cvLfoMod2_ * 0.22f * effectiveLfo);
     const float dynCutoff = std::clamp(
       (smoothCutoffHz_ * v.cardCutoffTol) * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct),
-      25.0f, 16500.0f
+      25.0f, 28000.0f
     );
 
     const float g = fastTanPi(dynCutoff * invFilterSr);
@@ -1292,7 +1292,7 @@ private:
     v.midiNote = midiNote;
 
     const float normVel = std::clamp(velocityNorm, 0.05f, 1.0f);
-    v.velocity = 0.42f + 0.58f * std::sqrt(normVel);
+    v.velocity = 0.50f + 0.50f * std::sqrt(normVel);
 
     if (!wasActive) {
       v.velSmooth = v.velocity;
@@ -1542,10 +1542,12 @@ private:
                                           v.triIntegrator1, v, false);
 
     // 3. Source Mix Analógico (BA662 IC28A OPH-124 Pág. 15) controlado pelo CV suavizado cvSourceMix2_
+    //    Conexão direta Pino 8 do BA662 IC28A -> HPF (TR19A/IC26A) sem filtro passa-baixas intermediário,
+    //    preservando 100% dos harmônicos agudos de 6 kHz a 18 kHz antes do filtro IR3109!
     const float rawMix = (vco1Out * (1.0f - cvSourceMix2_) + vco2Out * cvSourceMix2_) * 1.18f;
     const float otaMixed = fastOtaClip(rawMix);
-    v.vcoWarmthState += v.cachedWarmthG * (otaMixed - v.vcoWarmthState);
-    const float mixed = v.vcoWarmthState;
+    v.vcoWarmthState = otaMixed;
+    const float mixed = otaMixed;
 
     // 4. HPF 1-Polo Ativo (TR19A + IC26A OPH-124 Pág. 16) — Sem reforço artificial de sub-grave (<115 Hz)!
     v.hpfState += v.cachedHpfG * (mixed - v.hpfState);

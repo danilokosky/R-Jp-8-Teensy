@@ -2144,9 +2144,12 @@ void loop() {
       autoTestStep++;
       uiDirty = true;
     }
-  } else if (autoTestNoteGate) {
+  } else if (autoTestNoteGate || autoSweepPhase > 0.0f) {
     autoTestNoteGate = false;
+    autoSweepPhase = 0.0f;
     jp8Synth.allNotesOff();
+    loadPatchFromSdOrFactory(surface.currentSlot());
+    uiDirty = true;
   }
 
   // Atualiza Framebuffer RAM -> ILI9341 com fatias SPI entrelaçadas com serviceAllMidiFast()
