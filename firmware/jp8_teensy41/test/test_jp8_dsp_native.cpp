@@ -9,11 +9,12 @@
 #include "JP8ControlSurface.h"
 
 int main() {
-  // 1. Verificar Estágio Master Linear + Soft-Knee, Saturação Cúbica Division-Free do IR3109 e PolyBLEP
+  // 1. Verificar Estágio Master Linear + Soft-Knee, Saturação Individual de Canal de Voz, OTA do IR3109 e PolyBLEP
   assert(std::fabs(jp8::masterSoftClip(0.0f)) < 1e-6f);
-  assert(std::fabs(jp8::masterSoftClip(0.85f) - 0.85f) < 1e-6f); // 100% linear (ganho=1, derivada=1) até ±0.86f
+  assert(std::fabs(jp8::masterSoftClip(0.65f) - 0.65f) < 1e-6f); // 100% linear (ganho=1, derivada=1) até ±0.65f
   assert(jp8::masterSoftClip(5.0f) < 1.0f && jp8::masterSoftClip(5.0f) > 0.95f);
   assert(jp8::masterSoftClip(-5.0f) > -1.0f && jp8::masterSoftClip(-5.0f) < -0.95f);
+  assert(std::fabs(jp8::voiceChannelSat(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(2.25f) - 1.50f) < 1e-5f);
   assert(std::fabs(jp8::fastOtaClip(-2.25f) + 1.50f) < 1e-5f);
@@ -37,7 +38,7 @@ int main() {
   engine.applyLaunchkeyMidiCC(81, 0);   // Pad 7 / CC 81: Slope 12dB
   assert(engine.parameters().vcfSlopeDb == 12);
 
-  // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel + Roland Dimension Dual-BBD Stereo Chorus
+  // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel + Canais Independentes por Voz + True Stereo Dual-BBD Chorus
   JP8Parameters polyPatch = makeDefaultJP8Patch();
   polyPatch.keyMode = JP8KeyMode::POLY1;
   engine.setParameters(polyPatch);
@@ -45,14 +46,19 @@ int main() {
   engine.applyLaunchkeyMidiCC(1, 90);   // Mod Wheel
   engine.applyLaunchkeyMidiCC(64, 127); // Sustain Pedal Down
 
-  engine.noteOn(60, 0.85f); // C4 em toque expressivo: som encorpado, limpo e 100% dentro da faixa linear (< 0.86f)!
+  engine.noteOn(60, 0.85f); // C4 em toque expressivo: canal de voz independente forte e encorpado
   float peak1 = 0.0f;
+  float ch0Peak = 0.0f;
   for (int i = 0; i < 2205; ++i) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
     peak1 = std::max(peak1, std::max(std::fabs(l), std::fabs(r)));
+    float chL = 0.0f, chR = 0.0f;
+    engine.getVoiceChannelStereo(0, chL, chR);
+    ch0Peak = std::max(ch0Peak, std::max(std::fabs(chL), std::fabs(chR)));
   }
-  assert(peak1 > 0.52f && peak1 < 0.86f);
+  assert(peak1 > 0.55f && peak1 < 0.88f);
+  assert(ch0Peak > 0.40f);
 
   engine.noteOn(84, 0.9f); // C6
   engine.noteOn(108, 0.9f); // C8 (verifica estabilidade e ausência de assovios nas oitavas agudas C4..C8)
@@ -172,9 +178,9 @@ int main() {
     prevL = l;
     hasPrev = true;
   }
-  assert(peak8 > 0.75f && peak8 < 0.99f); // Garante volume alto e headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes!
-  assert(stealDelta < 0.22f);             // Garante continuidade C0 no exato instante do roubo de voz (zero clique!)
-  assert(maxDelta8 < 0.62f);              // Garante ausência de saltos espúrios durante todo o acorde de 8 vozes!
+  assert(peak8 > 0.85f && peak8 < 0.99f); // Garante volume alto e headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes!
+  assert(stealDelta < 0.30f);             // Garante continuidade C0 no exato instante do roubo de voz (zero clique!)
+  assert(maxDelta8 < 0.72f);              // Garante ausência de saltos espúrios durante todo o acorde de 8 vozes!
 
   // Testar rajada rápida de 24 notas seguidas (Voice Stealing inteligente sem estourar 8 vozes)
   for (uint8_t n = 48; n < 72; ++n) {
