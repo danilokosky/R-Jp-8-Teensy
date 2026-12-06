@@ -872,36 +872,37 @@ void sendUsbWorkstationTelemetry() {
 
 void handleLaunchkeyPadMatrix(uint8_t code36To51) {
   switch (code36To51) {
-    // --- 6 Pads da Esquerda (Esquerda -> Direita: 3 Topo + 3 Base): Seleção das 6 Telas ---
-    case 44: // Pad 1 (Topo 1) -> Tela VCO
+    // --- 7 Pads da Esquerda (4 Topo + 3 Base): Seleção das 7 Telas ---
+    case 44: // Pad 1 (Topo Coluna 1) -> Tela 1: VCO
       surface.selectPage(jp8::JP8Page::VCO);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 1 (CC44) -> TELA VCO");
       break;
-    case 45: // Pad 2 (Topo 2) -> Tela VCF
+    case 45: // Pad 2 (Topo Coluna 2) -> Tela 2: VCF
       surface.selectPage(jp8::JP8Page::VCF);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 2 (CC45) -> TELA VCF");
       break;
-    case 46: // Pad 3 (Topo 3) -> Tela ENV
+    case 46: // Pad 3 (Topo Coluna 3) -> Tela 3: ENV
       surface.selectPage(jp8::JP8Page::ENV);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 3 (CC46) -> TELA ENV-%u", surface.isEditingEnv2() ? 2u : 1u);
       break;
-    case 36: // Pad 9 (Base 1) -> Tela MOD
+    case 47: // Pad 4 (Topo Coluna 4) -> 7ª Tela: FX (EFFECT - Reverb & Delay na Master!)
+      surface.selectPage(jp8::JP8Page::FX);
+      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 4 (CC47) -> TELA EFFECT (DLY+REV)");
+      break;
+    case 36: // Pad 9 (Base Coluna 1) -> Tela 4: MOD
       surface.selectPage(jp8::JP8Page::MOD);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 9 (CC36) -> TELA MOD");
       break;
-    case 37: // Pad 10 (Base 2) -> Tela PATCH
+    case 37: // Pad 10 (Base Coluna 2) -> Tela 5: PATCH
       surface.selectPage(jp8::JP8Page::PATCH);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 10 (CC37) -> TELA PATCH");
       break;
-    case 38: // Pad 11 (Base 3) -> Tela SYS
+    case 38: // Pad 11 (Base Coluna 3) -> Tela 6: SYS
       surface.selectPage(jp8::JP8Page::SYS);
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 11 (CC38) -> TELA SYS");
       break;
 
-    // --- 4 Pads Centrais (2 Topo + 2 Base): Reservados Propositalmente para Mapeamentos Futuros ---
-    case 47: // Pad 4
-      std::snprintf(statusBanner, sizeof(statusBanner), "PAD 4 (CC47) LIVRE (RESERVADO)");
-      break;
+    // --- 3 Pads Centrais Restantes (Pad 5 Topo + Pads 12 e 13 Base): Reservados para Mapeamentos Futuros ---
     case 48: // Pad 5
       std::snprintf(statusBanner, sizeof(statusBanner), "PAD 5 (CC48) LIVRE (RESERVADO)");
       break;
@@ -1078,19 +1079,19 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (cc >= 102 && cc <= 119) {
     trsMidiPacketCount++;
     switch (cc) {
-      case 102: // Launchkey "Track <" (val == 127) ou Seleção direta de aba pelo App Android (val 0..5)
+      case 102: // Launchkey "Track <" (val == 127) ou Seleção direta de aba pelo App Android (val 0..6)
         if (val >= 64) {
-          const uint8_t prevPg = (static_cast<uint8_t>(surface.activePage()) + 5) % 6;
+          const uint8_t prevPg = (static_cast<uint8_t>(surface.activePage()) + 6) % 7;
           surface.selectPage(static_cast<jp8::JP8Page>(prevPg));
           std::snprintf(statusBanner, sizeof(statusBanner), "TRACK < (CC102) -> ABA %u", static_cast<unsigned>(prevPg + 1));
-        } else if (val < 6) {
+        } else if (val < 7) {
           surface.selectPage(static_cast<jp8::JP8Page>(val));
           std::snprintf(statusBanner, sizeof(statusBanner), "ANDROID APP PAGE -> %u", static_cast<unsigned>(val));
         }
         break;
       case 103: // Launchkey "Track >" (val == 127) ou Seleção de parâmetro pelo App Android (val 0..7)
         if (val >= 64) {
-          const uint8_t nextPg = (static_cast<uint8_t>(surface.activePage()) + 1) % 6;
+          const uint8_t nextPg = (static_cast<uint8_t>(surface.activePage()) + 1) % 7;
           surface.selectPage(static_cast<jp8::JP8Page>(nextPg));
           std::snprintf(statusBanner, sizeof(statusBanner), "TRACK > (CC103) -> ABA %u", static_cast<unsigned>(nextPg + 1));
         } else if (val < 16) {
@@ -1399,19 +1400,19 @@ void drawJupiterDashboard(bool forceFull = false) {
   }
 
   // ==========================================================================
-  // 2. BARRA DE 6 ABAS CONTEXTUAIS (y = 29..46): VCO | VCF | ENV | MOD | PATCH | SYS
+  // 2. BARRA DE 7 ABAS CONTEXTUAIS (y = 29..46): VCO | VCF | ENV | MOD | PATCH | SYS | FX
   // ==========================================================================
-  static constexpr const char* kTabNames[6] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS"};
-  for (int t = 0; t < 6; ++t) {
+  static constexpr const char* kTabNames[7] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS", "FX"};
+  for (int t = 0; t < 7; ++t) {
     const bool active = (static_cast<int>(page) == t);
-    const int x = 3 + t * 53;
+    const int x = 3 + t * 45;
     const uint16_t tabBg = active ? COL_JP8_ORANGE : COL_PANEL_SLATE;
-    tft.fillRect(x, 30, 50, 16, tabBg);
-    tft.drawRect(x, 30, 50, 16, active ? COL_JP8_IVORY : COL_BORDER_SLATE);
+    tft.fillRect(x, 30, 43, 16, tabBg);
+    tft.drawRect(x, 30, 43, 16, active ? COL_JP8_IVORY : COL_BORDER_SLATE);
     tft.setTextColor(active ? COL_BLACK : COL_JP8_IVORY, tabBg);
     tft.setTextSize(1);
     const int textLen = static_cast<int>(std::strlen(kTabNames[t])) * 6;
-    tft.setCursor(x + (50 - textLen) / 2, 34);
+    tft.setCursor(x + (43 - textLen) / 2, 34);
     tft.print(kTabNames[t]);
   }
 
@@ -1690,6 +1691,75 @@ void drawJupiterDashboard(bool forceFull = false) {
     tft.setCursor(8, 158);
     tft.printf("%-50.50s", statusBanner);
 
+  } else if (page == jp8::JP8Page::FX) {
+    // --- 7ª TELA CONTEXTUAL FX (MASTER EFFECT PLUS: STEREO DELAY + STUDIO HALL REVERB) ---
+    // Mapeada no Pad 4 (Topo Coluna 4 / CC 47); Switches R1..R6 nos Pads da Direita; Knobs K1..K8
+    // Card Esquerdo: DELAY UNIT (Switches R1=ON/OFF, R4=PING-PONG/STEREO | Knobs K1..K4)
+    tft.fillRect(8, 52, 148, 92, COL_CARD_BG);
+    tft.drawRect(8, 52, 148, 92, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
+    tft.fillRect(8, 52, 148, 13, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
+    tft.setTextColor(p.delayEnabled ? COL_BLACK : COL_JP8_IVORY, p.delayEnabled ? COL_JP8_ORANGE : COL_BORDER_SLATE);
+    tft.setTextSize(1);
+    tft.setCursor(12, 55);
+    tft.printf("DELAY R1:%s R4:%s", p.delayEnabled ? "ON " : "OFF", p.delayPingPong ? "P-P" : "STR");
+
+    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
+    tft.setCursor(12, 69);
+    tft.printf("K1 TIME: %4.0f ms", p.delayTimeSec * 1000.0f);
+    tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
+    tft.setCursor(12, 81);
+    tft.printf("K2 FDBK: %3.0f%%", p.delayFeedback * 100.0f);
+    tft.setTextColor(COL_JP8_CYAN, COL_CARD_BG);
+    tft.setCursor(12, 93);
+    tft.printf("K3 TONE: %4.0f Hz", p.delayToneHz);
+    tft.setTextColor(COL_JP8_EMERALD, COL_CARD_BG);
+    tft.setCursor(12, 105);
+    tft.printf("K4 MIX : %3.0f%%", p.delayMix * 100.0f);
+
+    // Barra de Mix / Feedback do Delay
+    tft.fillRect(12, 120, 138, 7, COL_BG_DEEP);
+    tft.fillRect(13, 121, static_cast<int>(std::clamp(p.delayMix, 0.0f, 1.0f) * 136.0f), 5,
+                 p.delayEnabled ? COL_JP8_ORANGE : COL_TEXT_MUTED);
+    tft.setTextColor(COL_TEXT_MUTED, COL_CARD_BG);
+    tft.setCursor(12, 132);
+    tft.print("K1..K4:DLY | SW R1:ON/OFF");
+
+    // Card Direito: REVERB HALL (Switches R2=ON/OFF, R3=CHORUS BBD | Knobs K5..K8)
+    tft.fillRect(164, 52, 148, 92, COL_CARD_BG);
+    tft.drawRect(164, 52, 148, 92, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
+    tft.fillRect(164, 52, 148, 13, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
+    tft.setTextColor(p.reverbEnabled ? COL_BLACK : COL_JP8_IVORY, p.reverbEnabled ? COL_JP8_CYAN : COL_BORDER_SLATE);
+    tft.setCursor(168, 55);
+    tft.printf("REVERB R2:%s R3:CH-%s", p.reverbEnabled ? "ON " : "OFF", p.chorusEnabled ? "ON" : "OF");
+
+    tft.setTextColor(COL_JP8_IVORY, COL_CARD_BG);
+    tft.setCursor(168, 69);
+    tft.printf("K5 SIZE : %3.0f%%", p.reverbSize * 100.0f);
+    tft.setTextColor(COL_JP8_AMBER, COL_CARD_BG);
+    tft.setCursor(168, 81);
+    tft.printf("K6 DECAY: %3.0f%%", p.reverbDecay * 100.0f);
+    tft.setTextColor(COL_JP8_CYAN, COL_CARD_BG);
+    tft.setCursor(168, 93);
+    tft.printf("K7 TONE : %4.0f Hz", p.reverbToneHz);
+    tft.setTextColor(COL_JP8_EMERALD, COL_CARD_BG);
+    tft.setCursor(168, 105);
+    tft.printf("K8 MIX  : %3.0f%%", p.reverbMix * 100.0f);
+
+    // Barra de Mix / Decay do Reverb
+    tft.fillRect(168, 120, 138, 7, COL_BG_DEEP);
+    tft.fillRect(169, 121, static_cast<int>(std::clamp(p.reverbMix, 0.0f, 1.0f) * 136.0f), 5,
+                 p.reverbEnabled ? COL_JP8_CYAN : COL_TEXT_MUTED);
+    tft.setTextColor(COL_TEXT_MUTED, COL_CARD_BG);
+    tft.setCursor(168, 132);
+    tft.print("K5..K8:REV | SW R2:ON/OFF");
+
+    tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
+    tft.setCursor(8, 148);
+    tft.print("R1:DLY R2:REV R3:CHR R4:P-P R5:80sFX R6:BYPASS");
+    tft.setTextColor(COL_JP8_EMERALD, COL_PANEL_SLATE);
+    tft.setCursor(8, 160);
+    tft.printf("%-50.50s", statusBanner);
+
   } else {
     // --- PÁGINA CONTEXTUAL SYS: Compu-Tune 14-Bit + 8 Sliders K1..K8 + 6 Switches R1..R6 ---
     tft.setTextColor(COL_JP8_AMBER, COL_PANEL_SLATE);
@@ -1739,7 +1809,7 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.printf("SLIDER K%u (CC%u) [%s]",
              static_cast<unsigned>(activeK + 1),
              static_cast<unsigned>(21 + activeK),
-             kTabNames[static_cast<int>(page) % 6]);
+             kTabNames[static_cast<int>(page) % 7]);
 
   tft.setTextColor(COL_WHITE, COL_PANEL_SLATE);
   tft.setTextSize(1);
@@ -1774,7 +1844,7 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.setTextColor(COL_BLACK, COL_JP8_CYAN);
   tft.setTextSize(1);
   tft.setCursor(167, 181);
-  tft.printf("8 SLIDERS K1..K8 (%s)", kTabNames[static_cast<int>(page) % 6]);
+  tft.printf("8 SLIDERS K1..K8 (%s)", kTabNames[static_cast<int>(page) % 7]);
 
   for (uint8_t k = 0; k < 8; ++k) {
     const int kx = 165 + k * 19;
@@ -1986,11 +2056,11 @@ void loop() {
     scanFaderBankCd74hc4067();
   }
 
-  // Botão físico no Pino 6: Alterna entre as 6 páginas contextuais (VCO->VCF->ENV->MOD->PATCH->SYS)
+  // Botão físico no Pino 6: Alterna entre as 7 páginas contextuais (VCO->VCF->ENV->MOD->PATCH->SYS->FX)
   const bool tuneBtn = digitalRead(TUNE_BTN_PIN);
   if (tuneBtn == LOW && lastTuneBtnState == HIGH && tuneDebounceTimer > 220) {
     tuneDebounceTimer = 0;
-    const uint8_t nextPg = (static_cast<uint8_t>(surface.activePage()) + 1) % 6;
+    const uint8_t nextPg = (static_cast<uint8_t>(surface.activePage()) + 1) % 7;
     surface.selectPage(static_cast<jp8::JP8Page>(nextPg));
     uiDirty = true;
   }

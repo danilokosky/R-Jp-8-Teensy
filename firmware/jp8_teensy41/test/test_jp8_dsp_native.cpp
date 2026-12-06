@@ -273,6 +273,52 @@ int main() {
   surface.setMasterVolumeNorm(0.65f); // Fader 9 (CC 79) -> Volume Geral Master VCA
   assert(std::fabs(surface.parameters().vcaLevel - 0.65f) < 0.001f);
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface (MCP23017 + CD74HC4067 + 64-SD) passou em todos os testes (peak=" << peak << ")\n";
+  // 7. Testar Sétima Tela (FX / Master Effect Plus: Pad 4 Top Col 4 + Switches R1..R6 + Knobs K1..K8)
+  surface.selectPage(jp8::JP8Page::FX);
+  assert(surface.activePage() == jp8::JP8Page::FX);
+  assert(surface.parameters().delayEnabled == false);
+  assert(surface.parameters().reverbEnabled == false);
+
+  // Switches R1 (Pad 8 / CC 51 -> Delay ON) e R2 (Pad 7 / CC 50 -> Reverb ON)
+  surface.applyContextualRightPad(1, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged == true && surface.parameters().delayEnabled == true);
+  surface.applyContextualRightPad(2, rightPadChanged, bannerBuf, sizeof(bannerBuf));
+  assert(rightPadChanged == true && surface.parameters().reverbEnabled == true);
+
+  // Knobs K1..K4 (Delay Time, Feedback, Tone, Mix) e K5..K8 (Reverb Size, Decay, Tone, Mix)
+  assert(surface.applyContextualKnob(0, 64) == true);  // K1: Delay Time (~380 ms)
+  assert(surface.parameters().delayTimeSec > 0.30f && surface.parameters().delayTimeSec < 0.45f);
+  assert(surface.applyContextualKnob(1, 90) == true);  // K2: Delay Feedback (~62%)
+  assert(surface.parameters().delayFeedback > 0.55f);
+  assert(surface.applyContextualKnob(3, 80) == true);  // K4: Delay Mix (~63%)
+  assert(surface.parameters().delayMix > 0.55f);
+  assert(surface.applyContextualKnob(4, 100) == true); // K5: Reverb Room Size (~81%)
+  assert(surface.parameters().reverbSize > 0.75f);
+  assert(surface.applyContextualKnob(5, 105) == true); // K6: Reverb Decay (~80%)
+  assert(surface.parameters().reverbDecay > 0.75f);
+  assert(surface.applyContextualKnob(7, 85) == true);  // K8: Reverb Mix (~67%)
+  assert(surface.parameters().reverbMix > 0.60f);
+
+  // Processar áudio estéreo com Master Delay (Ping-Pong) + Master Hall Reverb ativos
+  engine.setParameters(surface.parameters());
+  engine.noteOn(60, 0.90f);
+  for (int s = 0; s < 4410; ++s) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+    assert(std::isfinite(l) && std::isfinite(r));
+  }
+  engine.noteOff(60);
+  // Mesmo após a voz encerrar o release rápido, a cauda estéreo do Master Delay + Reverb continua soando no barramento Master
+  float fxTailEnergy = 0.0f;
+  for (int s = 0; s < 22050; ++s) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+    if (s > 12000) {
+      fxTailEnergy = std::max(fxTailEnergy, std::max(std::fabs(l), std::fabs(r)));
+    }
+  }
+  assert(fxTailEnergy > 0.01f); // Confirma eco do Delay + cauda espacial do Reverb no Master Bus!
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus (7th Screen FX: Delay + Reverb) passou em todos os testes (peak=" << peak << ")\n";
   return 0;
 }

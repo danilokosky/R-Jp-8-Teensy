@@ -101,6 +101,21 @@ struct JP8Parameters {
   JP8KeyMode keyMode           = JP8KeyMode::POLY1;
   float      unisonDetuneCents = 7.5f;
   float      pitchBendRangeSemi = 2.0f; // Ajustável de 2 a 12 semitons
+
+  // Master Effect Plus (7ª Tela EFFECT: Stereo/Ping-Pong Delay + Studio Hall Reverb na Master)
+  bool       chorusEnabled     = true;    // Switch R3 (Pad 6 / CC 49 na Tela FX)
+  bool       delayEnabled      = false;   // Switch R1 (Pad 8 / CC 51 na Tela FX)
+  bool       delayPingPong     = true;    // Switch R4 (Pad 16 / CC 43 na Tela FX: Ping-Pong vs Stereo)
+  float      delayTimeSec      = 0.320f;  // Knob K1 (CC 21 na Tela FX: 40 ms .. 720 ms)
+  float      delayFeedback     = 0.380f;  // Knob K2 (CC 22 na Tela FX: 0% .. 88%)
+  float      delayToneHz       = 5200.0f; // Knob K3 (CC 23 na Tela FX: 800 Hz .. 12 kHz)
+  float      delayMix          = 0.280f;  // Knob K4 (CC 24 na Tela FX: 0% .. 100%)
+
+  bool       reverbEnabled     = false;   // Switch R2 (Pad 7 / CC 50 na Tela FX)
+  float      reverbSize        = 0.720f;  // Knob K5 (CC 25 na Tela FX: 10% .. 100%)
+  float      reverbDecay       = 0.620f;  // Knob K6 (CC 26 na Tela FX: 10% .. 95%)
+  float      reverbToneHz      = 6400.0f; // Knob K7 (CC 27 na Tela FX: 1 kHz .. 14 kHz)
+  float      reverbMix         = 0.320f;  // Knob K8 (CC 28 na Tela FX: 0% .. 100%)
 };
 
 inline JP8Parameters makeDefaultJP8Patch() {

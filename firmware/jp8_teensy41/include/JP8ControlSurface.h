@@ -29,7 +29,8 @@ enum class JP8Page : uint8_t {
   ENV   = 2,
   MOD   = 3,
   PATCH = 4,
-  SYS   = 5
+  SYS   = 5,
+  FX    = 6 // 7ª Tela: Master Effect Plus (Delay + Reverb, mapeada no Pad 4 / CC 47 — Topo Coluna 4)
 };
 
 enum class PanelButton : uint8_t {
@@ -122,6 +123,20 @@ struct JP8PatchRecord {
   float   unisonDetuneCents = 10.0f;
   float   pitchBendRangeSemi = 2.0f;
 
+  // Master Effect Plus (Delay + Reverb + Chorus)
+  uint8_t chorusEnabled = 1;
+  uint8_t delayEnabled = 0;
+  uint8_t delayPingPong = 1;
+  float   delayTimeSec = 0.320f;
+  float   delayFeedback = 0.380f;
+  float   delayToneHz = 5200.0f;
+  float   delayMix = 0.280f;
+  uint8_t reverbEnabled = 0;
+  float   reverbSize = 0.720f;
+  float   reverbDecay = 0.620f;
+  float   reverbToneHz = 6400.0f;
+  float   reverbMix = 0.320f;
+
   uint32_t checksum = 0;
 
   static uint32_t computeFnv1a(const uint8_t* data, size_t len) {
@@ -202,6 +217,19 @@ struct JP8PatchRecord {
     r.unisonDetuneCents = p.unisonDetuneCents;
     r.pitchBendRangeSemi = p.pitchBendRangeSemi;
 
+    r.chorusEnabled = p.chorusEnabled ? 1 : 0;
+    r.delayEnabled = p.delayEnabled ? 1 : 0;
+    r.delayPingPong = p.delayPingPong ? 1 : 0;
+    r.delayTimeSec = p.delayTimeSec;
+    r.delayFeedback = p.delayFeedback;
+    r.delayToneHz = p.delayToneHz;
+    r.delayMix = p.delayMix;
+    r.reverbEnabled = p.reverbEnabled ? 1 : 0;
+    r.reverbSize = p.reverbSize;
+    r.reverbDecay = p.reverbDecay;
+    r.reverbToneHz = p.reverbToneHz;
+    r.reverbMix = p.reverbMix;
+
     r.sealChecksum();
     return r;
   }
@@ -262,6 +290,19 @@ struct JP8PatchRecord {
     p.keyMode = static_cast<JP8KeyMode>(std::min<uint8_t>(keyMode, 3));
     p.unisonDetuneCents = unisonDetuneCents;
     p.pitchBendRangeSemi = pitchBendRangeSemi;
+
+    p.chorusEnabled = (chorusEnabled != 0);
+    p.delayEnabled = (delayEnabled != 0);
+    p.delayPingPong = (delayPingPong != 0);
+    p.delayTimeSec = std::clamp(delayTimeSec, 0.040f, 0.720f);
+    p.delayFeedback = std::clamp(delayFeedback, 0.0f, 0.88f);
+    p.delayToneHz = std::clamp(delayToneHz, 800.0f, 12000.0f);
+    p.delayMix = std::clamp(delayMix, 0.0f, 1.0f);
+    p.reverbEnabled = (reverbEnabled != 0);
+    p.reverbSize = std::clamp(reverbSize, 0.10f, 1.0f);
+    p.reverbDecay = std::clamp(reverbDecay, 0.10f, 0.95f);
+    p.reverbToneHz = std::clamp(reverbToneHz, 1000.0f, 14000.0f);
+    p.reverbMix = std::clamp(reverbMix, 0.0f, 1.0f);
     return p;
   }
 };
@@ -545,6 +586,36 @@ public:
             return true;
         }
         return false;
+
+      case JP8Page::FX:
+        selectedParam_ = k;
+        switch (k) {
+          case 0: // K1 (CC 21) -> Delay Time Slider (40 ms .. 720 ms)
+            activeParams_.delayTimeSec = 0.040f + norm * 0.680f;
+            return true;
+          case 1: // K2 (CC 22) -> Delay Feedback Slider (0% .. 88%)
+            activeParams_.delayFeedback = norm * 0.88f;
+            return true;
+          case 2: // K3 (CC 23) -> Delay Tone / High-Cut Slider (800 Hz .. 12 kHz)
+            activeParams_.delayToneHz = 800.0f * std::exp2(norm * 3.90689f);
+            return true;
+          case 3: // K4 (CC 24) -> Delay Mix / Wet Level Slider (0% .. 100%)
+            activeParams_.delayMix = norm;
+            return true;
+          case 4: // K5 (CC 25) -> Reverb Room Size Slider (10% .. 100%)
+            activeParams_.reverbSize = 0.10f + norm * 0.90f;
+            return true;
+          case 5: // K6 (CC 26) -> Reverb Decay Time Slider (10% .. 95%)
+            activeParams_.reverbDecay = 0.10f + norm * 0.85f;
+            return true;
+          case 6: // K7 (CC 27) -> Reverb Tone / Damping Slider (1.0 kHz .. 14 kHz)
+            activeParams_.reverbToneHz = 1000.0f * std::exp2(norm * 3.80735f);
+            return true;
+          case 7: // K8 (CC 28) -> Reverb Mix / Wet Level Slider (0% .. 100%)
+            activeParams_.reverbMix = norm;
+            return true;
+        }
+        return false;
     }
     return false;
   }
@@ -773,6 +844,52 @@ public:
             return SurfaceAction::NONE;
         }
         return SurfaceAction::NONE;
+
+      case JP8Page::FX:
+        switch (rightIdx1To6) {
+          case 1: // R1 (Pad 8 / CC 51): Switch DELAY ON / OFF
+            activeParams_.delayEnabled = !activeParams_.delayEnabled;
+            outParamsChanged = true;
+            std::snprintf(bannerOut, bannerLen, "SW R1 (PAD8) -> DELAY: %s", activeParams_.delayEnabled ? "ON" : "OFF");
+            break;
+          case 2: // R2 (Pad 7 / CC 50): Switch REVERB ON / OFF
+            activeParams_.reverbEnabled = !activeParams_.reverbEnabled;
+            outParamsChanged = true;
+            std::snprintf(bannerOut, bannerLen, "SW R2 (PAD7) -> REVERB: %s", activeParams_.reverbEnabled ? "ON" : "OFF");
+            break;
+          case 3: // R3 (Pad 6 / CC 49): Switch CHORUS BBD ON / OFF
+            activeParams_.chorusEnabled = !activeParams_.chorusEnabled;
+            outParamsChanged = true;
+            std::snprintf(bannerOut, bannerLen, "SW R3 (PAD6) -> CHORUS BBD: %s", activeParams_.chorusEnabled ? "ON" : "OFF");
+            break;
+          case 4: // R4 (Pad 16 / CC 43): Switch DELAY MODE (PING-PONG <-> STEREO)
+            activeParams_.delayPingPong = !activeParams_.delayPingPong;
+            outParamsChanged = true;
+            std::snprintf(bannerOut, bannerLen, "SW R4 (PAD16) -> DLY MODE: %s", activeParams_.delayPingPong ? "PING-PONG" : "STEREO");
+            break;
+          case 5: // R5 (Pad 15 / CC 42): Switch Macro 80s STUDIO FX (Liga Delay Ping-Pong + Hall Reverb)
+            activeParams_.delayEnabled = true;
+            activeParams_.delayPingPong = true;
+            activeParams_.delayTimeSec = 0.340f;
+            activeParams_.delayFeedback = 0.420f;
+            activeParams_.delayToneHz = 5400.0f;
+            activeParams_.delayMix = 0.300f;
+            activeParams_.reverbEnabled = true;
+            activeParams_.reverbSize = 0.780f;
+            activeParams_.reverbDecay = 0.680f;
+            activeParams_.reverbToneHz = 6800.0f;
+            activeParams_.reverbMix = 0.340f;
+            outParamsChanged = true;
+            std::snprintf(bannerOut, bannerLen, "SW R5 (PAD15) -> 80s STUDIO DLY+REV ON");
+            break;
+          case 6: // R6 (Pad 14 / CC 41): Switch FX BYPASS (Desliga Delay e Reverb p/ comparar Dry vs Wet)
+            activeParams_.delayEnabled = false;
+            activeParams_.reverbEnabled = false;
+            outParamsChanged = true;
+            std::snprintf(bannerOut, bannerLen, "SW R6 (PAD14) -> FX BYPASS (DLY+REV OFF)");
+            break;
+        }
+        return SurfaceAction::NONE;
     }
     return SurfaceAction::NONE;
   }
@@ -854,6 +971,18 @@ public:
           case 7: norm = (activeParams_.vco2FineCents + 50.0f) / 100.0f; break;
         }
         break;
+      case JP8Page::FX:
+        switch (k) {
+          case 0: norm = (activeParams_.delayTimeSec - 0.040f) / 0.680f; break;
+          case 1: norm = activeParams_.delayFeedback / 0.88f; break;
+          case 2: norm = std::log2(std::max(800.0f, activeParams_.delayToneHz) / 800.0f) / 3.90689f; break;
+          case 3: norm = activeParams_.delayMix; break;
+          case 4: norm = (activeParams_.reverbSize - 0.10f) / 0.90f; break;
+          case 5: norm = (activeParams_.reverbDecay - 0.10f) / 0.85f; break;
+          case 6: norm = std::log2(std::max(1000.0f, activeParams_.reverbToneHz) / 1000.0f) / 3.80735f; break;
+          case 7: norm = activeParams_.reverbMix; break;
+        }
+        break;
     }
     return std::clamp(norm, 0.06f, 1.0f);
   }
@@ -888,6 +1017,10 @@ public:
       }
       case JP8Page::SYS: {
         static constexpr const char* kShort[8] = {"VOL", "UNI", "BND", "GLD", "PWM", "TRM", "HPF", "DFT"};
+        return kShort[k];
+      }
+      case JP8Page::FX: {
+        static constexpr const char* kShort[8] = {"DTM", "DFB", "DTN", "DMX", "RSZ", "RDC", "RTN", "RMX"};
         return kShort[k];
       }
     }
@@ -1051,6 +1184,19 @@ public:
           case 7: activeParams_.vco2FineCents = std::clamp(activeParams_.vco2FineCents + d * (fineMode_ ? 0.5f : 2.0f), -50.0f, 50.0f); break;
         }
         break;
+
+      case JP8Page::FX:
+        switch (selectedParam_ & 0x07u) {
+          case 0: activeParams_.delayTimeSec = std::clamp(activeParams_.delayTimeSec + d * (fineMode_ ? 0.005f : 0.025f), 0.040f, 0.720f); break;
+          case 1: activeParams_.delayFeedback = std::clamp(activeParams_.delayFeedback + d * (fineMode_ ? 0.01f : 0.04f), 0.0f, 0.88f); break;
+          case 2: activeParams_.delayToneHz = std::clamp(activeParams_.delayToneHz + d * (fineMode_ ? 50.0f : 250.0f), 800.0f, 12000.0f); break;
+          case 3: activeParams_.delayMix = std::clamp(activeParams_.delayMix + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.0f); break;
+          case 4: activeParams_.reverbSize = std::clamp(activeParams_.reverbSize + d * (fineMode_ ? 0.01f : 0.05f), 0.10f, 1.0f); break;
+          case 5: activeParams_.reverbDecay = std::clamp(activeParams_.reverbDecay + d * (fineMode_ ? 0.01f : 0.04f), 0.10f, 0.95f); break;
+          case 6: activeParams_.reverbToneHz = std::clamp(activeParams_.reverbToneHz + d * (fineMode_ ? 50.0f : 300.0f), 1000.0f, 14000.0f); break;
+          case 7: activeParams_.reverbMix = std::clamp(activeParams_.reverbMix + d * (fineMode_ ? 0.01f : 0.05f), 0.0f, 1.0f); break;
+        }
+        break;
     }
 
     if (compareActive_) compareActive_ = false;
@@ -1156,6 +1302,13 @@ public:
         };
         return kLabels[k];
       }
+      case JP8Page::FX: {
+        static constexpr const char* kLabels[8] = {
+          "DELAY TIME", "DELAY FEEDBACK", "DELAY TONE FILTER", "DELAY WET MIX",
+          "REVERB ROOM SIZE", "REVERB DECAY TIME", "REVERB DAMP TONE", "REVERB WET MIX"
+        };
+        return kLabels[k];
+      }
     }
     return "PARAM";
   }
@@ -1236,6 +1389,18 @@ public:
           case 5: std::snprintf(out, len, "%.1f", activeParams_.vcaLfoMod); return;
           case 6: std::snprintf(out, len, "%.0f Hz", activeParams_.hpfCutoffHz); return;
           case 7: std::snprintf(out, len, "%+.1fc", activeParams_.vco2FineCents); return;
+        }
+        break;
+      case JP8Page::FX:
+        switch (k) {
+          case 0: std::snprintf(out, len, "%.0f ms", activeParams_.delayTimeSec * 1000.0f); return;
+          case 1: std::snprintf(out, len, "%.0f%%", activeParams_.delayFeedback * 100.0f); return;
+          case 2: std::snprintf(out, len, "%.0f Hz", activeParams_.delayToneHz); return;
+          case 3: std::snprintf(out, len, "%.0f%%", activeParams_.delayMix * 100.0f); return;
+          case 4: std::snprintf(out, len, "%.0f%%", activeParams_.reverbSize * 100.0f); return;
+          case 5: std::snprintf(out, len, "%.0f%%", activeParams_.reverbDecay * 100.0f); return;
+          case 6: std::snprintf(out, len, "%.0f Hz", activeParams_.reverbToneHz); return;
+          case 7: std::snprintf(out, len, "%.0f%%", activeParams_.reverbMix * 100.0f); return;
         }
         break;
     }

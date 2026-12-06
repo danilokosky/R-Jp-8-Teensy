@@ -612,15 +612,27 @@ public:
     bbdLpL_ += 0.72f * ((bbdL + 0.35f * bbdR) - bbdLpL_);
     bbdLpR_ += 0.72f * ((bbdR - 0.35f * bbdL) - bbdLpR_);
 
-    // Soma no Barramento Master Estéreo + Acoplamento AC (18 Hz) + Transformador Analógico Master
-    const float rawMasterL = busL + 0.44f * bbdLpL_;
-    const float rawMasterR = busR + 0.44f * bbdLpR_;
+    // Rampa suave anti-click (10 ms) para o Switch R3 do Chorus BBD
+    const float targetChorusGate = params_.chorusEnabled ? 0.44f : 0.0f;
+    chorusGateSmooth_ += 0.0025f * (targetChorusGate - chorusGateSmooth_);
 
-    const float dcCleanL = rawMasterL - dcInL_ + 0.9974f * dcOutL_;
-    dcInL_ = rawMasterL;
+    // Sinal Master pós-Chorus (antes do módulo Master Effect Plus)
+    float masterL = busL + chorusGateSmooth_ * bbdLpL_;
+    float masterR = busR + chorusGateSmooth_ * bbdLpR_;
+
+    // =========================================================================
+    // MASTER EFFECT PLUS (7ª Tela FX — Fora da estrutura das vozes, na Master):
+    //   1. Stereo / Ping-Pong Tape-BBD Delay (Switch R1 ON/OFF, R4 Mode, Knobs K1..K4)
+    //   2. Stereo Studio Hall Reverb (Switch R2 ON/OFF, Knobs K5..K8)
+    // =========================================================================
+    processMasterEffectsStereo(masterL, masterR);
+
+    // Acoplamento AC Master (18 Hz) + Transformador Analógico Master (masterSoftClip)
+    const float dcCleanL = masterL - dcInL_ + 0.9974f * dcOutL_;
+    dcInL_ = masterL;
     dcOutL_ = dcCleanL;
-    const float dcCleanR = rawMasterR - dcInR_ + 0.9974f * dcOutR_;
-    dcInR_ = rawMasterR;
+    const float dcCleanR = masterR - dcInR_ + 0.9974f * dcOutR_;
+    dcInR_ = masterR;
     dcOutR_ = dcCleanR;
 
     outLeft  = masterSoftClip(dcCleanL);
@@ -675,8 +687,195 @@ private:
   float chorusHpfStateR_ = 0.0f;
   float bbdLpL_ = 0.0f;
   float bbdLpR_ = 0.0f;
+  float chorusGateSmooth_ = 0.44f;
   float dcInL_ = 0.0f, dcOutL_ = 0.0f;
   float dcInR_ = 0.0f, dcOutR_ = 0.0f;
+
+  // --- Estado do Master Effect Plus: Stereo/Ping-Pong Delay + Studio Hall Reverb ---
+  static constexpr uint32_t kDelayBufMask = 0x3FFFu; // 16384 amostras @ 22.05 kHz sub-step (~743 ms máx)
+  float delayBufL_[16384] = {0.0f};
+  float delayBufR_[16384] = {0.0f};
+  uint32_t delayWriteIdx_ = 0;
+  uint8_t delaySubTick_ = 0;
+  float delayTimeSmooth_ = 7056.0f; // em amostras de 22.05 kHz (~320 ms)
+  float delayGateSmooth_ = 0.0f;
+  float delayLpL_ = 0.0f, delayLpR_ = 0.0f;
+  float delayHpL_ = 0.0f, delayHpR_ = 0.0f;
+  float delayHoldL_ = 0.0f, delayHoldR_ = 0.0f;
+
+  // 4 Filtros Comb Paralelos com Damping + 2 Difusores All-Pass em Série (Studio Hall Reverb)
+  static constexpr int kRevCombLen0 = 1601;
+  static constexpr int kRevCombLen1 = 1867;
+  static constexpr int kRevCombLen2 = 2053;
+  static constexpr int kRevCombLen3 = 2251;
+  static constexpr int kRevApLen1L  = 347;
+  static constexpr int kRevApLen1R  = 373;
+  static constexpr int kRevApLen2L  = 113;
+  static constexpr int kRevApLen2R  = 127;
+  float revComb0_[kRevCombLen0] = {0.0f};
+  float revComb1_[kRevCombLen1] = {0.0f};
+  float revComb2_[kRevCombLen2] = {0.0f};
+  float revComb3_[kRevCombLen3] = {0.0f};
+  int revCombIdx0_ = 0, revCombIdx1_ = 0, revCombIdx2_ = 0, revCombIdx3_ = 0;
+  float revCombLp0_ = 0.0f, revCombLp1_ = 0.0f, revCombLp2_ = 0.0f, revCombLp3_ = 0.0f;
+  float revAp1L_[kRevApLen1L] = {0.0f};
+  float revAp1R_[kRevApLen1R] = {0.0f};
+  float revAp2L_[kRevApLen2L] = {0.0f};
+  float revAp2R_[kRevApLen2R] = {0.0f};
+  int revApIdx1L_ = 0, revApIdx1R_ = 0, revApIdx2L_ = 0, revApIdx2R_ = 0;
+  float revHpfState_ = 0.0f;
+  float reverbGateSmooth_ = 0.0f;
+
+  void processMasterEffectsStereo(float& ioL, float& ioR) {
+    // 1. Rampas suaves anti-click (10 ms) para os Switches R1 (Delay ON/OFF) e R2 (Reverb ON/OFF)
+    const float targetDlyGate = params_.delayEnabled ? std::clamp(params_.delayMix, 0.0f, 1.0f) : 0.0f;
+    const float targetRevGate = params_.reverbEnabled ? std::clamp(params_.reverbMix, 0.0f, 1.0f) : 0.0f;
+    delayGateSmooth_ += 0.0025f * (targetDlyGate - delayGateSmooth_);
+    reverbGateSmooth_ += 0.0025f * (targetRevGate - reverbGateSmooth_);
+
+    const float dryInL = ioL;
+    const float dryInR = ioR;
+    float dlyWetL = 0.0f;
+    float dlyWetR = 0.0f;
+
+    // -------------------------------------------------------------------------
+    // UNIDADE 1: MASTER STEREO / PING-PONG TAPE-BBD DELAY (K1..K4 + Switches R1, R4)
+    // -------------------------------------------------------------------------
+    if (delayGateSmooth_ > 0.0001f || params_.delayEnabled) {
+      const float clampedTime = std::clamp(params_.delayTimeSec, 0.040f, 0.720f);
+      const float targetSamples = clampedTime * (kBaseSampleRate * 0.5f); // 22.05 kHz clock
+      delayTimeSmooth_ += 0.0012f * (targetSamples - delayTimeSmooth_);
+
+      const float readDistL = std::clamp(delayTimeSmooth_, 20.0f, 16000.0f);
+      // Em modo Stereo normal, aplica micro-offset de 6% no canal R para abrir a imagem 3D
+      const float readDistR = params_.delayPingPong
+        ? readDistL
+        : std::clamp(readDistL * 1.06f, 20.0f, 16000.0f);
+
+      const uint32_t dIntL = static_cast<uint32_t>(readDistL);
+      const float dFracL = readDistL - static_cast<float>(dIntL);
+      const float sL0 = delayBufL_[(delayWriteIdx_ - dIntL) & kDelayBufMask];
+      const float sL1 = delayBufL_[(delayWriteIdx_ - (dIntL + 1u)) & kDelayBufMask];
+      const float tapL = sL0 + dFracL * (sL1 - sL0);
+
+      const uint32_t dIntR = static_cast<uint32_t>(readDistR);
+      const float dFracR = readDistR - static_cast<float>(dIntR);
+      const float sR0 = delayBufR_[(delayWriteIdx_ - dIntR) & kDelayBufMask];
+      const float sR1 = delayBufR_[(delayWriteIdx_ - (dIntR + 1u)) & kDelayBufMask];
+      const float tapR = sR0 + dFracR * (sR1 - sR0);
+
+      // Filtro de Tone (K3: 800 Hz .. 12 kHz) + High-Pass 110 Hz no feedback (evita embolar graves!)
+      const float toneHz = std::clamp(params_.delayToneHz, 800.0f, 12000.0f);
+      const float lpG = std::clamp(toneHz * (2.0f * kPi / kBaseSampleRate), 0.08f, 0.92f);
+      delayLpL_ += lpG * (tapL - delayLpL_);
+      delayLpR_ += lpG * (tapR - delayLpR_);
+      delayHpL_ += 0.015f * (delayLpL_ - delayHpL_);
+      delayHpR_ += 0.015f * (delayLpR_ - delayHpR_);
+      const float cleanTapL = delayLpL_ - delayHpL_;
+      const float cleanTapR = delayLpR_ - delayHpR_;
+
+      // Avança o gravador BBD a 22.05 kHz (a cada 2 ticks de 44.1 kHz)
+      delaySubTick_ ^= 1u;
+      if (delaySubTick_ == 0u) {
+        const float fb = std::clamp(params_.delayFeedback, 0.0f, 0.88f);
+        delayWriteIdx_ = (delayWriteIdx_ + 1u) & kDelayBufMask;
+        if (params_.delayPingPong) {
+          // Ping-Pong Estéreo: Entrada mono/estéreo entra no L, L alimenta R, R realimenta L!
+          const float monoFeed = 0.5f * (dryInL + dryInR);
+          delayBufL_[delayWriteIdx_] = fastOtaClip(monoFeed + cleanTapR * fb);
+          delayBufR_[delayWriteIdx_] = fastOtaClip(cleanTapL * fb);
+        } else {
+          // True Stereo Delay: L realimenta L, R realimenta R
+          delayBufL_[delayWriteIdx_] = fastOtaClip(dryInL + cleanTapL * fb);
+          delayBufR_[delayWriteIdx_] = fastOtaClip(dryInR + cleanTapR * fb);
+        }
+      }
+
+      dlyWetL = cleanTapL * delayGateSmooth_;
+      dlyWetR = cleanTapR * delayGateSmooth_;
+      ioL += dlyWetL;
+      ioR += dlyWetR;
+    }
+
+    // -------------------------------------------------------------------------
+    // UNIDADE 2: MASTER STEREO STUDIO HALL REVERB (K5..K8 + Switch R2)
+    // -------------------------------------------------------------------------
+    if (reverbGateSmooth_ > 0.0001f || params_.reverbEnabled) {
+      // Alimenta o Reverb com o sinal Master + 35% das repetições do Delay (integração espacial natural),
+      // aplicando High-Pass em 140 Hz para manter o sub-grave do Jupiter-8 100% limpo e firme!
+      const float revRawIn = 0.5f * ((dryInL + dryInR) + 0.35f * (dlyWetL + dlyWetR));
+      revHpfState_ += 0.020f * (revRawIn - revHpfState_);
+      const float revIn = (revRawIn - revHpfState_) * 0.35f;
+
+      const float sizeScale = std::clamp(params_.reverbSize, 0.15f, 1.0f);
+      const int len0 = std::max(240, static_cast<int>(static_cast<float>(kRevCombLen0 - 1) * sizeScale));
+      const int len1 = std::max(280, static_cast<int>(static_cast<float>(kRevCombLen1 - 1) * sizeScale));
+      const int len2 = std::max(320, static_cast<int>(static_cast<float>(kRevCombLen2 - 1) * sizeScale));
+      const int len3 = std::max(360, static_cast<int>(static_cast<float>(kRevCombLen3 - 1) * sizeScale));
+
+      const float decayNorm = std::clamp(params_.reverbDecay, 0.05f, 0.95f);
+      const float fbGain = 0.62f + 0.32f * decayNorm; // 0.64 .. 0.924
+      const float revToneHz = std::clamp(params_.reverbToneHz, 1000.0f, 14000.0f);
+      const float dampG = std::clamp(revToneHz * (2.0f * kPi / kBaseSampleRate), 0.10f, 0.92f);
+
+      if (revCombIdx0_ >= len0) revCombIdx0_ = 0;
+      if (revCombIdx1_ >= len1) revCombIdx1_ = 0;
+      if (revCombIdx2_ >= len2) revCombIdx2_ = 0;
+      if (revCombIdx3_ >= len3) revCombIdx3_ = 0;
+
+      const float c0 = revComb0_[revCombIdx0_];
+      revCombLp0_ += dampG * (c0 - revCombLp0_);
+      revComb0_[revCombIdx0_] = revIn + revCombLp0_ * fbGain;
+      if (++revCombIdx0_ >= len0) revCombIdx0_ = 0;
+
+      const float c1 = revComb1_[revCombIdx1_];
+      revCombLp1_ += dampG * (c1 - revCombLp1_);
+      revComb1_[revCombIdx1_] = revIn + revCombLp1_ * (fbGain * 0.992f);
+      if (++revCombIdx1_ >= len1) revCombIdx1_ = 0;
+
+      const float c2 = revComb2_[revCombIdx2_];
+      revCombLp2_ += dampG * (c2 - revCombLp2_);
+      revComb2_[revCombIdx2_] = revIn + revCombLp2_ * (fbGain * 0.985f);
+      if (++revCombIdx2_ >= len2) revCombIdx2_ = 0;
+
+      const float c3 = revComb3_[revCombIdx3_];
+      revCombLp3_ += dampG * (c3 - revCombLp3_);
+      revComb3_[revCombIdx3_] = revIn + revCombLp3_ * (fbGain * 0.978f);
+      if (++revCombIdx3_ >= len3) revCombIdx3_ = 0;
+
+      // Matriz Estéreo Decorrelacionada (L vs R)
+      const float sumL = (c0 + c2) + 0.35f * (c1 - c3);
+      const float sumR = (c1 + c3) + 0.35f * (c0 - c2);
+
+      // 2 Estágios Difusores All-Pass em Série por Canal (L e R)
+      const float b1L = revAp1L_[revApIdx1L_];
+      const float in1L = sumL + 0.5f * b1L;
+      revAp1L_[revApIdx1L_] = in1L;
+      if (++revApIdx1L_ >= kRevApLen1L) revApIdx1L_ = 0;
+      const float ap1OutL = b1L - 0.5f * in1L;
+
+      const float b2L = revAp2L_[revApIdx2L_];
+      const float in2L = ap1OutL + 0.5f * b2L;
+      revAp2L_[revApIdx2L_] = in2L;
+      if (++revApIdx2L_ >= kRevApLen2L) revApIdx2L_ = 0;
+      const float revOutL = b2L - 0.5f * in2L;
+
+      const float b1R = revAp1R_[revApIdx1R_];
+      const float in1R = sumR + 0.5f * b1R;
+      revAp1R_[revApIdx1R_] = in1R;
+      if (++revApIdx1R_ >= kRevApLen1R) revApIdx1R_ = 0;
+      const float ap1OutR = b1R - 0.5f * in1R;
+
+      const float b2R = revAp2R_[revApIdx2R_];
+      const float in2R = ap1OutR + 0.5f * b2R;
+      revAp2R_[revApIdx2R_] = in2R;
+      if (++revApIdx2R_ >= kRevApLen2R) revApIdx2R_ = 0;
+      const float revOutR = b2R - 0.5f * in2R;
+
+      ioL += revOutL * reverbGateSmooth_;
+      ioR += revOutR * reverbGateSmooth_;
+    }
+  }
 
   void allocateVoice(int idx, uint8_t midiNote, float velocityNorm, float unisonSemitones) {
     VoiceState& v = voices_[idx];
