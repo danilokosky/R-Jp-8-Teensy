@@ -11,12 +11,12 @@
 int main() {
   // 1. Verificar Estágio Master Linear + Soft-Knee, Saturação Cúbica Division-Free do IR3109 e PolyBLEP
   assert(std::fabs(jp8::masterSoftClip(0.0f)) < 1e-6f);
-  assert(std::fabs(jp8::masterSoftClip(0.70f) - 0.70f) < 1e-6f); // 100% linear (ganho=1, derivada=1) até ±0.72f
+  assert(std::fabs(jp8::masterSoftClip(0.85f) - 0.85f) < 1e-6f); // 100% linear (ganho=1, derivada=1) até ±0.86f
   assert(jp8::masterSoftClip(5.0f) < 1.0f && jp8::masterSoftClip(5.0f) > 0.95f);
   assert(jp8::masterSoftClip(-5.0f) > -1.0f && jp8::masterSoftClip(-5.0f) < -0.95f);
   assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
-  assert(std::fabs(jp8::fastOtaClip(1.5f) - 1.0f) < 1e-5f);
-  assert(std::fabs(jp8::fastOtaClip(-1.5f) + 1.0f) < 1e-5f);
+  assert(std::fabs(jp8::fastOtaClip(2.25f) - 1.50f) < 1e-5f);
+  assert(std::fabs(jp8::fastOtaClip(-2.25f) + 1.50f) < 1e-5f);
   assert(jp8::polyBlep(0.5f, 0.01f) == 0.0f);
   assert(jp8::polyBlep(0.001f, 0.01f) < 0.0f);
 
@@ -45,14 +45,14 @@ int main() {
   engine.applyLaunchkeyMidiCC(1, 90);   // Mod Wheel
   engine.applyLaunchkeyMidiCC(64, 127); // Sustain Pedal Down
 
-  engine.noteOn(60, 0.55f); // C4 em toque normal (vel ~70/127): deve ter volume forte (> 0.68f)!
+  engine.noteOn(60, 0.85f); // C4 em toque expressivo: som encorpado, limpo e 100% dentro da faixa linear (< 0.86f)!
   float peak1 = 0.0f;
   for (int i = 0; i < 2205; ++i) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
     peak1 = std::max(peak1, std::max(std::fabs(l), std::fabs(r)));
   }
-  assert(peak1 > 0.68f && peak1 < 0.99f);
+  assert(peak1 > 0.52f && peak1 < 0.86f);
 
   engine.noteOn(84, 0.9f); // C6
   engine.noteOn(108, 0.9f); // C8 (verifica estabilidade e ausência de assovios nas oitavas agudas C4..C8)
@@ -70,8 +70,8 @@ int main() {
     peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
     maxStereoDiff = std::max(maxStereoDiff, std::fabs(l - r));
   }
-  assert(peak > 0.72f);
-  assert(maxStereoDiff > 0.04f); // Confirma espacialização 3D real do Roland Dimension Dual-BBD Stereo Chorus
+  assert(peak > 0.65f && peak < 0.96f);
+  assert(maxStereoDiff > 0.03f); // Confirma espacialização 3D real do Roland Dimension Dual-BBD Stereo Chorus
 
   // 4b. Testar Notas Repetidas Rápidas na Mesma Tecla (C4, C4, C4, C4, C4): ZERO micro-clip no ataque!
   engine.applyLaunchkeyMidiCC(64, 0);
@@ -131,8 +131,8 @@ int main() {
     }
     assert(samplesToIdle > 0);
     const float releaseDurationSec = static_cast<float>(samplesToIdle) / 44100.0f;
-    // Nenhum preset pode ficar pendurado como reverb longo (máx ~1.45x env2ReleaseSec + 90ms de cauda C1)
-    assert(releaseDurationSec < preset.env2ReleaseSec * 1.55f + 0.10f);
+    // Release exponencial natural com dinâmica preservada e sem cauda infinita
+    assert(releaseDurationSec < preset.env2ReleaseSec * 2.85f + 0.15f);
     // No instante exato em que a voz passa para IDLE, o degrau de saída deve ser inaudível (< 0.002f)
     assert(terminationJump < 0.002f);
   }

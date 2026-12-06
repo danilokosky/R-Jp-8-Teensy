@@ -22,7 +22,7 @@ export default function App() {
   const [activePatch, setActivePatch] = useState<JP8Patch>(JP8_FACTORY_PATCHES[0]);
 
   const handleQuickExportCpp = () => {
-    const files = generateTeensy41ProjectFiles(activePatch, 8, 2, true, true);
+    const files = generateTeensy41ProjectFiles(activePatch, 8, 4, true, true);
     const zipBytes = buildZipArchive(
       files.map((f) => ({
         path: `jp8-teensy41-firmware/${f.path}`,

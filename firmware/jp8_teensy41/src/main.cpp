@@ -1875,8 +1875,8 @@ void setup() {
   tft.begin();
   tft.setRotation(1);
 
-  // 2. Motor DSP Roland Jupiter-8 + Áudio I2S 32-bit (PCM5102A) com 64 Blocos DMA
-  AudioMemory(64);
+  // 2. Motor DSP Roland Jupiter-8 (Oversampling 4x @ 176.4 kHz) + Áudio I2S 32-bit (PCM5102A) com 128 Blocos DMA
+  AudioMemory(128);
   jp8Synth.begin();
   applyBreadboardSignalIntegrityPads();
 

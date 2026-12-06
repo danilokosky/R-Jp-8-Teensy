@@ -34,7 +34,7 @@ test('buildZipArchive produces valid PKZIP binary with local header and EOCD', (
 
 test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions project and compiles cleanly with g++ -Werror', () => {
   const patch = JP8_FACTORY_PATCHES[1]; // Hard-Sync Lead
-  const files = generateTeensy41ProjectFiles(patch, 8, 2, true, true);
+  const files = generateTeensy41ProjectFiles(patch, 8, 4, true, true);
 
   const paths = files.map((f) => f.path);
   assert.ok(paths.includes('.github/workflows/build-teensy41.yml'));

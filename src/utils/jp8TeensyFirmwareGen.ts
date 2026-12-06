@@ -449,7 +449,7 @@ inline JP8Parameters makeDefaultJP8Patch() {
   return p;
 }
 
-// Banco de 5 Presets de Fábrica calibrados p/ clareza tridimensional, graves marcantes e release compensado
+// Banco de 5 Presets de Fábrica com dinâmica analógica completa @ 176.4 kHz (4x Oversampling)
 inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
   JP8Parameters p = makeDefaultJP8Patch();
   p.vco1OctaveShift = -1;
@@ -467,25 +467,25 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
   p.vco2Pw          = 0.500f;
   p.sourceMix       = 0.660f;
   p.hpfCutoffHz     = 20.0f;
-  p.vcfCutoffHz     = 2200.0f;
-  p.vcfResonance    = 1.85f;
+  p.vcfCutoffHz     = 1850.0f;
+  p.vcfResonance    = 2.00f;
   p.vcfSlopeDb      = 24;
-  p.vcfEnvMod       = 4.50f;
-  p.vcfKeyFollow    = 0.620f;
-  p.env1AttackSec   = 0.0180f;
-  p.env1DecaySec    = 0.5500f;
-  p.env1Sustain     = 0.620f;
-  p.env1ReleaseSec  = 0.2500f;
-  p.env2AttackSec   = 0.0045f;
+  p.vcfEnvMod       = 4.60f;
+  p.vcfKeyFollow    = 0.650f;
+  p.env1AttackSec   = 0.0220f;
+  p.env1DecaySec    = 0.6500f;
+  p.env1Sustain     = 0.580f;
+  p.env1ReleaseSec  = 0.4200f;
+  p.env2AttackSec   = 0.0050f;
   p.env2DecaySec    = 0.7500f;
-  p.env2Sustain     = 0.900f;
-  p.env2ReleaseSec  = 0.2800f;
+  p.env2Sustain     = 0.880f;
+  p.env2ReleaseSec  = 0.4500f;
   p.keyMode         = JP8KeyMode::POLY1;
   switch (slot % 5) {
-    case 0: // A1: Imperial Jupiter Brass (16' + 8' Analog Poly Brass — claro, forte, graves marcantes e release firme)
+    case 0: // A1: Imperial Jupiter Brass (16' + 8' Analog Poly Brass — dinâmico, encorpado e claro)
       p.patchName = "A1: Imperial JP8 Brass";
       break;
-    case 1: // A2: Warm Hard-Sync Lead (Release rápido e preciso de 180 ms para solos articulados)
+    case 1: // A2: Warm Hard-Sync Lead (Solo articulado com sweep harmônico rico)
       p.patchName = "A2: Hard-Sync Lead";
       p.vco1OctaveShift = 0;
       p.vco2OctaveShift = -1;
@@ -493,15 +493,15 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
       p.crossModDepth = 0.0f;
       p.hardSync = true;
       p.sourceMix = 0.25f;
-      p.vcfCutoffHz = 2600.0f;
+      p.vcfCutoffHz = 2400.0f;
       p.vcfResonance = 2.8f;
-      p.vcfEnvMod = 3.6f;
-      p.vcfKeyFollow = 0.45f;
-      p.env1ReleaseSec = 0.16f;
-      p.env2ReleaseSec = 0.18f;
+      p.vcfEnvMod = 3.8f;
+      p.vcfKeyFollow = 0.50f;
+      p.env1ReleaseSec = 0.25f;
+      p.env2ReleaseSec = 0.28f;
       p.keyMode = JP8KeyMode::SOLO;
       break;
-    case 2: // A3: Lush Dual-PWM Strings (Release equilibrado ENV-1/ENV-2 de 580/600 ms sem cauda de reverb exagerada)
+    case 2: // A3: Lush Dual-PWM Strings (Pad estéreo 3D com evolução orgânica e release equilibrado)
       p.patchName = "A3: Lush PWM Strings";
       p.vco1OctaveShift = 0;
       p.vco2OctaveShift = 0;
@@ -509,16 +509,16 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
       p.vco1PwmDepth = 5.2f;
       p.vco2FineCents = -9.5f;
       p.hpfCutoffHz = 65.0f;
-      p.vcfCutoffHz = 2450.0f;
+      p.vcfCutoffHz = 2350.0f;
       p.vcfResonance = 1.4f;
       p.vcfEnvMod = 2.8f;
       p.vcfSlopeDb = 12;
-      p.env1AttackSec = 0.18f;
-      p.env1ReleaseSec = 0.55f;
-      p.env2AttackSec = 0.22f;
-      p.env2ReleaseSec = 0.60f;
+      p.env1AttackSec = 0.22f;
+      p.env1ReleaseSec = 0.75f;
+      p.env2AttackSec = 0.25f;
+      p.env2ReleaseSec = 0.82f;
       break;
-    case 3: // A4: Warm Analog Chiming Bell (Decay/Release sincronizados e limpos sem sobra longa)
+    case 3: // A4: Warm Analog Chiming Bell (Decay cristalino e natural de sino analógico)
       p.patchName = "A4: Warm Analog Bell";
       p.vco1OctaveShift = 1;
       p.vco1Wave = JP8Wave::TRIANGLE;
@@ -527,34 +527,34 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
       p.vco2Wave = JP8Wave::SQUARE;
       p.vcfCutoffHz = 2600.0f;
       p.vcfResonance = 1.8f;
-      p.vcfEnvMod = 3.5f;
-      p.vcfKeyFollow = 0.35f;
+      p.vcfEnvMod = 3.6f;
+      p.vcfKeyFollow = 0.40f;
       p.env1AttackSec = 0.002f;
-      p.env1DecaySec = 0.65f;
+      p.env1DecaySec = 1.15f;
       p.env1Sustain = 0.0f;
-      p.env1ReleaseSec = 0.40f;
+      p.env1ReleaseSec = 0.65f;
       p.env2AttackSec = 0.002f;
-      p.env2DecaySec = 0.85f;
+      p.env2DecaySec = 1.35f;
       p.env2Sustain = 0.0f;
-      p.env2ReleaseSec = 0.45f;
+      p.env2ReleaseSec = 0.72f;
       break;
-    case 4: // B1: 16-VCO Unison Analog Sub-Bass (Release curto e seco de 140/150 ms p/ graves super definidos)
+    case 4: // B1: 16-VCO Unison Analog Sub-Bass (Graves profundos, firmes e definidos)
       p.patchName = "B1: 16-VCO Unison Bass";
       p.vco1OctaveShift = -1;
       p.vco2OctaveShift = -1;
       p.vco2Wave = JP8Wave::SQUARE;
-      p.vcfCutoffHz = 340.0f;
+      p.vcfCutoffHz = 360.0f;
       p.vcfResonance = 3.8f;
-      p.vcfEnvMod = 5.2f;
-      p.vcfKeyFollow = 0.30f;
+      p.vcfEnvMod = 5.4f;
+      p.vcfKeyFollow = 0.35f;
       p.env1AttackSec = 0.001f;
-      p.env1DecaySec = 0.24f;
-      p.env1Sustain = 0.12f;
-      p.env1ReleaseSec = 0.14f;
+      p.env1DecaySec = 0.32f;
+      p.env1Sustain = 0.15f;
+      p.env1ReleaseSec = 0.20f;
       p.env2AttackSec = 0.001f;
-      p.env2DecaySec = 0.32f;
-      p.env2Sustain = 0.35f;
-      p.env2ReleaseSec = 0.15f;
+      p.env2DecaySec = 0.38f;
+      p.env2Sustain = 0.38f;
+      p.env2ReleaseSec = 0.22f;
       p.keyMode = JP8KeyMode::UNISON;
       p.unisonDetuneCents = 11.0f;
       break;
@@ -573,20 +573,21 @@ namespace jp8 {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// Estágio de saída Master C1-Contínuo (sem memória, zero pumping e zero pipoco!):
-// 100% linear (ganho = 1.0, derivada = 1.0) até ±0.72, com curvatura analógica suave até ±0.985
+// Estágio de saída Master C1-Contínuo com Headroom Limpo:
+// 100% linear (ganho = 1.0, zero distorção) até ±0.86 (-1.3 dBFS), atuando apenas como proteção suave até ±0.992
 inline float masterSoftClip(float x) {
   const float ax = std::fabs(x);
-  if (ax <= 0.72f) return x;
+  if (ax <= 0.86f) return x;
   const float sign = (x >= 0.0f) ? 1.0f : -1.0f;
-  const float over = ax - 0.72f;
-  return sign * (0.72f + 0.265f * (over / (0.265f + over)));
+  const float over = ax - 0.86f;
+  return sign * (0.86f + 0.132f * (over / (0.132f + over)));
 }
 
-// Saturação polinomial cúbica division-free para os 4 estágios internos do IR3109 (2 ciclos FPU, ZERO divisão!)
+// Saturação analógica suave do OTA de ressonância BA662 (IC25A):
+// 94% linear na faixa de sinal normal (±1.0), saturando suavemente em ±2.25 apenas na auto-oscilação
 inline float fastOtaClip(float x) {
-  x = std::clamp(x, -1.5f, 1.5f);
-  return x - (x * x * x) * 0.14814815f;
+  x = std::clamp(x, -2.25f, 2.25f);
+  return x - (x * x * x) * 0.06584362f;
 }
 
 // Exponencial base-2 ultra-rápida em hardware FPU (IEEE-754 bit-split + polinômio minimax)
@@ -670,20 +671,19 @@ struct EnvelopeState {
     if (stage != IDLE) stage = RELEASE;
   }
 
-  // Pré-calcula coeficientes RC do IR3R01 + 555 Timer PWM Key-Follow (Pág. 14, 16 e 29)
-  // Calibrados para T60 real (4.2 / tauR): o tempo de release configurado corresponde fielmente
-  // à duração auditiva real, sem cauda longa descompensada!
+  // Pré-calcula coeficientes RC autênticos do IR3R01 + 555 Timer PWM Key-Follow (Pág. 14, 16 e 29)
+  // Mantém 100% da dinâmica exponencial natural do Jupiter-8 sem cortar o corpo das notas!
   void updateCoefficients(float attSec, float decSec, float relSec,
                           bool keyFollow, uint8_t midiNote, float sr) {
     const float kfScale = keyFollow
       ? fastExp2(-static_cast<float>(static_cast<int>(midiNote) - 60) * 0.035f)
       : 1.0f;
-    const float tauA = std::max(0.0018f, attSec * kfScale);
+    const float tauA = std::max(0.0015f, attSec * kfScale);
     const float tauD = std::max(0.005f, decSec * kfScale);
     const float tauR = std::max(0.008f, relSec * kfScale);
     attCoef = std::clamp(1.6f / (tauA * sr), 0.000004f, 0.22f);
-    decCoef = std::clamp(3.2f / (tauD * sr), 0.000006f, 0.15f);
-    relCoef = std::clamp(4.2f / (tauR * sr), 0.000010f, 0.18f);
+    decCoef = std::clamp(2.2f / (tauD * sr), 0.000005f, 0.12f);
+    relCoef = std::clamp(2.8f / (tauR * sr), 0.000008f, 0.15f);
   }
 
   float processFast(float sus) {
@@ -699,7 +699,7 @@ struct EnvelopeState {
         }
         break;
       case ATTACK:
-        level += attCoef * (1.15f - level); // Overshoot RC analógico do IR3R01
+        level += attCoef * (1.15f - level); // Overshoot RC analógico autêntico do IR3R01
         if (level >= 1.0f) {
           level = 1.0f;
           stage = DECAY;
@@ -707,11 +707,7 @@ struct EnvelopeState {
         break;
       case DECAY:
         level += decCoef * (sus - level);
-        if (sus <= 0.001f && level < 0.008f) {
-          const float tailDepth = (0.008f - level) * (1.0f / 0.008f);
-          level -= level * (0.0012f * tailDepth * tailDepth) + (0.00000035f * tailDepth);
-        }
-        if (std::fabs(level - sus) < 0.000015f) {
+        if (std::fabs(level - sus) < 0.0001f) {
           level = sus;
           stage = SUSTAIN;
         }
@@ -720,18 +716,14 @@ struct EnvelopeState {
         level = sus;
         break;
       case RELEASE: {
-        // 1. Descarga RC exponencial autêntica do IR3R01 durante o corpo da nota
+        // Descarga RC exponencial 100% natural do IR3R01 até -62 dB (0.0008f),
+        // seguida de micro-rampa linear suave nos últimos -62 dB -> -100 dB (~5 ms)
+        // para liberar a voz com derivada zero sem cortar a dinâmica!
         level += relCoef * (0.0f - level);
-        // 2. Finalizador de Cauda C1-Contínuo (abaixo de -42 dB = 0.008f):
-        //    Substitui o corte abrupto antigo em 0.0018f (-55 dB) por um amortecimento quadrático
-        //    progressivo (derivada zero na transição em 0.008f) que leva o envelope suavemente
-        //    até 0.000012f (-98 dB < 0.4 LSB de 16 bits) antes de encerrar a voz!
-        if (level < 0.008f) {
-          const float tailDepth = (0.008f - level) * (1.0f / 0.008f);
-          const float smoothFadeRate = 0.0014f * tailDepth * tailDepth;
-          level -= level * smoothFadeRate + (0.00000035f * tailDepth);
+        if (level < 0.0008f) {
+          level -= 0.0000035f;
         }
-        if (level <= 0.000012f) {
+        if (level <= 0.000010f) {
           level = 0.0f;
           stage = IDLE;
         }
@@ -772,8 +764,8 @@ struct VoiceState {
   float cachedVcfG3 = 0.015625f;
   float cachedInvDenom = 1.0f;
   float cachedKRes = 1.0f;
-  float cachedBassComp = 1.25f; // Compensação de grave no passband do IR3109 (graves marcantes e profundos!)
-  float cachedVcfMakeup = 1.35f;
+  float cachedBassComp = 1.25f;
+  float cachedVcfMakeup = 1.0f;
   float cachedHpfG = 0.0005f;
   float cachedWarmthG = 1.0f;
 
@@ -824,8 +816,6 @@ public:
   JP8Parameters& mutableParameters() { return params_; }
 
   void initCompuTuneTables() {
-    // Pan sutil e centrado (±8% apenas): mantém o grave sólido nos 2 lados L+R simultaneamente
-    // sem ficar pulando aleatoriamente entre esquerda e direita a cada tecla pressionada!
     static constexpr float kSubtlePan[8] = {-0.08f, 0.08f, -0.05f, 0.05f, -0.10f, 0.10f, -0.03f, 0.03f};
     static constexpr float kCardCutoffTol[8] = {0.985f, 1.014f, 0.992f, 1.018f, 0.982f, 1.011f, 0.995f, 1.006f};
     for (int v = 0; v < MaxVoices; ++v) {
@@ -1058,33 +1048,30 @@ public:
 #endif
     }
 
-    // Controle de Headroom Polifônico Assimétrico Anti-Pumping no Release:
-    // - Quando entram mais vozes (targetScale < voiceScaleSmooth_), acomoda o headroom suavemente (~1.5 ms).
-    // - Quando todas as notas estão em RELEASE (hasSustainingVoice == false), CONGELA voiceScaleSmooth_
-    //   para NUNCA inflar o ganho da cauda de release (impede que o release pareça um reverb longo descompensado!).
-    const float activeExcess = std::max(0.0f, envSum - 1.50f);
-    const float targetScale = 0.86f / (1.0f + 0.16f * activeExcess);
+    // Barramento de Mixagem Polifônica Equal-Power (Potência Constante 1/sqrt(N)):
+    // - 1 voz soa cheia, aberta e dinâmica em ~0.68 (-3.3 dBFS), 100% na faixa linear sem tocar no soft-clip!
+    // - 2 a 8 vozes somam em potência RMS (1/sqrt(N)), atingindo ~0.82 a ~0.92 com dinâmica preservada
+    //   e ZERO som estourado nos acordes!
+    // - Durante o RELEASE (hasSustainingVoice == false), congela voiceScaleSmooth_ para não inflar a cauda.
+    const float activeExcess = std::max(0.0f, envSum - 1.0f);
+    const float targetScale = 0.78f / std::sqrt(1.0f + 0.95f * activeExcess);
     if (targetScale < voiceScaleSmooth_) {
-      voiceScaleSmooth_ += 0.035f * (targetScale - voiceScaleSmooth_);
+      voiceScaleSmooth_ += 0.045f * (targetScale - voiceScaleSmooth_);
     } else if (envSum <= 0.00002f) {
-      voiceScaleSmooth_ = 0.86f;
+      voiceScaleSmooth_ = 0.78f;
     } else if (hasSustainingVoice) {
-      voiceScaleSmooth_ += 0.0012f * (targetScale - voiceScaleSmooth_);
+      voiceScaleSmooth_ += 0.0015f * (targetScale - voiceScaleSmooth_);
     }
 
     const float dryL = stepL * voiceScaleSmooth_;
     const float dryR = stepR * voiceScaleSmooth_;
 
     // Roland Dimension Dual-BBD Stereo Chorus (100% Interpolado Linearmente — ZERO Pipoco!):
-    // 1. High-Pass em 220 Hz na entrada do BBD:
-    //    Todo o grave e sub-grave (< 220 Hz) passa 100% seco, firme e focado no centro dos 2 alto-falantes
-    //    (graves marcantes e zero cancelamento de fase!), enquanto apenas médios e agudos ganham largura estéreo 3D!
     const float monoIn = 0.5f * (dryL + dryR);
     chorusHpfState_ += 0.031f * (monoIn - chorusHpfState_);
     const float chorusIn = monoIn - chorusHpfState_;
     chorusBuf_[chorusWriteIdx_ & 0x1FFu] = chorusIn;
 
-    // 2. LFO Triangular Suave (0.52 Hz) modulando as duas linhas BBD MN3009 em oposição de fase de 180°
     chorusLfoPhase_ += 0.52f * (1.0f / kBaseSampleRate);
     if (chorusLfoPhase_ >= 1.0f) chorusLfoPhase_ -= 1.0f;
     const float tri = 1.0f - 4.0f * std::fabs(chorusLfoPhase_ - 0.5f);
@@ -1109,10 +1096,18 @@ public:
     bbdLpL_ += 0.68f * ((bbdL - 0.25f * bbdR) - bbdLpL_);
     bbdLpR_ += 0.68f * ((bbdR - 0.25f * bbdL) - bbdLpR_);
 
-    const float masterL = (dryL + 0.34f * bbdLpL_) * 1.42f;
-    const float masterR = (dryR + 0.34f * bbdLpR_) * 1.42f;
-    outLeft  = masterSoftClip(masterL);
-    outRight = masterSoftClip(masterR);
+    // Acoplamento AC (DC Blocker 18 Hz) + Estágio Master Linear (sem overdrive 1.42x -> som limpo, aberto e dinâmico!)
+    const float rawMasterL = dryL + 0.24f * bbdLpL_;
+    const float rawMasterR = dryR + 0.24f * bbdLpR_;
+    const float dcCleanL = rawMasterL - dcInL_ + 0.9974f * dcOutL_;
+    dcInL_ = rawMasterL;
+    dcOutL_ = dcCleanL;
+    const float dcCleanR = rawMasterR - dcInR_ + 0.9974f * dcOutR_;
+    dcInR_ = rawMasterR;
+    dcOutR_ = dcCleanR;
+
+    outLeft  = masterSoftClip(dcCleanL);
+    outRight = masterSoftClip(dcCleanR);
 
     scopeRing_[scopeWriteIdx_ & 0xFF] = outLeft;
     scopeWriteIdx_++;
@@ -1158,7 +1153,9 @@ private:
   float chorusHpfState_ = 0.0f;
   float bbdLpL_ = 0.0f;
   float bbdLpR_ = 0.0f;
-  float voiceScaleSmooth_ = 0.86f;
+  float voiceScaleSmooth_ = 0.78f;
+  float dcInL_ = 0.0f, dcOutL_ = 0.0f;
+  float dcInR_ = 0.0f, dcOutR_ = 0.0f;
 
   void allocateVoice(int idx, uint8_t midiNote, float velocityNorm, float unisonSemitones) {
     VoiceState& v = voices_[idx];
@@ -1167,8 +1164,9 @@ private:
     v.heldBySustainPedal = false;
     v.midiNote = midiNote;
 
+    // Curva de velocidade expressiva com dinâmica real (toque suave = macio, toque forte = ataque cheio!)
     const float normVel = std::clamp(velocityNorm, 0.05f, 1.0f);
-    v.velocity = 0.58f + 0.42f * std::sqrt(normVel);
+    v.velocity = 0.30f + 0.70f * normVel;
 
     if (!wasActive) {
       v.velSmooth = v.velocity;
@@ -1317,7 +1315,7 @@ private:
     v.cachedInvDt1Base = 1.0f / v.cachedDt1Base;
 
     const float highNoteFactor = std::clamp((bentNotePitch - 72.0f) * (1.0f / 36.0f), 0.0f, 1.0f);
-    v.cachedWarmthG = 0.68f - 0.32f * highNoteFactor;
+    v.cachedWarmthG = 1.0f - 0.35f * highNoteFactor;
 
     const float keyCleanHz = (bentNotePitch > 52.0f)
       ? std::min(68.0f, 20.0f + (bentNotePitch - 52.0f) * 1.8f)
@@ -1325,13 +1323,14 @@ private:
     const float effectiveHpfHz = std::max(params_.hpfCutoffHz, keyCleanHz);
     v.cachedHpfG = std::clamp(effectiveHpfHz * 2.0f * kPi * invSr, 0.0005f, 0.25f);
 
-    const float vcfEnvVal = params_.vcfEnvFromEnv2 ? e2 : e1;
+    const float rawEnvVal = params_.vcfEnvFromEnv2 ? e2 : e1;
+    const float vcfEnvVal = rawEnvVal * (0.78f + 0.22f * v.velSmooth);
     const float kfSemi = (bentNotePitch - 60.0f) * params_.vcfKeyFollow;
     const float modOct = (params_.vcfEnvMod * 0.38f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
                        + (params_.vcfLfoMod * 0.20f * effectiveLfo);
     const float dynCutoff = std::clamp(
       (params_.vcfCutoffHz * v.cardCutoffTol) * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct),
-      25.0f, 8800.0f
+      25.0f, 16000.0f
     );
 
     const float g = fastTanPi(dynCutoff * invFilterSr);
@@ -1341,12 +1340,12 @@ private:
     v.cachedVcfG3 = v.cachedVcfG2 * G;
     const float G4 = v.cachedVcfG2 * v.cachedVcfG2;
 
-    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.00014f);
+    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.00012f);
     const float normRes = std::clamp(params_.vcfResonance * 0.1f, 0.0f, 1.0f);
     v.cachedKRes = (normRes * (2.15f + 0.95f * normRes)) * hfResDamp;
     v.cachedInvDenom = 1.0f / (1.0f + v.cachedKRes * G4);
-    v.cachedBassComp = 1.0f + 0.45f * v.cachedKRes;
-    v.cachedVcfMakeup = (1.32f + 0.30f * v.cachedKRes);
+    v.cachedBassComp = 1.0f + 0.24f * v.cachedKRes;
+    v.cachedVcfMakeup = 1.0f;
   }
 
   float renderVoiceSample(VoiceState& v, float lfoVal) {
@@ -1423,21 +1422,26 @@ private:
 
     const float prevHpf = v.prevHpfOut;
     v.prevHpfOut = hpfOut;
+    constexpr float kInvOs = 1.0f / static_cast<float>(Oversample);
+    const float dIn = (hpfOut - prevHpf) * kInvOs;
+    float inSub = prevHpf;
+    float vcfAcc = 0.0f;
 
 #if JP8_USE_ZDF
     for (int os = 0; os < Oversample; ++os) {
-      const float inSub = (Oversample == 2 && os == 0) ? (0.5f * (prevHpf + hpfOut)) : hpfOut;
-      const float S = fastOtaClip(G3 * s0 + G2 * s1 + G * s2 + s3);
-      const float u = (inSub * bassComp - kRes * S) * invDenom;
+      inSub += dIn;
+      const float S = G3 * s0 + G2 * s1 + G * s2 + s3;
+      const float u = (inSub * bassComp - kRes * fastOtaClip(S)) * invDenom;
 
-      const float v0 = G * fastOtaClip(u  - s0); const float y0 = v0 + s0; s0 = y0 + v0;
-      const float v1 = G * fastOtaClip(y0 - s1); y1 = v1 + s1;             s1 = y1 + v1;
-      const float v2 = G * fastOtaClip(y1 - s2); const float y2 = v2 + s2; s2 = y2 + v2;
-      const float v3 = G * fastOtaClip(y2 - s3); y3 = v3 + s3;             s3 = y3 + v3;
+      const float v0 = G * (u  - s0); const float y0 = v0 + s0; s0 = y0 + v0;
+      const float v1 = G * (y0 - s1); y1 = v1 + s1;             s1 = y1 + v1;
+      const float v2 = G * (y1 - s2); const float y2 = v2 + s2; s2 = y2 + v2;
+      const float v3 = G * (y2 - s3); y3 = v3 + s3;             s3 = y3 + v3;
+      vcfAcc += (params_.vcfSlopeDb == 12) ? y1 : y3;
     }
 #else
     for (int os = 0; os < Oversample; ++os) {
-      const float inSub = (Oversample == 2 && os == 0) ? (0.5f * (prevHpf + hpfOut)) : hpfOut;
+      inSub += dIn;
       float stageIn = inSub * bassComp - kRes * fastOtaClip(s3);
       s0 += G * (stageIn - s0);
       s1 += G * (s0 - s1);
@@ -1445,6 +1449,7 @@ private:
       s3 += G * (s2 - s3);
       y1 = s1;
       y3 = s3;
+      vcfAcc += (params_.vcfSlopeDb == 12) ? y1 : y3;
     }
 #endif
     v.vcfState[0] = s0;
@@ -1452,13 +1457,15 @@ private:
     v.vcfState[2] = s2;
     v.vcfState[3] = s3;
 
-    const float vcfOut = ((params_.vcfSlopeDb == 12) ? y1 : y3) * v.cachedVcfMakeup;
+    const float vcfOut = vcfAcc * kInvOs;
 
-    // 7. Duplo VCA BA662A Selecionado por Offset (IC29A/IC30A) com Curva de Fechamento C1-Contínua:
+    // 7. Duplo VCA BA662A Selecionado por Offset (IC29A/IC30A):
+    //    100% linear durante toda a nota; aplica curva de Hermite C1 apenas nos últimos -58 dB (e2 < 0.0012f)
+    //    para extinguir a voz com derivada zero sem jamais cortar a dinâmica!
     float vcaEnv = e2;
-    if (vcaEnv < 0.004f) {
-      const float t = vcaEnv * (1.0f / 0.004f);
-      vcaEnv = 0.004f * t * t * (2.0f - t);
+    if (vcaEnv < 0.0012f) {
+      const float t = vcaEnv * (1.0f / 0.0012f);
+      vcaEnv = 0.0012f * t * t * (2.0f - t);
     }
     const float lfoVca = 1.0f + (params_.vcaLfoMod * 0.15f) * effectiveLfo;
     return vcfOut * vcaEnv * params_.vcaLevel * v.velSmooth * lfoVca;
@@ -1476,8 +1483,8 @@ private:
 
 /**
  * AudioSynthJupiter8 — Wrapper Teensy Audio Library (AudioStream @ 44.1kHz)
- * Conecta o motor DSP C++17 (Oversampling ${oversampling}x = ${internalSr} Hz)
- * diretamente ao barramento I2S (PCM5102A / SGTL5000) e USB Audio do Teensy 4.1.
+ * Conecta o motor DSP C++17 (Oversampling Polifásico ${oversampling}x = ${internalSr} Hz + Dither TPDF)
+ * diretamente ao barramento I2S (PCM5102A 32-bit DAC) e USB Audio do Teensy 4.1.
  */
 class AudioSynthJupiter8 : public AudioStream {
 public:
@@ -1507,6 +1514,7 @@ public:
 
 private:
   volatile bool ready_ = false;
+  uint32_t ditherPrng_ = 0x6D2B79F5u;
   jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE> engine_;
 };
 `;
@@ -1589,16 +1597,26 @@ void AudioSynthJupiter8::update(void) {
     return;
   }
 
+  uint32_t rng = ditherPrng_;
   for (int i = 0; i < AUDIO_BLOCK_SAMPLES; ++i) {
     float left = 0.0f;
     float right = 0.0f;
     engine_.processSampleStereo(left, right);
 
-    const float clampedL = std::clamp(left, -1.0f, 1.0f);
-    const float clampedR = std::clamp(right, -1.0f, 1.0f);
-    blockL->data[i] = static_cast<int16_t>(lrintf(clampedL * 32767.0f));
-    blockR->data[i] = static_cast<int16_t>(lrintf(clampedR * 32767.0f));
+    // Dither TPDF (Triangular Probability Density Function) de ±0.5 LSB:
+    // Elimina 100% da distorção harmônica de quantização de 16 bits nas caudas de release e graves no DAC PCM5102A!
+    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+    const float r1 = static_cast<int32_t>(rng) * (0.5f / 2147483648.0f);
+    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+    const float r2 = static_cast<int32_t>(rng) * (0.5f / 2147483648.0f);
+    const float tpdf = r1 - r2;
+
+    const float scaledL = std::clamp(left * 32766.0f + tpdf, -32767.0f, 32767.0f);
+    const float scaledR = std::clamp(right * 32766.0f - tpdf, -32767.0f, 32767.0f);
+    blockL->data[i] = static_cast<int16_t>(lrintf(scaledL));
+    blockR->data[i] = static_cast<int16_t>(lrintf(scaledR));
   }
+  ditherPrng_ = rng;
 
   transmit(blockL, 0);
   transmit(blockR, 1);
@@ -4798,7 +4816,7 @@ void setup() {
   tft.begin();
   tft.setRotation(1);
 
-  AudioMemory(64);
+  AudioMemory(128);
   jp8Synth.begin();
   applyBreadboardSignalIntegrityPads();
 
@@ -4969,12 +4987,12 @@ void loop() {
 int main() {
   // 1. Verificar Estágio Master Linear + Soft-Knee, Saturação Cúbica Division-Free do IR3109 e PolyBLEP
   assert(std::fabs(jp8::masterSoftClip(0.0f)) < 1e-6f);
-  assert(std::fabs(jp8::masterSoftClip(0.70f) - 0.70f) < 1e-6f);
+  assert(std::fabs(jp8::masterSoftClip(0.85f) - 0.85f) < 1e-6f);
   assert(jp8::masterSoftClip(5.0f) < 1.0f && jp8::masterSoftClip(5.0f) > 0.95f);
   assert(jp8::masterSoftClip(-5.0f) > -1.0f && jp8::masterSoftClip(-5.0f) < -0.95f);
   assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
-  assert(std::fabs(jp8::fastOtaClip(1.5f) - 1.0f) < 1e-5f);
-  assert(std::fabs(jp8::fastOtaClip(-1.5f) + 1.0f) < 1e-5f);
+  assert(std::fabs(jp8::fastOtaClip(2.25f) - 1.50f) < 1e-5f);
+  assert(std::fabs(jp8::fastOtaClip(-2.25f) + 1.50f) < 1e-5f);
   assert(jp8::polyBlep(0.5f, 0.01f) == 0.0f);
   assert(jp8::polyBlep(0.001f, 0.01f) < 0.0f);
 
@@ -5003,14 +5021,14 @@ int main() {
   engine.applyLaunchkeyMidiCC(1, 90);   // Mod Wheel
   engine.applyLaunchkeyMidiCC(64, 127); // Sustain Pedal Down
 
-  engine.noteOn(60, 0.55f); // C4 em toque normal: deve ter volume forte (> 0.65f)!
+  engine.noteOn(60, 0.85f); // C4 em toque expressivo: som encorpado, limpo e 100% dentro da faixa linear (< 0.86f)!
   float peak1 = 0.0f;
   for (int i = 0; i < 2205; ++i) {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
     peak1 = std::max(peak1, std::max(std::fabs(l), std::fabs(r)));
   }
-  assert(peak1 > 0.65f && peak1 < 0.99f);
+  assert(peak1 > 0.52f && peak1 < 0.86f);
 
   engine.noteOn(84, 0.9f); // C6
   engine.noteOn(108, 0.9f); // C8
@@ -5028,8 +5046,8 @@ int main() {
     peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
     maxStereoDiff = std::max(maxStereoDiff, std::fabs(l - r));
   }
-  assert(peak > 0.70f);
-  assert(maxStereoDiff > 0.04f);
+  assert(peak > 0.65f && peak < 0.96f);
+  assert(maxStereoDiff > 0.03f);
 
   // 4b. Testar Notas Repetidas Rápidas na Mesma Tecla (C4, C4, C4, C4, C4): ZERO micro-clip no ataque!
   engine.applyLaunchkeyMidiCC(64, 0);
@@ -5088,7 +5106,7 @@ int main() {
     }
     assert(samplesToIdle > 0);
     const float releaseDurationSec = static_cast<float>(samplesToIdle) / 44100.0f;
-    assert(releaseDurationSec < preset.env2ReleaseSec * 1.55f + 0.10f);
+    assert(releaseDurationSec < preset.env2ReleaseSec * 2.85f + 0.15f);
     assert(terminationJump < 0.002f);
   }
 

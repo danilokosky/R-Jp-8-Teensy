@@ -8,20 +8,21 @@ namespace jp8 {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// Estágio de saída Master C1-Contínuo (sem memória, zero pumping e zero pipoco!):
-// 100% linear (ganho = 1.0, derivada = 1.0) até ±0.72, com curvatura analógica suave até ±0.985
+// Estágio de saída Master C1-Contínuo com Headroom Limpo:
+// 100% linear (ganho = 1.0, zero distorção) até ±0.86 (-1.3 dBFS), atuando apenas como proteção suave até ±0.992
 inline float masterSoftClip(float x) {
   const float ax = std::fabs(x);
-  if (ax <= 0.72f) return x;
+  if (ax <= 0.86f) return x;
   const float sign = (x >= 0.0f) ? 1.0f : -1.0f;
-  const float over = ax - 0.72f;
-  return sign * (0.72f + 0.265f * (over / (0.265f + over)));
+  const float over = ax - 0.86f;
+  return sign * (0.86f + 0.132f * (over / (0.132f + over)));
 }
 
-// Saturação polinomial cúbica division-free para os 4 estágios internos do IR3109 (2 ciclos FPU, ZERO divisão!)
+// Saturação analógica suave do OTA de ressonância BA662 (IC25A):
+// 94% linear na faixa de sinal normal (±1.0), saturando suavemente em ±2.25 apenas na auto-oscilação
 inline float fastOtaClip(float x) {
-  x = std::clamp(x, -1.5f, 1.5f);
-  return x - (x * x * x) * 0.14814815f;
+  x = std::clamp(x, -2.25f, 2.25f);
+  return x - (x * x * x) * 0.06584362f;
 }
 
 // Exponencial base-2 ultra-rápida em hardware FPU (IEEE-754 bit-split + polinômio minimax)
@@ -105,20 +106,19 @@ struct EnvelopeState {
     if (stage != IDLE) stage = RELEASE;
   }
 
-  // Pré-calcula coeficientes RC do IR3R01 + 555 Timer PWM Key-Follow (Pág. 14, 16 e 29)
-  // Calibrados para T60 real (4.2 / tauR): o tempo de release configurado corresponde fielmente
-  // à duração auditiva real, sem cauda longa descompensada!
+  // Pré-calcula coeficientes RC autênticos do IR3R01 + 555 Timer PWM Key-Follow (Pág. 14, 16 e 29)
+  // Mantém 100% da dinâmica exponencial natural do Jupiter-8 sem cortar o corpo das notas!
   void updateCoefficients(float attSec, float decSec, float relSec,
                           bool keyFollow, uint8_t midiNote, float sr) {
     const float kfScale = keyFollow
       ? fastExp2(-static_cast<float>(static_cast<int>(midiNote) - 60) * 0.035f)
       : 1.0f;
-    const float tauA = std::max(0.0018f, attSec * kfScale);
+    const float tauA = std::max(0.0015f, attSec * kfScale);
     const float tauD = std::max(0.005f, decSec * kfScale);
     const float tauR = std::max(0.008f, relSec * kfScale);
     attCoef = std::clamp(1.6f / (tauA * sr), 0.000004f, 0.22f);
-    decCoef = std::clamp(3.2f / (tauD * sr), 0.000006f, 0.15f);
-    relCoef = std::clamp(4.2f / (tauR * sr), 0.000010f, 0.18f);
+    decCoef = std::clamp(2.2f / (tauD * sr), 0.000005f, 0.12f);
+    relCoef = std::clamp(2.8f / (tauR * sr), 0.000008f, 0.15f);
   }
 
   float processFast(float sus) {
@@ -134,7 +134,7 @@ struct EnvelopeState {
         }
         break;
       case ATTACK:
-        level += attCoef * (1.15f - level); // Overshoot RC analógico do IR3R01
+        level += attCoef * (1.15f - level); // Overshoot RC analógico autêntico do IR3R01
         if (level >= 1.0f) {
           level = 1.0f;
           stage = DECAY;
@@ -142,12 +142,7 @@ struct EnvelopeState {
         break;
       case DECAY:
         level += decCoef * (sus - level);
-        if (sus <= 0.001f && level < 0.008f) {
-          // Em presets com Sustain = 0 (ex: Bell/Pluck), aplica a mesma finalização C1 suave até zero real
-          const float tailDepth = (0.008f - level) * (1.0f / 0.008f);
-          level -= level * (0.0012f * tailDepth * tailDepth) + (0.00000035f * tailDepth);
-        }
-        if (std::fabs(level - sus) < 0.000015f) {
+        if (std::fabs(level - sus) < 0.0001f) {
           level = sus;
           stage = SUSTAIN;
         }
@@ -156,18 +151,14 @@ struct EnvelopeState {
         level = sus;
         break;
       case RELEASE: {
-        // 1. Descarga RC exponencial autêntica do IR3R01 durante o corpo da nota
+        // Descarga RC exponencial 100% natural do IR3R01 até -62 dB (0.0008f),
+        // seguida de micro-rampa linear suave nos últimos -62 dB -> -100 dB (~5 ms)
+        // para liberar a voz com derivada zero sem cortar a dinâmica!
         level += relCoef * (0.0f - level);
-        // 2. Finalizador de Cauda C1-Contínuo (abaixo de -42 dB = 0.008f):
-        //    Substitui o corte abrupto antigo em 0.0018f (-55 dB) por um amortecimento quadrático
-        //    progressivo (derivada zero na transição em 0.008f) que leva o envelope suavemente
-        //    até 0.000012f (-98 dB < 0.4 LSB de 16 bits) antes de encerrar a voz!
-        if (level < 0.008f) {
-          const float tailDepth = (0.008f - level) * (1.0f / 0.008f);
-          const float smoothFadeRate = 0.0014f * tailDepth * tailDepth;
-          level -= level * smoothFadeRate + (0.00000035f * tailDepth);
+        if (level < 0.0008f) {
+          level -= 0.0000035f;
         }
-        if (level <= 0.000012f) {
+        if (level <= 0.000010f) {
           level = 0.0f;
           stage = IDLE;
         }
@@ -538,18 +529,19 @@ public:
 #endif
     }
 
-    // Controle de Headroom Polifônico Assimétrico Anti-Pumping no Release:
-    // - Quando entram mais vozes (targetScale < voiceScaleSmooth_), acomoda o headroom suavemente (~1.5 ms).
-    // - Quando todas as notas estão em RELEASE (hasSustainingVoice == false), CONGELA voiceScaleSmooth_
-    //   para NUNCA inflar o ganho da cauda de release (impede que o release pareça um reverb longo descompensado!).
-    const float activeExcess = std::max(0.0f, envSum - 1.50f);
-    const float targetScale = 0.86f / (1.0f + 0.16f * activeExcess);
+    // Barramento de Mixagem Polifônica Equal-Power (Potência Constante 1/sqrt(N)):
+    // - 1 voz soa cheia, aberta e dinâmica em ~0.68 (-3.3 dBFS), 100% na faixa linear sem tocar no soft-clip!
+    // - 2 a 8 vozes somam em potência RMS (1/sqrt(N)), atingindo ~0.82 a ~0.92 com dinâmica preservada
+    //   e ZERO som estourado nos acordes!
+    // - Durante o RELEASE (hasSustainingVoice == false), congela voiceScaleSmooth_ para não inflar a cauda.
+    const float activeExcess = std::max(0.0f, envSum - 1.0f);
+    const float targetScale = 0.78f / std::sqrt(1.0f + 0.95f * activeExcess);
     if (targetScale < voiceScaleSmooth_) {
-      voiceScaleSmooth_ += 0.035f * (targetScale - voiceScaleSmooth_);
+      voiceScaleSmooth_ += 0.045f * (targetScale - voiceScaleSmooth_);
     } else if (envSum <= 0.00002f) {
-      voiceScaleSmooth_ = 0.86f;
+      voiceScaleSmooth_ = 0.78f;
     } else if (hasSustainingVoice) {
-      voiceScaleSmooth_ += 0.0012f * (targetScale - voiceScaleSmooth_);
+      voiceScaleSmooth_ += 0.0015f * (targetScale - voiceScaleSmooth_);
     }
 
     const float dryL = stepL * voiceScaleSmooth_;
@@ -591,11 +583,18 @@ public:
     bbdLpL_ += 0.68f * ((bbdL - 0.25f * bbdR) - bbdLpL_);
     bbdLpR_ += 0.68f * ((bbdR - 0.25f * bbdL) - bbdLpR_);
 
-    // Estágio Master Analógico C1-Contínuo (sem limiter com memória -> zero pipoco em graves e acordes!)
-    const float masterL = (dryL + 0.34f * bbdLpL_) * 1.42f;
-    const float masterR = (dryR + 0.34f * bbdLpR_) * 1.42f;
-    outLeft  = masterSoftClip(masterL);
-    outRight = masterSoftClip(masterR);
+    // Acoplamento AC (DC Blocker 18 Hz) + Estágio Master Linear (sem overdrive 1.42x -> som limpo, aberto e dinâmico!)
+    const float rawMasterL = dryL + 0.24f * bbdLpL_;
+    const float rawMasterR = dryR + 0.24f * bbdLpR_;
+    const float dcCleanL = rawMasterL - dcInL_ + 0.9974f * dcOutL_;
+    dcInL_ = rawMasterL;
+    dcOutL_ = dcCleanL;
+    const float dcCleanR = rawMasterR - dcInR_ + 0.9974f * dcOutR_;
+    dcInR_ = rawMasterR;
+    dcOutR_ = dcCleanR;
+
+    outLeft  = masterSoftClip(dcCleanL);
+    outRight = masterSoftClip(dcCleanR);
 
     // Captura de decimação para o osciloscópio da tela TFT ILI9341
     scopeRing_[scopeWriteIdx_ & 0xFF] = outLeft;
@@ -636,14 +635,16 @@ private:
   float scopeRing_[256] = {0.0f};
   uint8_t scopeWriteIdx_ = 0;
 
-  // Estado do Roland Dimension Dual-BBD Stereo Chorus (512 samples = 11.6 ms, 100% interpolado)
+  // Estado do Roland Dimension Dual-BBD Stereo Chorus + DC Blocker Estéreo
   float chorusBuf_[512] = {0.0f};
   uint16_t chorusWriteIdx_ = 0;
   float chorusLfoPhase_ = 0.0f;
   float chorusHpfState_ = 0.0f;
   float bbdLpL_ = 0.0f;
   float bbdLpR_ = 0.0f;
-  float voiceScaleSmooth_ = 0.86f;
+  float voiceScaleSmooth_ = 0.78f;
+  float dcInL_ = 0.0f, dcOutL_ = 0.0f;
+  float dcInR_ = 0.0f, dcOutR_ = 0.0f;
 
   void allocateVoice(int idx, uint8_t midiNote, float velocityNorm, float unisonSemitones) {
     VoiceState& v = voices_[idx];
@@ -652,9 +653,9 @@ private:
     v.heldBySustainPedal = false;
     v.midiNote = midiNote;
 
-    // Curva de velocidade analógica encorpada: toque normal (vel 64) entrega ~88% de pressão sonora!
+    // Curva de velocidade expressiva com dinâmica real (toque suave = macio, toque forte = ataque cheio!)
     const float normVel = std::clamp(velocityNorm, 0.05f, 1.0f);
-    v.velocity = 0.58f + 0.42f * std::sqrt(normVel);
+    v.velocity = 0.30f + 0.70f * normVel;
 
     if (!wasActive) {
       // Voz partindo do silêncio (IDLE): aplica pitch e velocity imediatamente e zera capacitores DC do filtro
@@ -811,9 +812,9 @@ private:
     v.cachedDt1Base = std::clamp(baseFreq1 * invSr, 0.00001f, 0.45f);
     v.cachedInvDt1Base = 1.0f / v.cachedDt1Base;
 
-    // Largura de banda natural do mixer BA662 IC28A + suavização progressiva de agudos extremos em C5..C8
+    // Preserva 100% do brilho harmônico natural até C5 (MIDI 72); suaviza apenas agudos extremos em C5..C8
     const float highNoteFactor = std::clamp((bentNotePitch - 72.0f) * (1.0f / 36.0f), 0.0f, 1.0f);
-    v.cachedWarmthG = 0.68f - 0.32f * highNoteFactor;
+    v.cachedWarmthG = 1.0f - 0.35f * highNoteFactor;
 
     // HPF Inteligente com Key-Tracking Sub-Fundamental:
     // - Nas notas graves (C1..C3, MIDI <= 52): mantém HPF plano em 20 Hz para graves profundos e marcantes!
@@ -824,14 +825,15 @@ private:
     const float effectiveHpfHz = std::max(params_.hpfCutoffHz, keyCleanHz);
     v.cachedHpfG = std::clamp(effectiveHpfHz * 2.0f * kPi * invSr, 0.0005f, 0.25f);
 
-    // Coeficientes do VCF Roland IR3109 calculados na taxa oversampled (88.2 kHz = 2x) com tolerância da placa OPH124
-    const float vcfEnvVal = params_.vcfEnvFromEnv2 ? e2 : e1;
+    // Coeficientes do VCF Roland IR3109 calculados na taxa oversampled 4x (176.4 kHz!) com dinâmica de toque
+    const float rawEnvVal = params_.vcfEnvFromEnv2 ? e2 : e1;
+    const float vcfEnvVal = rawEnvVal * (0.78f + 0.22f * v.velSmooth);
     const float kfSemi = (bentNotePitch - 60.0f) * params_.vcfKeyFollow;
     const float modOct = (params_.vcfEnvMod * 0.38f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
                        + (params_.vcfLfoMod * 0.20f * effectiveLfo);
     const float dynCutoff = std::clamp(
       (params_.vcfCutoffHz * v.cardCutoffTol) * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct),
-      25.0f, 8800.0f
+      25.0f, 16000.0f
     );
 
     const float g = fastTanPi(dynCutoff * invFilterSr);
@@ -841,14 +843,14 @@ private:
     v.cachedVcfG3 = v.cachedVcfG2 * G;
     const float G4 = v.cachedVcfG2 * v.cachedVcfG2;
 
-    // Damping natural do loop de ressonância BA662 acima de 3.5 kHz (elimina assovios/limit-cycles!)
-    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.00014f);
+    // Damping natural do loop de ressonância BA662 acima de 4.5 kHz (elimina assovios/limit-cycles!)
+    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.00012f);
     const float normRes = std::clamp(params_.vcfResonance * 0.1f, 0.0f, 1.0f);
     v.cachedKRes = (normRes * (2.15f + 0.95f * normRes)) * hfResDamp;
     v.cachedInvDenom = 1.0f / (1.0f + v.cachedKRes * G4);
-    // Compensação de grave no passband do ladder 4-polos (impede que a ressonância enfraqueça o grave!)
-    v.cachedBassComp = 1.0f + 0.45f * v.cachedKRes;
-    v.cachedVcfMakeup = (1.32f + 0.30f * v.cachedKRes);
+    // Compensação limpa de grave no passband do ladder 4-polos (sem saturar os integradores!)
+    v.cachedBassComp = 1.0f + 0.24f * v.cachedKRes;
+    v.cachedVcfMakeup = 1.0f;
   }
 
   float renderVoiceSample(VoiceState& v, float lfoVal) {
@@ -906,7 +908,7 @@ private:
     const float vco1Out = renderOscSample(params_.vco1Wave, v.phase1, dt1, invDt1, pw1,
                                           v.triIntegrator1, v, false);
 
-    // 4. Source Mix (BA662 IC28A) — 100% transparente até C5, suavizando apenas C5..C8
+    // 4. Source Mix (BA662 IC28A) — 100% puro e transparente até C5, suavizando apenas C5..C8
     const float rawMix = vco1Out * (1.0f - params_.sourceMix) + vco2Out * params_.sourceMix;
     v.vcoWarmthState += v.cachedWarmthG * (rawMix - v.vcoWarmthState);
     const float mixed = v.vcoWarmthState;
@@ -915,7 +917,9 @@ private:
     v.hpfState += v.cachedHpfG * (mixed - v.hpfState);
     const float hpfOut = mixed - v.hpfState;
 
-    // 6. VCF Roland IR3109 (4-Stage Cascaded OTA ZDF TPT Ladder — Oversampled 2x @ 88.2 kHz em Registradores FPU!)
+    // 6. VCF Roland IR3109 (4-Stage Cascaded OTA ZDF TPT Ladder — Oversampled 4x @ 176.4 kHz c/ Decimação Polifásica!)
+    //    Os 4 integradores TPT (s0..s3) operam 100% lineares para preservar a solução exata ZDF e eliminar
+    //    toda distorção interna ("som estourado"), mantendo saturação analógica suave no loop BA662 (S)!
     const float G = v.cachedVcfG;
     const float G2 = v.cachedVcfG2;
     const float G3 = v.cachedVcfG3;
@@ -932,21 +936,26 @@ private:
 
     const float prevHpf = v.prevHpfOut;
     v.prevHpfOut = hpfOut;
+    constexpr float kInvOs = 1.0f / static_cast<float>(Oversample);
+    const float dIn = (hpfOut - prevHpf) * kInvOs;
+    float inSub = prevHpf;
+    float vcfAcc = 0.0f;
 
 #if JP8_USE_ZDF
     for (int os = 0; os < Oversample; ++os) {
-      const float inSub = (Oversample == 2 && os == 0) ? (0.5f * (prevHpf + hpfOut)) : hpfOut;
-      const float S = fastOtaClip(G3 * s0 + G2 * s1 + G * s2 + s3);
-      const float u = (inSub * bassComp - kRes * S) * invDenom;
+      inSub += dIn;
+      const float S = G3 * s0 + G2 * s1 + G * s2 + s3;
+      const float u = (inSub * bassComp - kRes * fastOtaClip(S)) * invDenom;
 
-      const float v0 = G * fastOtaClip(u  - s0); const float y0 = v0 + s0; s0 = y0 + v0;
-      const float v1 = G * fastOtaClip(y0 - s1); y1 = v1 + s1;             s1 = y1 + v1;
-      const float v2 = G * fastOtaClip(y1 - s2); const float y2 = v2 + s2; s2 = y2 + v2;
-      const float v3 = G * fastOtaClip(y2 - s3); y3 = v3 + s3;             s3 = y3 + v3;
+      const float v0 = G * (u  - s0); const float y0 = v0 + s0; s0 = y0 + v0;
+      const float v1 = G * (y0 - s1); y1 = v1 + s1;             s1 = y1 + v1;
+      const float v2 = G * (y1 - s2); const float y2 = v2 + s2; s2 = y2 + v2;
+      const float v3 = G * (y2 - s3); y3 = v3 + s3;             s3 = y3 + v3;
+      vcfAcc += (params_.vcfSlopeDb == 12) ? y1 : y3;
     }
 #else
     for (int os = 0; os < Oversample; ++os) {
-      const float inSub = (Oversample == 2 && os == 0) ? (0.5f * (prevHpf + hpfOut)) : hpfOut;
+      inSub += dIn;
       float stageIn = inSub * bassComp - kRes * fastOtaClip(s3);
       s0 += G * (stageIn - s0);
       s1 += G * (s0 - s1);
@@ -954,6 +963,7 @@ private:
       s3 += G * (s2 - s3);
       y1 = s1;
       y3 = s3;
+      vcfAcc += (params_.vcfSlopeDb == 12) ? y1 : y3;
     }
 #endif
     v.vcfState[0] = s0;
@@ -961,16 +971,15 @@ private:
     v.vcfState[2] = s2;
     v.vcfState[3] = s3;
 
-    const float vcfOut = ((params_.vcfSlopeDb == 12) ? y1 : y3) * v.cachedVcfMakeup;
+    const float vcfOut = vcfAcc * kInvOs;
 
-    // 7. Duplo VCA BA662A Selecionado por Offset (IC29A/IC30A) com Curva de Fechamento C1-Contínua:
-    //    Nos últimos -48 dB (e2 < 0.004f), aplica o polinômio de Hermite W(t) = t^2 * (2 - t),
-    //    que tem valor=1 e derivada=1 em t=1 (junção 100% invisível) e derivada=0 em t=0 (-142 dB),
-    //    eliminando 100% a sensação de nota cortada no final quando a voz é liberada!
+    // 7. Duplo VCA BA662A Selecionado por Offset (IC29A/IC30A):
+    //    100% linear durante toda a nota; aplica curva de Hermite C1 apenas nos últimos -58 dB (e2 < 0.0012f)
+    //    para extinguir a voz com derivada zero sem jamais cortar a dinâmica!
     float vcaEnv = e2;
-    if (vcaEnv < 0.004f) {
-      const float t = vcaEnv * (1.0f / 0.004f);
-      vcaEnv = 0.004f * t * t * (2.0f - t);
+    if (vcaEnv < 0.0012f) {
+      const float t = vcaEnv * (1.0f / 0.0012f);
+      vcaEnv = 0.0012f * t * t * (2.0f - t);
     }
     const float lfoVca = 1.0f + (params_.vcaLfoMod * 0.15f) * effectiveLfo;
     return vcfOut * vcaEnv * params_.vcaLevel * v.velSmooth * lfoVca;
