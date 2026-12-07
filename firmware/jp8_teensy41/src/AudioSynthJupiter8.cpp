@@ -3,57 +3,57 @@
 #include <cmath>
 
 void AudioSynthJupiter8::noteOn(uint8_t midiNote, uint8_t velocity127) {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.noteOn(midiNote, static_cast<float>(velocity127) / 127.0f);
-  __enable_irq();
+  AudioInterrupts();
 }
 
 void AudioSynthJupiter8::noteOff(uint8_t midiNote) {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.noteOff(midiNote);
-  __enable_irq();
+  AudioInterrupts();
 }
 
 void AudioSynthJupiter8::allNotesOff() {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.allNotesOff();
-  __enable_irq();
+  AudioInterrupts();
 }
 
 void AudioSynthJupiter8::runCompuTune() {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.runCompuTune();
-  __enable_irq();
+  AudioInterrupts();
 }
 
 void AudioSynthJupiter8::setPitchBend(float normMinus1To1) {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.setPitchBend(normMinus1To1);
-  __enable_irq();
+  AudioInterrupts();
 }
 
 void AudioSynthJupiter8::applyLaunchkeyCC(uint8_t cc, uint8_t val) {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.applyLaunchkeyMidiCC(cc, val);
-  __enable_irq();
+  AudioInterrupts();
 }
 
 void AudioSynthJupiter8::loadPresetSlot(uint8_t slot) {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.setParameters(makeFactoryPresetBank(slot));
-  __enable_irq();
+  AudioInterrupts();
 }
 
 void AudioSynthJupiter8::setParameters(const JP8Parameters& p) {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.setParameters(p);
-  __enable_irq();
+  AudioInterrupts();
 }
 
 void AudioSynthJupiter8::setLowerParameters(const JP8Parameters& p) {
-  __disable_irq();
+  AudioNoInterrupts();
   engine_.setLowerParameters(p);
-  __enable_irq();
+  AudioInterrupts();
 }
 
 JP8Parameters AudioSynthJupiter8::getParameters() const {

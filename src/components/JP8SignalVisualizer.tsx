@@ -114,7 +114,7 @@ export const JP8SignalVisualizer: React.FC<JP8SignalVisualizerProps> = ({
           cctx.lineTo(w, h * 0.5);
           cctx.stroke();
 
-          // -0.50 dBFS (0.944) Lookahead ceiling lines
+          // -0.50 dBFS (0.944) Console C-infinity ceiling lines
           const scaleY = h * 0.36;
           const ceilYTop = h * 0.5 - 0.944 * scaleY;
           const ceilYBot = h * 0.5 + 0.944 * scaleY;
@@ -181,7 +181,7 @@ export const JP8SignalVisualizer: React.FC<JP8SignalVisualizerProps> = ({
 
           cctx.fillStyle = '#FB7185';
           cctx.font = '10px "JetBrains Mono", monospace';
-          cctx.fillText('TETO LOOKAHEAD -0.50 dBFS (0.944)', 8, ceilYTop - 4);
+          cctx.fillText('TETO CONSOLE C-INF -0.50 dBFS (0.944)', 8, ceilYTop - 4);
         }
       }
 

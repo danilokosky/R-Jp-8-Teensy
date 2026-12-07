@@ -53,7 +53,7 @@ export const Teensy41PortingStudio: React.FC<Teensy41PortingStudioProps> = ({
   patch,
 }) => {
   const [targetVoices, setTargetVoices] = useState<number>(8);
-  const [oversampling, setOversampling] = useState<OversamplingFactor>(4);
+  const [oversampling, setOversampling] = useState<OversamplingFactor>(2);
   const [enableZdfFilter, setEnableZdfFilter] = useState<boolean>(true);
   const [enableBbdChorus, setEnableBbdChorus] = useState<boolean>(true);
   const [selectedFilePath, setSelectedFilePath] = useState<string>('include/JP8ControlSurface.h');

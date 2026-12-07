@@ -6,7 +6,7 @@
 #endif
 
 #ifndef JP8_OVERSAMPLE
-#define JP8_OVERSAMPLE 4
+#define JP8_OVERSAMPLE 2
 #endif
 
 #ifndef JP8_USE_ZDF
@@ -65,15 +65,15 @@ struct JP8Parameters {
   float   sourceMix       = 0.560f;
   float   hpfCutoffHz     = 20.0f;  // 20 Hz (Flat): preserva 100% do sub-grave fundamental nas notas graves!
 
-  // VCF Roland IR3109 (IC27A Quad OTA + BA662 IC25A, Pág. 16 — Oversampled 4x @ 176.4 kHz!)
-  float   vcfCutoffHz     = 2100.0f; // Filtro aberto, cremoso e presente sem estridência digital nas oitavas agudas
-  float   vcfResonance    = 2.30f;   // 0..10 (Ressonância analógica musical com compensação real de graves)
+  // VCF Roland IR3109 (IC27A Quad OTA + BA662 IC25A, Pág. 16 — Oversampled 2x @ 88.2 kHz)
+  float   vcfCutoffHz     = 2500.0f; // Filtro aberto, definido e vivo nos médios-graves e agudos
+  float   vcfResonance    = 2.10f;   // 0..10 (Ressonância analógica musical com compensação real de graves)
   uint8_t vcfSlopeDb      = 24;      // 12 ou 24 dB/oct
-  float   vcfEnvMod       = 4.60f;   // 0..10 (Sweep clássico de Brass analógico do Jupiter-8)
+  float   vcfEnvMod       = 4.40f;   // 0..10 (Sweep clássico de Brass analógico do Jupiter-8)
   int8_t  vcfEnvPolarity  = 1;       // +1 ou -1
   bool    vcfEnvFromEnv2  = false;
   float   vcfLfoMod       = 0.12f;
-  float   vcfKeyFollow    = 0.650f;  // 0..1.2 (Evita abrir o filtro até 20 kHz nas notas C5..C7!)
+  float   vcfKeyFollow    = 0.350f;  // 0..1.2 (Mantém graves C1..C2 definidos e abertos sem estrangular harmônicos)
 
   // VCA (BA662A Selecionado por Offset IC29A/IC30A — Volume 100% Full-Scale)
   float   vcaLevel        = 1.000f;
@@ -82,14 +82,14 @@ struct JP8Parameters {
   // ENV-1 (IR3R01 IC38A — Modulação suave e musical do filtro IR3109)
   float   env1AttackSec   = 0.0200f;
   float   env1DecaySec    = 0.5800f;
-  float   env1Sustain     = 0.620f;
+  float   env1Sustain     = 0.650f;
   float   env1ReleaseSec  = 0.4200f;
   bool    env1KeyFollow   = true;
 
-  // ENV-2 (IR3R01 IC36A — Ataque macio sem clique, Sustain encorpado e Release natural de 450 ms)
-  float   env2AttackSec   = 0.0050f;
+  // ENV-2 (IR3R01 IC36A — Ataque firme, Sustain cheio e Release natural de 450 ms)
+  float   env2AttackSec   = 0.0040f;
   float   env2DecaySec    = 0.6800f;
-  float   env2Sustain     = 0.900f;
+  float   env2Sustain     = 0.980f;
   float   env2ReleaseSec  = 0.4500f;
   bool    env2KeyFollow   = false;
 
@@ -133,11 +133,11 @@ inline JP8Parameters makeDefaultJP8Patch() {
   return p;
 }
 
-// Banco de 5 Presets de Fábrica com dinâmica analógica completa @ 176.4 kHz (4x Oversampling)
+// Banco de 5 Presets de Fábrica com dinâmica analógica completa @ 88.2 kHz (2x Oversampling)
 inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
   JP8Parameters p = makeDefaultJP8Patch();
   switch (slot % 5) {
-    case 0: // A1: Imperial Jupiter Brass (16' + 8' Analog Poly Brass — grave marcante, aveludado e zero chiado)
+    case 0: // A1: Imperial Jupiter Brass (16' + 8' Analog Poly Brass — grave definido, potente e presente)
       p.patchName = "A1: Imperial JP8 Brass";
       break;
     case 1: // A2: Warm Hard-Sync Lead (Solo articulado com harmônicos quentes e sem assovio)
@@ -148,10 +148,10 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
       p.crossModDepth = 0.0f;
       p.hardSync = true;
       p.sourceMix = 0.25f;
-      p.vcfCutoffHz = 1900.0f;
-      p.vcfResonance = 2.8f;
+      p.vcfCutoffHz = 2100.0f;
+      p.vcfResonance = 2.6f;
       p.vcfEnvMod = 3.6f;
-      p.vcfKeyFollow = 0.45f;
+      p.vcfKeyFollow = 0.35f;
       p.env1ReleaseSec = 0.25f;
       p.env2ReleaseSec = 0.28f;
       p.keyMode = JP8KeyMode::SOLO;
@@ -164,7 +164,7 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
       p.vco1PwmDepth = 5.2f;
       p.vco2FineCents = -9.5f;
       p.hpfCutoffHz = 65.0f;
-      p.vcfCutoffHz = 2100.0f;
+      p.vcfCutoffHz = 2300.0f;
       p.vcfResonance = 1.4f;
       p.vcfEnvMod = 2.6f;
       p.vcfSlopeDb = 12;
@@ -180,7 +180,7 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
       p.crossModDepth = 1.65f;
       p.vco2OctaveShift = -1;
       p.vco2Wave = JP8Wave::SQUARE;
-      p.vcfCutoffHz = 2300.0f;
+      p.vcfCutoffHz = 2400.0f;
       p.vcfResonance = 1.8f;
       p.vcfEnvMod = 3.5f;
       p.vcfKeyFollow = 0.35f;
@@ -193,22 +193,22 @@ inline JP8Parameters makeFactoryPresetBank(uint8_t slot) {
       p.env2Sustain = 0.0f;
       p.env2ReleaseSec = 0.72f;
       break;
-    case 4: // B1: 16-VCO Unison Analog Sub-Bass (Graves profundos, firmes e sem estourar)
+    case 4: // B1: 16-VCO Unison Analog Sub-Bass (Graves profundos, definidos, com ataque firme e sem opacidade)
       p.patchName = "B1: 16-VCO Unison Bass";
       p.vco1OctaveShift = -1;
       p.vco2OctaveShift = -1;
       p.vco2Wave = JP8Wave::SQUARE;
-      p.vcfCutoffHz = 320.0f;
-      p.vcfResonance = 3.8f;
-      p.vcfEnvMod = 5.2f;
-      p.vcfKeyFollow = 0.35f;
+      p.vcfCutoffHz = 560.0f;
+      p.vcfResonance = 3.2f;
+      p.vcfEnvMod = 4.8f;
+      p.vcfKeyFollow = 0.25f;
       p.env1AttackSec = 0.001f;
       p.env1DecaySec = 0.32f;
-      p.env1Sustain = 0.15f;
+      p.env1Sustain = 0.28f;
       p.env1ReleaseSec = 0.20f;
       p.env2AttackSec = 0.001f;
-      p.env2DecaySec = 0.38f;
-      p.env2Sustain = 0.35f;
+      p.env2DecaySec = 0.42f;
+      p.env2Sustain = 0.85f;
       p.env2ReleaseSec = 0.22f;
       p.keyMode = JP8KeyMode::UNISON;
       p.unisonDetuneCents = 11.0f;

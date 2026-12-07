@@ -22,7 +22,7 @@ export default function App() {
   const [activePatch, setActivePatch] = useState<JP8Patch>(JP8_FACTORY_PATCHES[0]);
 
   const handleQuickExportCpp = () => {
-    const files = generateTeensy41ProjectFiles(activePatch, 8, 4, true, true);
+    const files = generateTeensy41ProjectFiles(activePatch, 8, 2, true, true);
     const zipBytes = buildZipArchive(
       files.map((f) => ({
         path: `jp8-teensy41-firmware/${f.path}`,
@@ -66,11 +66,11 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#07090E] text-slate-100 flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="flex items-center justify-between gap-8 px-6 py-4 border-b border-slate-800 bg-[#0B0E17]">
+      <header className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-slate-800 bg-[#0B0E17] max-w-full overflow-hidden">
         {/* Zone 1: Single text element wordmark */}
         <a
           href="#top"
-          className="text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0"
+          className="text-base font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0"
         >
           JP-8 Teensy 4.1 DSP Lab
         </a>
@@ -78,19 +78,19 @@ export default function App() {
         {/* Zone 2: Concise single-line text navigation links */}
         <nav
           aria-label="Navegação Principal"
-          className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400"
+          className="hidden xl:flex items-center gap-4 text-xs font-medium text-slate-400"
         >
           <a
             href="#laudo-tft-dac"
             className="text-amber-400 hover:text-amber-300 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 font-semibold"
           >
-            Laudo TFT &amp; Revisão DAC
+            Laudo TFT &amp; DAC
           </a>
           <a
             href="#android-usb-app"
             className="text-cyan-300 hover:text-cyan-200 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 font-semibold"
           >
-            App Android USB &amp; DAW
+            App Android &amp; DAW
           </a>
           <a
             href="#schematic-analysis"
@@ -108,7 +108,7 @@ export default function App() {
             href="#teensy-porting"
             className="hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Arquitetura Teensy &amp; PCI
+            Teensy &amp; PCI
           </a>
           <a
             href="/assets/aistudio/RolandJupiter8-ServiceNotes_c_pia_c414149a.pdf"
@@ -121,19 +121,19 @@ export default function App() {
         </nav>
 
         {/* Zone 3: Primary actions */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleQuickExportNativeAndroidApkProject}
             data-testid="btn-header-export-native-android"
-            className="px-3.5 py-2 text-xs font-mono font-bold text-slate-950 bg-emerald-500 rounded-lg hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
+            className="px-3 py-2 text-xs font-mono font-bold text-slate-950 bg-emerald-500 rounded-lg hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
           >
-            Exportar App Android Nativo (.zip APK)
+            App Android (.zip APK)
           </button>
           <button
             type="button"
             onClick={handleQuickExportCpp}
-            className="px-4 py-2 text-xs font-medium text-slate-950 bg-amber-500 rounded-lg hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 font-semibold"
+            className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-amber-500 rounded-lg hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
           >
             Exportar C++ Teensy
           </button>

@@ -34,7 +34,7 @@ test('buildZipArchive produces valid PKZIP binary with local header and EOCD', (
 
 test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions project and compiles cleanly with g++ -Werror', () => {
   const patch = JP8_FACTORY_PATCHES[1]; // Hard-Sync Lead
-  const files = generateTeensy41ProjectFiles(patch, 8, 4, true, true);
+  const files = generateTeensy41ProjectFiles(patch, 8, 2, true, true);
 
   const paths = files.map((f) => f.path);
   assert.ok(paths.includes('.github/workflows/build-teensy41.yml'));
@@ -80,8 +80,10 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
     assert.ok(runOutput.includes('[OK] JP-8 C++17 DSP Engine'));
     assert.ok(runOutput.includes('Desktop Pro Control Surface'));
 
-    // Verify Teensy 4.1 Pin 0 (RX1 / LPUART6_RX) IOMUXC ordering and live TRS MIDI telemetry in src/main.cpp
+    // Verify Teensy 4.1 Pin 0 (RX1 / LPUART6_RX) IOMUXC ordering, AudioNoInterrupts, RMS Console + 22.05kHz FX
     const mainCpp = files.find((f) => f.path === 'src/main.cpp')?.content ?? '';
+    const synthCpp = files.find((f) => f.path === 'src/AudioSynthJupiter8.cpp')?.content ?? '';
+    const dspCoreH = files.find((f) => f.path === 'include/JP8DspCore.h')?.content ?? '';
     const pinMode0Idx = mainCpp.indexOf('pinMode(0, INPUT_PULLUP);');
     const trsBeginIdx = mainCpp.indexOf('trsMidi.begin(MIDI_CHANNEL_OMNI);');
     assert.ok(pinMode0Idx > 0 && trsBeginIdx > 0, 'pinMode(0) and trsMidi.begin must exist in src/main.cpp');
@@ -92,6 +94,15 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
     assert.ok(mainCpp.includes('IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B0_03'));
     assert.ok(mainCpp.includes('RX1 OK! CH:%u PKT:%lu'));
     assert.ok(mainCpp.includes('Serial1.write(0xFE);'));
+    assert.ok(mainCpp.includes('cancelAutoShowcaseIfActive()'));
+    assert.ok(mainCpp.includes('telemetryDirty'));
+
+    assert.ok(synthCpp.includes('AudioNoInterrupts()'));
+    assert.ok(!synthCpp.includes('__disable_irq()'));
+
+    assert.ok(dspCoreH.includes('masterConsoleLimit'));
+    assert.ok(!dspCoreH.includes('limDelayL_'));
+    assert.ok(dspCoreH.includes('fxSubTick_ ^= 1u;'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

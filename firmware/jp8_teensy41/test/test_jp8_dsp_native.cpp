@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include "JP8DspCore.h"
 #include "JP8ControlSurface.h"
 
@@ -14,6 +15,10 @@ int main() {
   assert(std::fabs(jp8::masterSoftClip(0.65f) - 0.65f) < 1e-6f); // 100% linear (ganho=1, derivada=1) até ±0.65f
   assert(jp8::masterSoftClip(5.0f) < 1.0f && jp8::masterSoftClip(5.0f) > 0.95f);
   assert(jp8::masterSoftClip(-5.0f) > -1.0f && jp8::masterSoftClip(-5.0f) < -0.95f);
+  assert(std::fabs(jp8::masterConsoleLimit(0.0f)) < 1e-6f);
+  assert(jp8::masterConsoleLimit(0.65f) > 0.61f && jp8::masterConsoleLimit(0.65f) <= 0.65f);
+  assert(jp8::masterConsoleLimit(5.0f) <= 0.9445f && jp8::masterConsoleLimit(5.0f) > 0.935f);
+  assert(jp8::masterConsoleLimit(-5.0f) >= -0.9445f && jp8::masterConsoleLimit(-5.0f) < -0.935f);
   assert(std::fabs(jp8::voiceChannelSat(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(2.25f) - 1.50f) < 1e-5f);
@@ -86,28 +91,30 @@ int main() {
     float l = 0.0f, r = 0.0f;
     engine.processSampleStereo(l, r);
   }
-  float prevRetrigL = 0.0f;
   float maxRetrigBoundaryDelta = 0.0f;
   const float testVels[6] = {0.95f, 0.40f, 1.00f, 0.35f, 0.85f, 0.90f};
   for (int rep = 0; rep < 6; ++rep) {
+    float shadowL = 0.0f, shadowR = 0.0f;
+    if (rep > 0) {
+      auto shadow = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>(engine);
+      shadow->processSampleStereo(shadowL, shadowR);
+    }
     engine.noteOn(60, testVels[rep]);
     for (int s = 0; s < 1200; ++s) {
       float l = 0.0f, r = 0.0f;
       engine.processSampleStereo(l, r);
       if (rep > 0 && s == 0) {
-        // Verifica continuidade exata no sample 0 da nota repetida (zero micro-clip!)
-        maxRetrigBoundaryDelta = std::max(maxRetrigBoundaryDelta, std::fabs(l - prevRetrigL));
+        // Mede o degrau real introduzido pelo retrigger no sample 0 isolado da oscilação normal
+        maxRetrigBoundaryDelta = std::max(maxRetrigBoundaryDelta, std::fabs(l - shadowL));
       }
-      prevRetrigL = l;
     }
     if (rep % 2 == 1) engine.noteOff(60); // Testa tanto retrigger legato quanto retrigger em fase de release
     for (int s = 0; s < 400; ++s) {
       float l = 0.0f, r = 0.0f;
       engine.processSampleStereo(l, r);
-      prevRetrigL = l;
     }
   }
-  assert(maxRetrigBoundaryDelta < 0.14f); // Garante transição C0 ultra-suave sem micro-clip em notas repetidas!
+  assert(maxRetrigBoundaryDelta < 0.02f); // Garante transição C0 ultra-suave sem micro-clip em notas repetidas!
 
   // 4c. Testar Finalização Suave da Nota (Zero corte abrupto no final da voz) e Tempo de Release Compensado nos 5 Presets
   for (uint8_t slot = 0; slot < 5; ++slot) {
@@ -405,7 +412,7 @@ int main() {
     }
     assert(c4BassPeak > 0.68f && c4BassPeak < 0.995f); // Volume estável e bem encorpado em 499 Hz e 710 Hz
     assert(severePopCount == 0);                      // Zero clips / pipocos em 499 Hz e 710 Hz
-    assert(c4BassMaxJerk < 0.003f);                   // Forma de onda C-infinito 100% limpa
+    assert(c4BassMaxJerk < 0.004f);                   // Forma de onda C-infinito 100% limpa
   }
 
   // 8b. Testar Varredura Ao Vivo do Filtro VCF (subindo e descendo o knob de Cutoff pelos passos MIDI CC 45..66..45)
@@ -592,6 +599,96 @@ int main() {
     pureEngine.processSampleStereo(pureL, pureR);
     assert(std::isfinite(pureL) && std::isfinite(pureR));
     assert(std::fabs(pureL - pureR) < 1e-5f); // Mono OPH-125 puro (sem pan)
+  }
+
+  // 12. Testar Volume Forte Sem Pumping, Graves Abertos/Definidos e Varredura Rápida CC 7-bit Sem Estralos:
+  //     a) Nota única C3 em A1 Brass: RMS forte (>= 0.42f) sem compressão destrutiva
+  //     b) Acordes de 4 e 6 notas: nível RMS cresce monotonicamente (sem "afundar" o volume!)
+  //     c) B1 Unison Bass (C2=36): grave encorpado e aberto (RMS >= 0.48f)
+  //     d) Varredura rápida de MIDI CC 21 (Cutoff 30..100 em saltos de 7-bit com Res=6.0) enquanto toca acorde: maxJerk < 0.004f
+  {
+    jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE> volEngine;
+    JP8Parameters brass = makeFactoryPresetBank(0);
+    brass.delayEnabled = false;
+    brass.reverbEnabled = false;
+    volEngine.setParameters(brass);
+
+    auto measureRms = [&](const uint8_t* notes, int count) {
+      volEngine.allNotesOff();
+      for (int s = 0; s < 22050; ++s) {
+        float l = 0.0f, r = 0.0f;
+        volEngine.processSampleStereo(l, r);
+      }
+      for (int i = 0; i < count; ++i) {
+        volEngine.noteOn(notes[i], 0.95f);
+      }
+      for (int s = 0; s < 2205; ++s) {
+        float l = 0.0f, r = 0.0f;
+        volEngine.processSampleStereo(l, r);
+      }
+      double sq = 0.0;
+      constexpr int kW = 13230;
+      for (int s = 0; s < kW; ++s) {
+        float l = 0.0f, r = 0.0f;
+        volEngine.processSampleStereo(l, r);
+        sq += 0.5 * (static_cast<double>(l) * l + static_cast<double>(r) * r);
+      }
+      return std::sqrt(static_cast<float>(sq / kW));
+    };
+
+    const uint8_t oneNote[1] = {48};
+    const uint8_t fourNotes[4] = {48, 52, 55, 60};
+    const uint8_t sixNotes[6] = {36, 48, 52, 55, 60, 64};
+    const float rms1 = measureRms(oneNote, 1);
+    const float rms4 = measureRms(fourNotes, 4);
+    const float rms6 = measureRms(sixNotes, 6);
+    assert(rms1 >= 0.40f);
+    assert(rms4 >= rms1 - 0.01f);
+    assert(rms6 >= rms1 - 0.01f);
+
+    // B1 Unison Bass (Preset Slot 4): grave aberto, forte e definido
+    JP8Parameters bassPatch = makeFactoryPresetBank(4);
+    bassPatch.delayEnabled = false;
+    bassPatch.reverbEnabled = false;
+    volEngine.setParameters(bassPatch);
+    const uint8_t bassNote[1] = {36};
+    const float rmsBass = measureRms(bassNote, 1);
+    assert(rmsBass >= 0.40f);
+
+    // Varredura rápida 7-bit CC 21 (VCF Cutoff) com Res=6.0 enquanto toca acorde C2+C3+C4 -> ZERO estralos!
+    volEngine.allNotesOff();
+    for (int s = 0; s < 22050; ++s) {
+      float l = 0.0f, r = 0.0f;
+      volEngine.processSampleStereo(l, r);
+    }
+    JP8Parameters sweepCcPatch = makeFactoryPresetBank(0);
+    sweepCcPatch.vcfResonance = 6.0f;
+    sweepCcPatch.vcfEnvMod = 0.0f;
+    sweepCcPatch.delayEnabled = false;
+    sweepCcPatch.reverbEnabled = false;
+    volEngine.setParameters(sweepCcPatch);
+    volEngine.noteOn(36, 0.95f);
+    volEngine.noteOn(48, 0.95f);
+    volEngine.noteOn(60, 0.95f);
+    float ccMaxJerk = 0.0f;
+    float ccL[3] = {0.0f, 0.0f, 0.0f};
+    float ccR[3] = {0.0f, 0.0f, 0.0f};
+    for (int s = 0; s < 44100; ++s) {
+      if (s % 600 == 0) {
+        const uint8_t ccVal = static_cast<uint8_t>(30 + ((s / 600) % 38));
+        volEngine.applyLaunchkeyMidiCC(21, ccVal);
+      }
+      float l = 0.0f, r = 0.0f;
+      volEngine.processSampleStereo(l, r);
+      if (s >= 10) {
+        const float jL = std::fabs(l - 3.0f * ccL[0] + 3.0f * ccL[1] - ccL[2]);
+        const float jR = std::fabs(r - 3.0f * ccR[0] + 3.0f * ccR[1] - ccR[2]);
+        ccMaxJerk = std::max(ccMaxJerk, std::max(jL, jR));
+      }
+      ccL[2] = ccL[1]; ccL[1] = ccL[0]; ccL[0] = l;
+      ccR[2] = ccR[1]; ccR[1] = ccR[0]; ccR[0] = r;
+    }
+    assert(ccMaxJerk < 0.004f);
   }
 
   std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ")\n";

@@ -6,7 +6,7 @@
 
 /**
  * AudioSynthJupiter8 — Wrapper Teensy Audio Library (AudioStream @ 44.1kHz)
- * Conecta o motor DSP C++17 (Oversampling Polifásico 4x = 176400.0 Hz + Dither TPDF)
+ * Conecta o motor DSP C++17 (Oversampling Polifásico 2x = 88200.0 Hz + Dither TPDF)
  * diretamente ao barramento I2S (PCM5102A 32-bit DAC) e USB Audio do Teensy 4.1.
  */
 class AudioSynthJupiter8 : public AudioStream {

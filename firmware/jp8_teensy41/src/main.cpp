@@ -738,6 +738,10 @@ static uint32_t trsMidiPacketCount = 0;
 static uint32_t trsHeartbeatCount = 0;
 static uint8_t scopePhaseOffset = 0;
 static bool uiDirty = true;
+static volatile bool telemetryDirty = false;
+static elapsedMillis telemetryTimer;
+static bool autoTestNoteGate = false;
+static float autoSweepPhase = 0.0f;
 
 // --- Persistência de 64 Patches (A1..H8) no Slot MicroSD Nativo da Teensy 4.1 ---
 void getPatchFilePath(uint8_t slot, char* out, size_t len) {
@@ -783,6 +787,17 @@ bool loadPatchFromSdOrFactory(uint8_t slot) {
     std::snprintf(statusBanner, sizeof(statusBanner), "BANK %u LOADED", static_cast<unsigned>((slot % 5) + 1));
   }
   return fromSd;
+}
+
+inline void cancelAutoShowcaseIfActive() {
+  if (autoTestNoteGate || autoSweepPhase > 0.0f) {
+    autoTestNoteGate = false;
+    autoSweepPhase = 0.0f;
+    jp8Synth.allNotesOff();
+    loadPatchFromSdOrFactory(surface.currentSlot());
+    uiDirty = true;
+    telemetryDirty = true;
+  }
 }
 
 bool savePatchToSd(uint8_t slot) {
@@ -985,9 +1000,11 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   if (channel < 1 || channel > 16 || note > 127 || velocity > 127) return;
   trsMidiPacketCount++;
   lastMidiChannel = channel;
+  cancelAutoShowcaseIfActive();
   if (velocity == 0) {
     jp8Synth.noteOff(note);
     uiDirty = true;
+    telemetryDirty = true;
     return;
   }
   lastMidiNote = note;
@@ -997,7 +1014,7 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
   if (channel == 10 && note >= 36 && note <= 51) {
     handleLaunchkeyPadMatrix(note);
     uiDirty = true;
-    sendUsbWorkstationTelemetry();
+    telemetryDirty = true;
     return;
   }
 
@@ -1005,14 +1022,17 @@ void handleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
                 static_cast<unsigned>(channel), static_cast<unsigned>(note), static_cast<unsigned>(velocity));
   jp8Synth.noteOn(note, velocity);
   uiDirty = true;
+  telemetryDirty = true;
 }
 
 void handleNoteOff(uint8_t channel, uint8_t note, uint8_t velocity) {
   (void)velocity;
   if (channel < 1 || channel > 16 || note > 127) return;
   trsMidiPacketCount++;
+  cancelAutoShowcaseIfActive();
   jp8Synth.noteOff(note);
   uiDirty = true;
+  telemetryDirty = true;
 }
 
 void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
@@ -1027,11 +1047,12 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if (cc >= 36 && cc <= 51) {
     if (val < 64) return; // Ignora o evento de soltar o pad (val == 0)
     trsMidiPacketCount++;
+    cancelAutoShowcaseIfActive();
     lastMovedCC = cc;
     lastMovedVal = val;
     handleLaunchkeyPadMatrix(cc);
     uiDirty = true;
-    sendUsbWorkstationTelemetry();
+    telemetryDirty = true;
     return;
   }
 
@@ -1040,6 +1061,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   // Cada knob altera diretamente o parâmetro 1..8 da tela selecionada no momento!
   if (cc >= 21 && cc <= 35) {
     trsMidiPacketCount++;
+    cancelAutoShowcaseIfActive();
     lastMovedCC = cc;
     lastMovedVal = val;
     const uint8_t knobIdx = (cc <= 28) ? static_cast<uint8_t>(cc - 21) : static_cast<uint8_t>(cc - 29); // 0..7 (Knob 1..8)
@@ -1062,13 +1084,14 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
                   static_cast<unsigned>(knobIdx + 1), static_cast<unsigned>(cc),
                   surface.activeParamLabel(), valFormatted);
     uiDirty = true;
-    sendUsbWorkstationTelemetry();
+    telemetryDirty = true;
     return;
   }
 
   // --- 3. Fader 9 (CC 79) e Volume MIDI Padrão (CC 7) -> Volume Geral Master VCA (Global) ---
   if (cc == 79 || cc == 7) {
     trsMidiPacketCount++;
+    cancelAutoShowcaseIfActive();
     lastMovedCC = cc;
     lastMovedVal = val;
     const float norm = static_cast<float>(val) / 127.0f;
@@ -1076,7 +1099,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
     jp8Synth.setParameters(surface.parameters());
     std::snprintf(statusBanner, sizeof(statusBanner), "FADER 9 (VOL GERAL): %.0f%%", norm * 100.0f);
     uiDirty = true;
-    sendUsbWorkstationTelemetry();
+    telemetryDirty = true;
     return;
   }
 
@@ -1084,6 +1107,7 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
   if ((cc >= 71 && cc <= 78) || (cc >= 11 && cc <= 19)) {
     if (cc >= 11 && cc <= 19 && val < 64) return;
     trsMidiPacketCount++;
+    cancelAutoShowcaseIfActive();
     lastMovedCC = cc;
     lastMovedVal = val;
     if (cc >= 71 && cc <= 78) {
@@ -1094,13 +1118,14 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
                     static_cast<unsigned>(cc - 10), static_cast<unsigned>(cc));
     }
     uiDirty = true;
-    sendUsbWorkstationTelemetry();
+    telemetryDirty = true;
     return;
   }
 
   // --- 5. Botões de Navegação/Transporte do Launchkey MK4 + Controle Remoto App Android (CC 102..119) ---
   if (cc >= 102 && cc <= 119) {
     trsMidiPacketCount++;
+    cancelAutoShowcaseIfActive();
     switch (cc) {
       case 102: // Launchkey "Track <" (val == 127) ou Seleção direta de aba pelo App Android (val 0..6)
         if (val >= 64) {
@@ -1238,12 +1263,13 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
       }
     }
     uiDirty = true;
-    sendUsbWorkstationTelemetry();
+    telemetryDirty = true;
     return;
   }
 
   // --- 6. Controles Globais de Performance (CC 1 Mod Wheel, CC 64 Sustain Pedal, CC 123 Panic) ---
   trsMidiPacketCount++;
+  cancelAutoShowcaseIfActive();
   jp8Synth.applyLaunchkeyCC(cc, val);
   surface.syncExternalParameters(jp8Synth.getParameters());
   lastMovedCC = cc;
@@ -1256,25 +1282,32 @@ void handleControlChange(uint8_t channel, uint8_t cc, uint8_t val) {
     std::snprintf(statusBanner, sizeof(statusBanner), "CC %u -> %u", static_cast<unsigned>(cc), static_cast<unsigned>(val));
   }
   uiDirty = true;
-  sendUsbWorkstationTelemetry();
+  telemetryDirty = true;
 }
 
 void handlePitchBend(uint8_t channel, int bend) {
   if (channel < 1 || channel > 16) return;
   trsMidiPacketCount++;
+  cancelAutoShowcaseIfActive();
   const float norm = std::clamp(static_cast<float>(bend) / 8192.0f, -1.0f, 1.0f);
   jp8Synth.setPitchBend(norm);
   uiDirty = true;
+  telemetryDirty = true;
 }
 
 void handleProgramChange(uint8_t channel, uint8_t program) {
   if (channel < 1 || channel > 16 || program > 127) return;
   trsMidiPacketCount++;
   lastMidiChannel = channel;
+  if (autoTestNoteGate || autoSweepPhase > 0.0f) {
+    autoTestNoteGate = false;
+    autoSweepPhase = 0.0f;
+    jp8Synth.allNotesOff();
+  }
   loadPatchFromSdOrFactory(program % 64);
   surface.selectPage(jp8::JP8Page::PATCH);
   uiDirty = true;
-  sendUsbWorkstationTelemetry();
+  telemetryDirty = true;
 }
 
 void handleAfterTouchChannel(uint8_t channel, uint8_t pressure) {
@@ -1976,7 +2009,7 @@ void setup() {
   tft.begin();
   tft.setRotation(1);
 
-  // 2. Motor DSP Roland Jupiter-8 (Oversampling 4x @ 176.4 kHz) + Áudio I2S 32-bit (PCM5102A) com 128 Blocos DMA
+  // 2. Motor DSP Roland Jupiter-8 (Oversampling 2x @ 88.2 kHz) + Áudio I2S 32-bit (PCM5102A) com 128 Blocos DMA
   AudioMemory(128);
   jp8Synth.begin();
   applyBreadboardSignalIntegrityPads();
@@ -2061,8 +2094,6 @@ elapsedMillis tuneDebounceTimer;
 elapsedMillis tx1LoopbackBeaconTimer;
 bool lastTuneBtnState = HIGH;
 uint8_t autoTestStep = 0;
-bool autoTestNoteGate = false;
-float autoSweepPhase = 0.0f;
 
 void loop() {
   // Prioridade #1 e #2: Drenagem imediata e completa de todos os bytes UART Serial1 (TRS 3.5mm P2 @ 31.250 bps) e USB MIDI
@@ -2144,25 +2175,26 @@ void loop() {
       autoTestStep++;
       uiDirty = true;
     }
-  } else if (autoTestNoteGate || autoSweepPhase > 0.0f) {
-    autoTestNoteGate = false;
-    autoSweepPhase = 0.0f;
-    jp8Synth.allNotesOff();
-    loadPatchFromSdOrFactory(surface.currentSlot());
-    uiDirty = true;
   }
 
   // Atualiza Framebuffer RAM -> ILI9341 com fatias SPI entrelaçadas com serviceAllMidiFast()
-  // (28 ms para mudanças imediatas de UI, 48 ms para animação do osciloscópio sem sobrecarregar o loop)
-  const uint32_t frameIntervalMs = uiDirty ? 28u : 48u;
+  // (45 ms para mudanças imediatas de UI, 65 ms para animação do osciloscópio sem sobrecarregar o loop)
+  const uint32_t frameIntervalMs = uiDirty ? 45u : 65u;
   if (displayTimer >= frameIntervalMs) {
     displayTimer = 0;
     if (uiDirty || jp8Synth.activeVoices() > 0) {
       scopePhaseOffset += 2;
       drawJupiterDashboard(false);
       serviceAllMidiFast();
-      sendUsbWorkstationTelemetry();
+      telemetryDirty = true;
       uiDirty = false;
     }
+  }
+
+  // Envia Telemetria SysEx USB MIDI fora dos callbacks RX, limitada a max ~15 Hz (65 ms)
+  if (telemetryDirty && telemetryTimer >= 65) {
+    telemetryTimer = 0;
+    telemetryDirty = false;
+    sendUsbWorkstationTelemetry();
   }
 }

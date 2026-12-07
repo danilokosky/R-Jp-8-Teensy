@@ -407,10 +407,10 @@ export function computeGainStagingComparison(
   // Stage 3: VCA BA662A + Velocity (Point 6 - Service Notes p.28: 3V p-p at TP-6)
   // Original JP-8 has no keyboard velocity sensitivity (always 1.0 trigger).
   const vcaSliderNorm = Math.max(0.05, Math.min(1, patch.vcaLevel / 10));
-  const velFactor = mode === 'pure' ? 1.0 : 0.96; // Teensy: 0.68 + 0.32*sqrt(vel)
+  const velFactor = mode === 'pure' ? 1.0 : 0.98; // Teensy: 0.84 + 0.16*sqrt(vel)
   const envSustainFactor = Math.max(0.25, patch.env2Sustain);
   const origVcaLinear = vcaSliderNorm * envSustainFactor;
-  const dspVoiceFixedGain = mode === 'pure' ? 1.0 : 1.04; // Teensy kVoiceChannelFixedGain = 1.04f
+  const dspVoiceFixedGain = mode === 'pure' ? 1.0 : 1.30; // Teensy kVoiceChannelFixedGain = 1.30f
   const dspVcaLinear = vcaSliderNorm * envSustainFactor * velFactor * dspVoiceFixedGain;
 
   // Stage 4: OPH-125/126 Summing Bus (Point 5: 1 Voice vs 8 Voices)
@@ -423,17 +423,25 @@ export function computeGainStagingComparison(
 
   const chord8OriginalRms = singleOriginalRms * Math.sqrt(8);
   const chord8RawDspRms = singleCurrentRms * Math.sqrt(8);
-  // Lookahead ceiling -0.50 dBFS (0.944) caps peaks; RMS of dense chord converges around -4.2 dBFS
-  const chord8CurrentRms = Math.min(0.62, chord8RawDspRms);
+  // Estágio Console RMS Headroom (limiar 0.58) + teto C-infinito -0.50 dBFS (0.944f)
+  const rmsThresh = 0.58;
+  const chord8RmsGain =
+    chord8RawDspRms > rmsThresh
+      ? rmsThresh / (rmsThresh + 0.85 * (chord8RawDspRms - rmsThresh))
+      : 1.0;
+  const chord8CurrentRms = Math.min(0.68, chord8RawDspRms * chord8RmsGain);
 
-  const currentVoiceSumRms = Math.min(0.62, singleCurrentRms * voiceSumSqrt);
+  const rawVoiceSumRms = singleCurrentRms * voiceSumSqrt;
+  const busRmsGain =
+    rawVoiceSumRms > rmsThresh
+      ? rmsThresh / (rmsThresh + 0.85 * (rawVoiceSumRms - rmsThresh))
+      : 1.0;
+  const currentVoiceSumRms = Math.min(0.68, rawVoiceSumRms * busRmsGain);
   const origVoiceSumRms = singleOriginalRms * voiceSumSqrt;
 
-  // Stage 5: Final Output Ceiling (±15V analog rails vs -0.50 dBFS DAC Lookahead)
+  // Stage 5: Final Output Ceiling (±15V analog rails vs Console RMS + C-infinity -0.50 dBFS DAC)
   const origHeadroomDb = 0.0; // ±15V rails have ~+18 dB above nominal before op-amp clip
-  const estPeakFactor = 2.4;
-  const rawPeak = currentVoiceSumRms * estPeakFactor;
-  const limGainReductionDb = rawPeak > 0.944 ? toDb(0.944 / rawPeak) : 0.0;
+  const limGainReductionDb = busRmsGain < 1.0 ? toDb(busRmsGain) : 0.0;
 
   const stages: GainStageComparison[] = [
     {
@@ -468,7 +476,7 @@ export function computeGainStagingComparison(
       explanation:
         mode === 'pure'
           ? 'Trigger 100% fixo (0 dB perda de velocity) + barramento mono OPH-126 como no teclado original.'
-          : 'Ganho Teensy 1.04x (+0.34 dB), pan sutil OPH-126 e LFO VCA exponencial.',
+          : 'Ganho Teensy 1.30x (+2.28 dB), piso de velocity 84% (0.84 + 0.16*sqrt) e LFO VCA exponencial.',
     },
     {
       id: 'bus-headroom',
@@ -482,15 +490,15 @@ export function computeGainStagingComparison(
     },
     {
       id: 'master-ceiling',
-      stageLabel: '5. Saída Master / Limitador',
-      serviceNotesRef: '±15V Op-Amp vs -0.50 dBFS DAC',
+      stageLabel: '5. Saída Master / Console RMS',
+      serviceNotesRef: 'OPH-125 ±15V vs -0.50 dBFS DAC',
       originalGainDb: origHeadroomDb,
       currentDspGainDb: limGainReductionDb,
       deltaDb: limGainReductionDb,
       explanation:
         limGainReductionDb === 0
-          ? '100% Bit-Linear abaixo de -0.50 dBFS (0.0 dB de redução / sem corte em sub-graves).'
-          : `Lookahead True-Peak contendo excesso de ${Math.abs(limGainReductionDb).toFixed(1)} dB para evitar clipe no DAC.`,
+          ? '100% livre de bombeamento (0.0 dB de redução RMS); teto C-infinito -0.50 dBFS sem degrau.'
+          : `Console RMS Headroom contendo excesso de ${Math.abs(limGainReductionDb).toFixed(1)} dB sem pumping de transientes.`,
     },
   ];
 
@@ -511,14 +519,14 @@ export function computeGainStagingComparison(
     diagnosisHeadline:
       mode === 'pure'
         ? 'Firmware Teensy — Modo Service Notes Puro: VCA 100% fixo, IR3109 sem compensação pós-VCF e soma mono OPH-126.'
-        : 'Firmware Teensy — Modo Balanceado 8V: VCOs 1.42x AC-acoplados, HPF=0 bypass, OTA linear nos sub-graves e teto Lookahead -0.50 dBFS.',
+        : 'Firmware Teensy — Modo Balanceado 8V: VCOs 1.42x, VCA 1.30x, HPF=0 bypass, Console RMS + teto C-infinito -0.50 dBFS.',
   };
 }
 
 /**
  * Generates side-by-side 1-cycle (256 samples) output curves comparing:
  * - originalRef: Roland Service Notes OPH-124/126 analog signal path (10V p-p VCOs, raw 4-pole IR3109, ±15V rail headroom)
- * - currentDsp: Teensy 4.1 C++ Firmware DSP path (JP8DspCore.h) with clean sub-bass path & -0.50 dBFS lookahead ceiling
+ * - currentDsp: Teensy 4.1 C++ Firmware DSP path (JP8DspCore.h) with clean sub-bass path & -0.50 dBFS C-infinity ceiling
  */
 export function synthesizeOriginalVsCompensatedComparison(
   patch: JP8Patch,
@@ -600,7 +608,7 @@ export function synthesizeOriginalVsCompensatedComparison(
     const oVcf = patch.vcfSlope === 12 ? o2 : o4;
     const oOut = Math.tanh(oVcf * vcaAmp * 1.18);
 
-    // Current Teensy 4.1 C++ Firmware path: 1.42x source mix + clean OTA + post-VCF bassComp + 1.04x + -0.50 dBFS ceiling
+    // Current Teensy 4.1 C++ Firmware path: 1.42x source mix + clean OTA + post-VCF bassComp + 1.30x + C-infinity -0.50 dBFS
     const mixMult = 1.42;
     const cU = Math.tanh(baseMix * mixMult - kCurr * Math.tanh(c4));
     c1 += normCutoff * (cU - c1);
@@ -608,9 +616,10 @@ export function synthesizeOriginalVsCompensatedComparison(
     c3 += normCutoff * (c2 - c3);
     c4 += normCutoff * (c3 - c4);
     const cVcf = (patch.vcfSlope === 12 ? c2 : c4) * bassCompCurr;
-    const voiceFixed = mode === 'pure' ? 1.0 : 1.04;
+    const voiceFixed = mode === 'pure' ? 1.0 : 1.30;
     const cRaw = cVcf * vcaAmp * voiceFixed;
-    const cOut = Math.abs(cRaw) > 0.944 ? Math.sign(cRaw) * 0.944 : cRaw;
+    const uLim = cRaw / 0.944;
+    const cOut = cRaw / Math.sqrt(Math.sqrt(1 + uLim * uLim * uLim * uLim));
 
     if (idx >= startRecord) {
       const outIdx = idx - startRecord;
