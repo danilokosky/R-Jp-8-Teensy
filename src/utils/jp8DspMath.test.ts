@@ -7,6 +7,8 @@ import {
   computeIr3109MagnitudeDb,
   calculateTeensy41DspBudget,
   synthesizeSingleCyclePreview,
+  computeGainStagingComparison,
+  synthesizeOriginalVsCompensatedComparison,
   JP8Patch,
 } from './jp8DspMath';
 
@@ -102,5 +104,28 @@ test('synthesizeSingleCyclePreview generates bounded waveform samples', () => {
   assert.equal(samples.length, 128);
   for (const s of samples) {
     assert.ok(s >= -1 && s <= 1);
+  }
+});
+
+test('computeGainStagingComparison exposes IR3109 bass compensation vs pure Service Notes and flags self-oscillation at RES=10', () => {
+  const balanced = computeGainStagingComparison(defaultPatch, 'balanced', 1);
+  const pure = computeGainStagingComparison(defaultPatch, 'pure', 1);
+  assert.equal(balanced.stages.length, 5);
+  assert.ok(balanced.ir3109BassNetCurrentDb > pure.ir3109BassLossOriginalDb);
+  assert.ok(balanced.singleVoiceCurrentRmsDb > -15, `Expected strong single voice RMS > -15 dBFS, got ${balanced.singleVoiceCurrentRmsDb}`);
+
+  const selfOscPatch = { ...defaultPatch, vcfResonance: 10, vcfCutoffHz: 600 };
+  const selfOscAudit = computeGainStagingComparison(selfOscPatch, 'pure', 1);
+  assert.equal(selfOscAudit.selfOscillationActive, true);
+  assert.ok(selfOscAudit.ir3109KRes >= 4.0);
+});
+
+test('synthesizeOriginalVsCompensatedComparison renders bounded dual curves', () => {
+  const { originalRef, currentDsp } = synthesizeOriginalVsCompensatedComparison(defaultPatch, 'balanced', 256);
+  assert.equal(originalRef.length, 256);
+  assert.equal(currentDsp.length, 256);
+  for (let i = 0; i < 256; i++) {
+    assert.ok(originalRef[i] >= -1.15 && originalRef[i] <= 1.15);
+    assert.ok(currentDsp[i] >= -0.944 && currentDsp[i] <= 0.944);
   }
 });

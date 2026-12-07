@@ -817,7 +817,7 @@ export const JP8SynthConsole: React.FC<JP8SynthConsoleProps> = ({
           <div className="flex items-center justify-between text-xs font-mono text-slate-400">
             <span className="flex items-center gap-1.5">
               <Volume2 className="w-3.5 h-3.5 text-amber-400" />
-              TECLADO SK-361C (Clique ou segure as notas para ouvir o motor de síntese WebAudio)
+              TECLADO SK-361C (Clique ou segure as notas para audição de referência do patch)
             </span>
             <span>Matriz de Diodos 1S1588 × 61 (Pág. 18)</span>
           </div>

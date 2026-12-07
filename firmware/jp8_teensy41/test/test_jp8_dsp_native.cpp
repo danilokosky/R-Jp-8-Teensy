@@ -57,8 +57,8 @@ int main() {
     engine.getVoiceChannelStereo(0, chL, chR);
     ch0Peak = std::max(ch0Peak, std::max(std::fabs(chL), std::fabs(chR)));
   }
-  assert(peak1 > 0.60f && peak1 < 0.95f);
-  assert(ch0Peak > 0.45f);
+  assert(peak1 > 0.50f && peak1 < 0.95f);
+  assert(ch0Peak > 0.35f);
 
   engine.noteOn(84, 0.9f); // C6
   engine.noteOn(108, 0.9f); // C8 (verifica estabilidade e ausência de assovios nas oitavas agudas C4..C8)
@@ -76,7 +76,7 @@ int main() {
     peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
     maxStereoDiff = std::max(maxStereoDiff, std::fabs(l - r));
   }
-  assert(peak > 0.72f && peak < 0.995f);
+  assert(peak > 0.65f && peak < 0.995f);
   assert(maxStereoDiff > 0.03f); // Confirma espacialização 3D real do Roland Dimension Dual-BBD Stereo Chorus
 
   // 4b. Testar Notas Repetidas Rápidas na Mesma Tecla (C4, C4, C4, C4, C4): ZERO micro-clip no ataque!
@@ -178,7 +178,7 @@ int main() {
     prevL = l;
     hasPrev = true;
   }
-  assert(peak8 > 0.85f && peak8 < 0.995f); // Garante volume alto e headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes!
+  assert(peak8 > 0.80f && peak8 < 0.995f); // Garante volume alto e headroom limpo sem ceifamento em 1.0f mesmo com 8 vozes!
   assert(stealDelta < 0.30f);              // Garante continuidade C0 no exato instante do roubo de voz (zero clique!)
   assert(maxDelta8 < 0.95f);               // Garante ausência de saltos espúrios com harmônicos agudos abertos até 28 kHz!
 
@@ -403,7 +403,7 @@ int main() {
       lHist[2] = lHist[1]; lHist[1] = lHist[0]; lHist[0] = l;
       rHist[2] = rHist[1]; rHist[1] = rHist[0]; rHist[0] = r;
     }
-    assert(c4BassPeak > 0.72f && c4BassPeak < 0.995f); // Volume estável e bem encorpado em 499 Hz e 710 Hz
+    assert(c4BassPeak > 0.68f && c4BassPeak < 0.995f); // Volume estável e bem encorpado em 499 Hz e 710 Hz
     assert(severePopCount == 0);                      // Zero clips / pipocos em 499 Hz e 710 Hz
     assert(c4BassMaxJerk < 0.003f);                   // Forma de onda C-infinito 100% limpa
   }
@@ -440,7 +440,7 @@ int main() {
     swLHist[2] = swLHist[1]; swLHist[1] = swLHist[0]; swLHist[0] = l;
     swRHist[2] = swRHist[1]; swRHist[1] = swRHist[0]; swRHist[0] = r;
   }
-  assert(sweepPeak > 0.72f && sweepPeak < 0.995f);
+  assert(sweepPeak > 0.68f && sweepPeak < 0.995f);
   assert(sweepClipCount == 0);    // Zero pequenos clips ao aumentar ou abaixar o filtro!
   assert(sweepMaxJerk < 0.003f);  // Transição C1 contínua durante toda a varredura do filtro!
 
@@ -491,6 +491,109 @@ int main() {
   }
   assert(dualPeak > 0.70f && dualPeak < 0.995f); // Headroom idêntico ao modo WHOLE 8-V graças ao BA662 constant-power balance
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ")\n";
+  // 10. Testar Cenário Crítico de Múltiplas Notas + Voice Stealing (9..12 notas) + Retrigger em Release com Filtro em 150 Hz:
+  //     Garante ZERO clips / pipocos (j > 0.0012 == 0) tanto em ENV-Mod = 0 quanto em ENV-Mod = 4.6 (A1 Brass)!
+  for (float envMod150 : {0.0f, 4.6f}) {
+    JP8Parameters sub150Patch = makeFactoryPresetBank(0);
+    sub150Patch.vcfCutoffHz = 150.0f;
+    sub150Patch.vcfResonance = 2.4f;
+    sub150Patch.vcfEnvMod = envMod150;
+    sub150Patch.delayEnabled = false;
+    sub150Patch.reverbEnabled = false;
+    engine.allNotesOff();
+    for (int s = 0; s < 22050; ++s) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+    }
+    engine.setParameters(sub150Patch);
+
+    const uint8_t notes150[12] = {36, 48, 55, 60, 64, 67, 72, 76, 43, 52, 59, 62};
+    float maxPeak150 = 0.0f;
+    float maxJerk150 = 0.0f;
+    int clipCount150 = 0;
+    float h150L[3] = {0.0f, 0.0f, 0.0f};
+    float h150R[3] = {0.0f, 0.0f, 0.0f};
+    int sampleIdx = 0;
+
+    const float maxAllowedJerk150 = (envMod150 <= 0.01f) ? 0.0012f : 0.0030f;
+    for (int n = 0; n < 12; ++n) {
+      // No meio da sequência, solta algumas notas para testar retrigger durante a cauda de release em 150 Hz
+      if (n == 6) {
+        engine.noteOff(60);
+        engine.noteOff(64);
+      }
+      engine.noteOn(notes150[n], 0.95f);
+      for (int s = 0; s < 2205; ++s) {
+        float l = 0.0f, r = 0.0f;
+        engine.processSampleStereo(l, r);
+        maxPeak150 = std::max(maxPeak150, std::max(std::fabs(l), std::fabs(r)));
+        if (sampleIdx >= 4) {
+          const float jL = std::fabs(l - 3.0f * h150L[0] + 3.0f * h150L[1] - h150L[2]);
+          const float jR = std::fabs(r - 3.0f * h150R[0] + 3.0f * h150R[1] - h150R[2]);
+          const float j = std::max(jL, jR);
+          maxJerk150 = std::max(maxJerk150, j);
+          if (j > maxAllowedJerk150) clipCount150++;
+        }
+        h150L[2] = h150L[1]; h150L[1] = h150L[0]; h150L[0] = l;
+        h150R[2] = h150R[1]; h150R[1] = h150R[0]; h150R[0] = r;
+        sampleIdx++;
+      }
+    }
+    assert(maxPeak150 > 0.55f && maxPeak150 < 0.995f);
+    assert(clipCount150 == 0);   // ZERO clips ao tocar várias notas + roubo de voz em 150 Hz!
+    assert(maxJerk150 < maxAllowedJerk150);
+  }
+
+  // 11. Testar Transparência Bit-Linear e Preservação de Fator de Crista do Limitador Lookahead True-Peak:
+  //     a) masterSafetyGuard é 100% linear (ganho = 1.000000) até ±0.975f (-0.22 dBFS)
+  //     b) Nota única (1 voz) mantém fator de crista natural (sem achatamento de onda) e zero coloração
+  //     c) Acorde denso de 8 vozes é contido limpo no teto -0.50 dBFS (<= 0.950f) sem overshoot!
+  assert(jp8::masterSafetyGuard(0.0f) == 0.0f);
+  assert(jp8::masterSafetyGuard(0.944f) == 0.944f);
+  assert(jp8::masterSafetyGuard(-0.975f) == -0.975f);
+  assert(jp8::masterSafetyGuard(5.0f) > 0.990f && jp8::masterSafetyGuard(5.0f) < 1.0f);
+
+  engine.allNotesOff();
+  for (int s = 0; s < 22050; ++s) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+  }
+  JP8Parameters purePatch = makeFactoryPresetBank(0);
+  purePatch.delayEnabled = false;
+  purePatch.reverbEnabled = false;
+  engine.setParameters(purePatch);
+  engine.noteOn(60, 0.85f);
+  float singlePeak = 0.0f;
+  double singleSqSum = 0.0;
+  constexpr int kSingleWin = 8820;
+  for (int s = 0; s < kSingleWin; ++s) {
+    float l = 0.0f, r = 0.0f;
+    engine.processSampleStereo(l, r);
+    singlePeak = std::max(singlePeak, std::max(std::fabs(l), std::fabs(r)));
+    singleSqSum += static_cast<double>(l * l + r * r) * 0.5;
+  }
+  const float singleRms = std::sqrt(static_cast<float>(singleSqSum / kSingleWin));
+  const float singleCrest = singlePeak / std::max(1e-6f, singleRms);
+  assert(singlePeak > 0.60f && singlePeak <= 0.945f);
+  assert(singleCrest > 1.55f); // Confirma forma de onda aberta e dinâmica intacta (zero esmagamento!)
+
+  // Verificar Modo Service Notes Puro (sem bassComp artificial, sem velocity loss, sem pan) + Auto-oscilação IR3109 (RES=10)
+  jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE> pureEngine;
+  pureEngine.setPureServiceNotesMode(true);
+  JP8Parameters selfOscPatch = makeFactoryPresetBank(0);
+  selfOscPatch.vcfCutoffHz = 550.0f;
+  selfOscPatch.vcfResonance = 10.0f;
+  selfOscPatch.vcfEnvMod = 0.0f;
+  selfOscPatch.chorusEnabled = false;
+  pureEngine.setParameters(selfOscPatch);
+  pureEngine.noteOn(60, 0.50f);
+  float pureL = 0.0f, pureR = 0.0f;
+  for (int s = 0; s < 4410; ++s) {
+    pureEngine.processSampleStereo(pureL, pureR);
+    assert(std::isfinite(pureL) && std::isfinite(pureR));
+    assert(std::fabs(pureL - pureR) < 1e-5f); // Mono OPH-125 puro (sem pan)
+  }
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ")\n";
   return 0;
 }

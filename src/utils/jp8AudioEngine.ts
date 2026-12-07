@@ -10,7 +10,18 @@
  * - Compu-Tune per-voice organic micro-drift matrix
  */
 
-import { JP8Patch, calculateVcoFrequency } from './jp8DspMath';
+import { JP8Patch, AudioCalibrationMode, calculateVcoFrequency } from './jp8DspMath';
+
+export interface AudioTelemetrySnapshot {
+  prePeakDb: number;
+  postPeakDb: number;
+  rmsDb: number;
+  crestDb: number;
+  limiterReductionDb: number;
+  headroomDb: number;
+  activeVoices: number;
+  mode: AudioCalibrationMode;
+}
 
 interface ActiveVoiceNodes {
   midiNote: number;
@@ -33,11 +44,21 @@ interface ActiveVoiceNodes {
 
 export class JP8WebAudioEngine {
   private ctx: AudioContext | null = null;
+  private preLimiterAnalyser: AnalyserNode | null = null;
   private analyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
+  private chorusBus: GainNode | null = null;
+  private chorusWetGain: GainNode | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
   private lfoOsc: OscillatorNode | null = null;
+  private chorusLfoOsc: OscillatorNode | null = null;
   private activeVoices: Map<number, ActiveVoiceNodes[]> = new Map();
   private nextVoiceIndex: number = 0;
+  private calibrationMode: AudioCalibrationMode = 'balanced';
+  private telemetryPreBuf = new Float32Array(512);
+  private telemetryPostBuf = new Float32Array(512);
+
+  private readonly voiceCardPan: number[] = [-0.50, 0.50, -0.26, 0.26, -0.62, 0.62, -0.14, 0.14];
 
   // Per-voice Compu-Tune drift offsets in cents (8 voices x 2 VCOs)
   private voiceDriftCents: [number, number][] = [
@@ -55,14 +76,89 @@ export class JP8WebAudioEngine {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
+      this.chorusBus = this.ctx.createGain();
+      this.chorusBus.gain.value = 1.0;
+
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.35;
+      this.masterGain.gain.value = this.calibrationMode === 'pure' ? 1.0 : 0.96;
+
+      this.preLimiterAnalyser = this.ctx.createAnalyser();
+      this.preLimiterAnalyser.fftSize = 1024;
+      this.preLimiterAnalyser.smoothingTimeConstant = 0.65;
+
+      // Transparent mastering safety brickwall limiter:
+      // 100% linear below threshold (-0.8 dBFS) so single notes & leads keep full punch without squashing
+      this.masterLimiter = this.ctx.createDynamicsCompressor();
+      this.masterLimiter.threshold.value = this.calibrationMode === 'pure' ? -0.3 : -0.8;
+      this.masterLimiter.knee.value = 0.5;
+      this.masterLimiter.ratio.value = 20;
+      this.masterLimiter.attack.value = 0.0008;
+      this.masterLimiter.release.value = 0.055;
 
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 1024;
-      this.analyser.smoothingTimeConstant = 0.75;
+      this.analyser.smoothingTimeConstant = 0.65;
 
-      this.masterGain.connect(this.analyser);
+      // Roland Dimension Dual-BBD Stereo Chorus (L/R modulated quadrature lines + 40 Hz HPF + 8.5 kHz BBD LPF)
+      const chorusHpf = this.ctx.createBiquadFilter();
+      chorusHpf.type = 'highpass';
+      chorusHpf.frequency.value = 38;
+      chorusHpf.Q.value = 0.707;
+
+      const delayL = this.ctx.createDelay(0.05);
+      const delayR = this.ctx.createDelay(0.05);
+      delayL.delayTime.value = 0.0058;
+      delayR.delayTime.value = 0.0068;
+
+      const bbdLpfL = this.ctx.createBiquadFilter();
+      bbdLpfL.type = 'lowpass';
+      bbdLpfL.frequency.value = 8500;
+      bbdLpfL.Q.value = 0.707;
+
+      const bbdLpfR = this.ctx.createBiquadFilter();
+      bbdLpfR.type = 'lowpass';
+      bbdLpfR.frequency.value = 8500;
+      bbdLpfR.Q.value = 0.707;
+
+      const panChorusL = this.ctx.createStereoPanner();
+      panChorusL.pan.value = -0.82;
+      const panChorusR = this.ctx.createStereoPanner();
+      panChorusR.pan.value = 0.82;
+
+      const wetGain = this.ctx.createGain();
+      wetGain.gain.value = this.calibrationMode === 'pure' ? 0.0 : 0.36;
+      this.chorusWetGain = wetGain;
+
+      this.chorusLfoOsc = this.ctx.createOscillator();
+      this.chorusLfoOsc.type = 'sine';
+      this.chorusLfoOsc.frequency.value = 0.44;
+      const lfoDepthL = this.ctx.createGain();
+      lfoDepthL.gain.value = 0.0020;
+      const lfoDepthR = this.ctx.createGain();
+      lfoDepthR.gain.value = -0.0020;
+
+      this.chorusLfoOsc.connect(lfoDepthL);
+      this.chorusLfoOsc.connect(lfoDepthR);
+      lfoDepthL.connect(delayL.delayTime);
+      lfoDepthR.connect(delayR.delayTime);
+      this.chorusLfoOsc.start();
+
+      // Dry path + Stereo BBD Chorus wet path -> Master Gain -> PreAnalyser -> Limiter -> PostAnalyser -> Destination
+      this.chorusBus.connect(this.masterGain);
+      this.chorusBus.connect(chorusHpf);
+      chorusHpf.connect(delayL);
+      chorusHpf.connect(delayR);
+      delayL.connect(bbdLpfL);
+      delayR.connect(bbdLpfR);
+      bbdLpfL.connect(panChorusL);
+      bbdLpfR.connect(panChorusR);
+      panChorusL.connect(wetGain);
+      panChorusR.connect(wetGain);
+      wetGain.connect(this.masterGain);
+
+      this.masterGain.connect(this.preLimiterAnalyser);
+      this.preLimiterAnalyser.connect(this.masterLimiter);
+      this.masterLimiter.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
 
       this.lfoOsc = this.ctx.createOscillator();
@@ -95,26 +191,52 @@ export class JP8WebAudioEngine {
     }
   }
 
+  public setCalibrationMode(mode: AudioCalibrationMode): void {
+    this.calibrationMode = mode;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const tau = 0.015;
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(mode === 'pure' ? 1.0 : 0.96, now, tau);
+    }
+    if (this.chorusWetGain) {
+      this.chorusWetGain.gain.setTargetAtTime(mode === 'pure' ? 0.0 : 0.36, now, tau);
+    }
+    if (this.masterLimiter) {
+      this.masterLimiter.threshold.setTargetAtTime(mode === 'pure' ? -0.3 : -0.8, now, tau);
+    }
+  }
+
+  public getCalibrationMode(): AudioCalibrationMode {
+    return this.calibrationMode;
+  }
+
   public updatePatch(patch: JP8Patch): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
+    const tau = 0.014;
     if (this.lfoOsc) {
-      this.lfoOsc.frequency.setValueAtTime(Math.max(0.05, patch.lfoRateHz), now);
+      this.lfoOsc.frequency.setTargetAtTime(Math.max(0.05, patch.lfoRateHz), now, tau);
     }
-    const qVal = 0.707 + (patch.vcfResonance / 10) * 8.5;
+    const qVal = 0.707 + (patch.vcfResonance / 10) * 11.5;
+    const mix2 = patch.sourceMix / 10;
+    const mix1 = 1.0 - mix2;
+    const oscGainScale = this.calibrationMode === 'pure' ? 1.0 : 0.88;
     for (const list of this.activeVoices.values()) {
       for (const v of list) {
         try {
-          v.hpf.frequency.setValueAtTime(Math.max(20, patch.hpfCutoffHz), now);
-          v.vcfStage1.frequency.setValueAtTime(Math.max(30, patch.vcfCutoffHz), now);
+          v.vco1Gain.gain.setTargetAtTime(mix1 * oscGainScale, now, tau);
+          v.vco2Gain.gain.setTargetAtTime(mix2 * oscGainScale, now, tau);
+          v.hpf.frequency.setTargetAtTime(Math.max(20, patch.hpfCutoffHz), now, tau);
+          v.vcfStage1.frequency.setTargetAtTime(Math.max(30, patch.vcfCutoffHz), now, tau);
           if (patch.vcfSlope === 24) {
-            v.vcfStage2.frequency.setValueAtTime(Math.max(30, patch.vcfCutoffHz), now);
-            v.vcfStage1.Q.setValueAtTime(Math.sqrt(qVal), now);
-            v.vcfStage2.Q.setValueAtTime(Math.sqrt(qVal), now);
+            v.vcfStage2.frequency.setTargetAtTime(Math.max(30, patch.vcfCutoffHz), now, tau);
+            v.vcfStage1.Q.setTargetAtTime(Math.sqrt(qVal), now, tau);
+            v.vcfStage2.Q.setTargetAtTime(Math.sqrt(qVal), now, tau);
           } else {
-            v.vcfStage1.Q.setValueAtTime(qVal, now);
-            v.vcfStage2.frequency.setValueAtTime(20000, now);
-            v.vcfStage2.Q.setValueAtTime(0.5, now);
+            v.vcfStage1.Q.setTargetAtTime(qVal, now, tau);
+            v.vcfStage2.frequency.setTargetAtTime(20000, now, tau);
+            v.vcfStage2.Q.setTargetAtTime(0.5, now, tau);
           }
         } catch {
           // Ignore transient WebAudio parameter errors
@@ -145,6 +267,57 @@ export class JP8WebAudioEngine {
     return true;
   }
 
+  public getAudioTelemetrySnapshot(): AudioTelemetrySnapshot {
+    const activeVoices = this.getActiveVoiceCount();
+    if (!this.analyser || !this.preLimiterAnalyser || !this.ctx) {
+      return {
+        prePeakDb: -60,
+        postPeakDb: -60,
+        rmsDb: -60,
+        crestDb: 0,
+        limiterReductionDb: 0,
+        headroomDb: 0,
+        activeVoices,
+        mode: this.calibrationMode,
+      };
+    }
+
+    this.preLimiterAnalyser.getFloatTimeDomainData(this.telemetryPreBuf);
+    this.analyser.getFloatTimeDomainData(this.telemetryPostBuf);
+
+    let prePeak = 0;
+    let postPeak = 0;
+    let sqSum = 0;
+    const len = this.telemetryPostBuf.length;
+    for (let i = 0; i < len; i++) {
+      const ap = Math.abs(this.telemetryPreBuf[i]);
+      const ao = Math.abs(this.telemetryPostBuf[i]);
+      if (ap > prePeak) prePeak = ap;
+      if (ao > postPeak) postPeak = ao;
+      sqSum += this.telemetryPostBuf[i] * this.telemetryPostBuf[i];
+    }
+
+    const rms = Math.sqrt(sqSum / len);
+    const toDb = (val: number) => (val <= 1e-4 ? -60 : Number((20 * Math.log10(val)).toFixed(1)));
+    const prePeakDb = toDb(prePeak);
+    const postPeakDb = toDb(postPeak);
+    const rmsDb = toDb(rms);
+    const crestDb = postPeak > 1e-4 && rms > 1e-4 ? Number((postPeakDb - rmsDb).toFixed(1)) : 0;
+    const gr = this.masterLimiter ? Number(this.masterLimiter.reduction.toFixed(1)) : 0;
+    const headroomDb = postPeak > 1e-4 ? Number((-postPeakDb).toFixed(1)) : 60;
+
+    return {
+      prePeakDb,
+      postPeakDb,
+      rmsDb,
+      crestDb,
+      limiterReductionDb: gr,
+      headroomDb,
+      activeVoices,
+      mode: this.calibrationMode,
+    };
+  }
+
   public getActiveVoiceCount(): number {
     let count = 0;
     for (const list of this.activeVoices.values()) {
@@ -155,7 +328,7 @@ export class JP8WebAudioEngine {
 
   public noteOn(midiNote: number, patch: JP8Patch): number[] {
     const ctx = this.initContext();
-    if (!this.masterGain || !this.lfoOsc) return [];
+    if (!this.chorusBus || !this.lfoOsc) return [];
 
     // Stop existing voice on same note if retriggered
     this.noteOff(midiNote, patch);
@@ -250,13 +423,14 @@ export class JP8WebAudioEngine {
       lfoPitchGain1.connect(vco1.frequency);
       lfoPitchGain2.connect(vco2.frequency);
 
-      // Source Mix (BA662 IC28A crossfade)
+      // Source Mix (BA662 IC28A crossfade) — hot analog drive (no artificial -5.7 dB pre-attenuation!)
       const mix2 = patch.sourceMix / 10;
       const mix1 = 1.0 - mix2;
+      const oscGainScale = this.calibrationMode === 'pure' ? 1.0 : 0.88;
       const vco1Gain = ctx.createGain();
       const vco2Gain = ctx.createGain();
-      vco1Gain.gain.setValueAtTime(mix1 * 0.5, now);
-      vco2Gain.gain.setValueAtTime(mix2 * 0.5, now);
+      vco1Gain.gain.setValueAtTime(mix1 * oscGainScale, now);
+      vco2Gain.gain.setValueAtTime(mix2 * oscGainScale, now);
 
       // 1-Pole High-Pass Filter (TR19A + IC26A)
       const hpf = ctx.createBiquadFilter();
@@ -291,7 +465,7 @@ export class JP8WebAudioEngine {
       const vcfAttSec = Math.max(0.002, (envSourceAttack / 1000) * kfScaleVcf);
       const vcfDecSec = Math.max(0.01, (envSourceDecay / 1000) * kfScaleVcf);
 
-      const envOctaveShift = (patch.vcfEnvMod / 10) * 4.5 * patch.vcfEnvPolarity;
+      const envOctaveShift = (patch.vcfEnvMod / 10) * 4.8 * patch.vcfEnvPolarity;
       const peakCutoff = Math.max(
         40,
         Math.min(19000, baseCutoff * Math.pow(2, envOctaveShift))
@@ -310,8 +484,8 @@ export class JP8WebAudioEngine {
         );
       }
 
-      // Resonance distributed across IR3109 stages
-      const qVal = 0.707 + (patch.vcfResonance / 10) * 8.5;
+      // Resonance distributed across IR3109 stages (reaches singing peak at RES=10)
+      const qVal = 0.707 + (patch.vcfResonance / 10) * 11.5;
       if (patch.vcfSlope === 24) {
         vcfStage1.Q.setValueAtTime(Math.sqrt(qVal), now);
         vcfStage2.Q.setValueAtTime(Math.sqrt(qVal), now);
@@ -330,20 +504,27 @@ export class JP8WebAudioEngine {
         lfoFilterGain.connect(vcfStage2.frequency);
       }
 
-      // VCA BA662A + IR3R01 ENV-2 amplitude envelope
+      // VCA BA662A + IR3R01 ENV-2 amplitude envelope (full 100% voice authority)
       const vca = ctx.createGain();
       const kfScale2 = patch.env2KeyFollow ? Math.pow(2, -(midiNote - 60) * 0.035) : 1.0;
       const vcaAttSec = Math.max(0.002, (patch.env2AttackMs / 1000) * kfScale2);
       const vcaDecSec = Math.max(0.01, (patch.env2DecayMs / 1000) * kfScale2);
       const voiceGainScale =
-        (patch.vcaLevel / 10) * (patch.keyAssignMode === 'UNISON' ? 0.35 : 0.7);
+        (patch.vcaLevel / 10) * (patch.keyAssignMode === 'UNISON' ? 0.56 : 1.0);
       const sustainGain = Math.max(0.001, voiceGainScale * patch.env2Sustain);
 
       vca.gain.setValueAtTime(0.0001, now);
       vca.gain.linearRampToValueAtTime(Math.max(0.001, voiceGainScale), now + vcaAttSec);
       vca.gain.exponentialRampToValueAtTime(sustainGain, now + vcaAttSec + vcaDecSec);
 
-      // Connect audio chain: VCO1/2 -> Mix -> HPF -> VCF1 -> VCF2 -> VCA -> Master
+      // Connect audio chain: VCO1/2 -> Mix -> HPF -> VCF1 -> VCF2 -> VCA -> Pan -> Chorus Bus -> Master -> Limiter
+      const panner = ctx.createStereoPanner();
+      const panVal =
+        this.calibrationMode === 'pure'
+          ? 0
+          : this.voiceCardPan[vIdx % this.voiceCardPan.length] ?? 0;
+      panner.pan.setValueAtTime(panVal, now);
+
       vco1.connect(vco1Gain);
       vco2.connect(vco2Gain);
       vco1Gain.connect(hpf);
@@ -351,7 +532,8 @@ export class JP8WebAudioEngine {
       hpf.connect(vcfStage1);
       vcfStage1.connect(vcfStage2);
       vcfStage2.connect(vca);
-      vca.connect(this.masterGain);
+      vca.connect(panner);
+      panner.connect(this.chorusBus);
 
       vco1.start(now);
       vco2.start(now);
