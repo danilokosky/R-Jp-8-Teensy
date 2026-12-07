@@ -107,12 +107,15 @@ test('synthesizeSingleCyclePreview generates bounded waveform samples', () => {
   }
 });
 
-test('computeGainStagingComparison exposes IR3109 bass compensation vs pure Service Notes and flags self-oscillation at RES=10', () => {
+test('computeGainStagingComparison exposes IR3109 bass compensation vs pure Service Notes, zero master RMS ducking, and self-oscillation at RES=10', () => {
   const balanced = computeGainStagingComparison(defaultPatch, 'balanced', 1);
+  const chord4 = computeGainStagingComparison(defaultPatch, 'balanced', 4);
   const pure = computeGainStagingComparison(defaultPatch, 'pure', 1);
   assert.equal(balanced.stages.length, 5);
   assert.ok(balanced.ir3109BassNetCurrentDb > pure.ir3109BassLossOriginalDb);
   assert.ok(balanced.singleVoiceCurrentRmsDb > -15, `Expected strong single voice RMS > -15 dBFS, got ${balanced.singleVoiceCurrentRmsDb}`);
+  assert.equal(chord4.stages[4].currentDspGainDb, 0, 'Master bus must have 0.0 dB broadband RMS compression');
+  assert.ok(chord4.stages[3].currentDspGainDb > balanced.stages[3].currentDspGainDb, '4-voice chord RMS must exceed 1-voice RMS monotonically');
 
   const selfOscPatch = { ...defaultPatch, vcfResonance: 10, vcfCutoffHz: 600 };
   const selfOscAudit = computeGainStagingComparison(selfOscPatch, 'pure', 1);
@@ -120,12 +123,12 @@ test('computeGainStagingComparison exposes IR3109 bass compensation vs pure Serv
   assert.ok(selfOscAudit.ir3109KRes >= 4.0);
 });
 
-test('synthesizeOriginalVsCompensatedComparison renders bounded dual curves', () => {
+test('synthesizeOriginalVsCompensatedComparison renders bounded dual curves within -0.10 dBFS (0.988) C4 DAC ceiling', () => {
   const { originalRef, currentDsp } = synthesizeOriginalVsCompensatedComparison(defaultPatch, 'balanced', 256);
   assert.equal(originalRef.length, 256);
   assert.equal(currentDsp.length, 256);
   for (let i = 0; i < 256; i++) {
     assert.ok(originalRef[i] >= -1.15 && originalRef[i] <= 1.15);
-    assert.ok(currentDsp[i] >= -0.944 && currentDsp[i] <= 0.944);
+    assert.ok(currentDsp[i] >= -0.988 && currentDsp[i] <= 0.988);
   }
 });

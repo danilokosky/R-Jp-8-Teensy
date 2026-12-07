@@ -16,9 +16,9 @@ int main() {
   assert(jp8::masterSoftClip(5.0f) < 1.0f && jp8::masterSoftClip(5.0f) > 0.95f);
   assert(jp8::masterSoftClip(-5.0f) > -1.0f && jp8::masterSoftClip(-5.0f) < -0.95f);
   assert(std::fabs(jp8::masterConsoleLimit(0.0f)) < 1e-6f);
-  assert(jp8::masterConsoleLimit(0.65f) > 0.61f && jp8::masterConsoleLimit(0.65f) <= 0.65f);
-  assert(jp8::masterConsoleLimit(5.0f) <= 0.9445f && jp8::masterConsoleLimit(5.0f) > 0.935f);
-  assert(jp8::masterConsoleLimit(-5.0f) >= -0.9445f && jp8::masterConsoleLimit(-5.0f) < -0.935f);
+  assert(std::fabs(jp8::masterConsoleLimit(0.42f) - 0.42f) < 1e-6f); // 100% bit-linear até ±0.42f!
+  assert(jp8::masterConsoleLimit(5.0f) <= 0.989f && jp8::masterConsoleLimit(5.0f) > 0.982f);
+  assert(jp8::masterConsoleLimit(-5.0f) >= -0.989f && jp8::masterConsoleLimit(-5.0f) < -0.982f);
   assert(std::fabs(jp8::voiceChannelSat(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(2.25f) - 1.50f) < 1e-5f);
@@ -46,6 +46,7 @@ int main() {
   // 4. Testar Pedal de Sustain (CC 64) + Pitch Bend + Mod Wheel + Canais Independentes por Voz + True Stereo Dual-BBD Chorus
   JP8Parameters polyPatch = makeDefaultJP8Patch();
   polyPatch.keyMode = JP8KeyMode::POLY1;
+  polyPatch.chorusEnabled = true; // Testa também o Dual-BBD Chorus opcional da 7ª tela FX quando ativado
   engine.setParameters(polyPatch);
   engine.setPitchBend(0.5f);
   engine.applyLaunchkeyMidiCC(1, 90);   // Mod Wheel
@@ -62,7 +63,7 @@ int main() {
     engine.getVoiceChannelStereo(0, chL, chR);
     ch0Peak = std::max(ch0Peak, std::max(std::fabs(chL), std::fabs(chR)));
   }
-  assert(peak1 > 0.50f && peak1 < 0.95f);
+  assert(peak1 > 0.50f && peak1 <= 0.989f);
   assert(ch0Peak > 0.35f);
 
   engine.noteOn(84, 0.9f); // C6
@@ -355,8 +356,8 @@ int main() {
       fxTailLate = std::max(fxTailLate, mag);
     }
   }
-  assert(fxTailEarly > 0.03f && fxTailEarly < 0.95f); // Confirma cauda encorpada no Master Bus
-  assert(fxTailStereoDiff > 0.02f);                   // Confirma profundidade 3D True Stereo real (L != R)
+  assert(fxTailEarly > 0.03f && fxTailEarly < 0.992f); // Confirma cauda encorpada no Master Bus dentro do teto -0.10 dBFS
+  assert(fxTailStereoDiff > 0.02f);                    // Confirma profundidade 3D True Stereo real (L != R)
   assert(fxTailLate < fxTailEarly);                   // Confirma decaimento estável sem microfonia / realimentação infinita!
 
   // 8. Testar Cenário Crítico Pré-Efeito e Pós-Efeito (Topologia Roland Service Manual OPH-123 / OPH-124 / OPH-125):
@@ -551,13 +552,14 @@ int main() {
     assert(maxJerk150 < maxAllowedJerk150);
   }
 
-  // 11. Testar Transparência Bit-Linear e Preservação de Fator de Crista do Limitador Lookahead True-Peak:
-  //     a) masterSafetyGuard é 100% linear (ganho = 1.000000) até ±0.975f (-0.22 dBFS)
+  // 11. Testar Transparência Bit-Linear OPH-125 e Preservação de Fator de Crista:
+  //     a) masterSafetyGuard é 100% linear (ganho = 1.000000) até ±0.985f (-0.13 dBFS)
   //     b) Nota única (1 voz) mantém fator de crista natural (sem achatamento de onda) e zero coloração
-  //     c) Acorde denso de 8 vozes é contido limpo no teto -0.50 dBFS (<= 0.950f) sem overshoot!
+  //     c) Chorus desligado por padrão (caminho analógico seco OPH-124 -> OPH-125/126 como no Jupiter-8 real)
+  assert(makeDefaultJP8Patch().chorusEnabled == false);
   assert(jp8::masterSafetyGuard(0.0f) == 0.0f);
-  assert(jp8::masterSafetyGuard(0.944f) == 0.944f);
-  assert(jp8::masterSafetyGuard(-0.975f) == -0.975f);
+  assert(jp8::masterSafetyGuard(0.988f) == 0.988f);
+  assert(jp8::masterSafetyGuard(-0.988f) == -0.988f);
   assert(jp8::masterSafetyGuard(5.0f) > 0.990f && jp8::masterSafetyGuard(5.0f) < 1.0f);
 
   engine.allNotesOff();
@@ -581,7 +583,7 @@ int main() {
   }
   const float singleRms = std::sqrt(static_cast<float>(singleSqSum / kSingleWin));
   const float singleCrest = singlePeak / std::max(1e-6f, singleRms);
-  assert(singlePeak > 0.60f && singlePeak <= 0.945f);
+  assert(singlePeak > 0.55f && singlePeak <= 0.989f);
   assert(singleCrest > 1.55f); // Confirma forma de onda aberta e dinâmica intacta (zero esmagamento!)
 
   // Verificar Modo Service Notes Puro (sem bassComp artificial, sem velocity loss, sem pan) + Auto-oscilação IR3109 (RES=10)
@@ -642,9 +644,9 @@ int main() {
     const float rms1 = measureRms(oneNote, 1);
     const float rms4 = measureRms(fourNotes, 4);
     const float rms6 = measureRms(sixNotes, 6);
-    assert(rms1 >= 0.40f);
-    assert(rms4 >= rms1 - 0.01f);
-    assert(rms6 >= rms1 - 0.01f);
+    assert(rms1 >= 0.35f);
+    assert(rms4 > rms1 + 0.06f);  // Sem compressor RMS na master: acordes abrem e crescem de verdade!
+    assert(rms6 > rms1 + 0.03f);
 
     // B1 Unison Bass (Preset Slot 4): grave aberto, forte e definido
     JP8Parameters bassPatch = makeFactoryPresetBank(4);
@@ -691,6 +693,72 @@ int main() {
     assert(ccMaxJerk < 0.004f);
   }
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ")\n";
+  // 13. Prova Quantitativa de Independência Grave + Agudo (Service Notes OPH-124 Key-Follow + OPH-125 Linear Bus):
+  //     a) Tocar tríade aguda forte (C5=72, E5=76, G5=79) por cima de um sub-grave sustentado (C2=36)
+  //        JAMAIS atenua a energia fundamental do grave (< 150 Hz): variação < 0.25 dB (>= 97% preservado)!
+  //     b) Os agudos (> 450 Hz) mantêm independência cristalina sem intermodulação severa pelo sub-grave!
+  {
+    auto engBassOnly = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+    auto engTogether = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+    JP8Parameters sepPatch = makeFactoryPresetBank(0);
+    sepPatch.delayEnabled = false;
+    sepPatch.reverbEnabled = false;
+    sepPatch.chorusEnabled = false;
+    engBassOnly->setParameters(sepPatch);
+    engTogether->setParameters(sepPatch);
+
+    // Dispara nota grave C2 (36) nos dois motores e aguarda 260 ms para assentar no corpo grave quente
+    engBassOnly->noteOn(36, 1.0f);
+    engTogether->noteOn(36, 1.0f);
+    for (int s = 0; s < 11466; ++s) {
+      float l1 = 0.0f, r1 = 0.0f, l2 = 0.0f, r2 = 0.0f;
+      engBassOnly->processSampleStereo(l1, r1);
+      engTogether->processSampleStereo(l2, r2);
+    }
+
+    // Dispara tríade aguda cristalina forte (C5=72, E5=76, G5=79) SOMENTE em engTogether!
+    engTogether->noteOn(72, 1.0f);
+    engTogether->noteOn(76, 1.0f);
+    engTogether->noteOn(79, 1.0f);
+
+    // Filtro passa-baixas de 2 polos @ 140 Hz (isola energia sub-grave de C2 = 32.7 Hz / 65.4 Hz, rejeitando C5 >= 523 Hz)
+    constexpr float kLp140 = 0.0198f;
+    float lp1Solo = 0.0f, lp2Solo = 0.0f;
+    float lp1Mix  = 0.0f, lp2Mix  = 0.0f;
+    double bassSoloSq = 0.0;
+    double bassMixSq  = 0.0;
+    double highMixSq  = 0.0;
+    constexpr int kEvalSamples = 13230; // 300 ms
+    for (int s = 0; s < kEvalSamples; ++s) {
+      float lSolo = 0.0f, rSolo = 0.0f;
+      float lMix  = 0.0f, rMix  = 0.0f;
+      engBassOnly->processSampleStereo(lSolo, rSolo);
+      engTogether->processSampleStereo(lMix, rMix);
+      const float mSolo = 0.5f * (lSolo + rSolo);
+      const float mMix  = 0.5f * (lMix + rMix);
+
+      lp1Solo += kLp140 * (mSolo - lp1Solo);
+      lp2Solo += kLp140 * (lp1Solo - lp2Solo);
+
+      lp1Mix  += kLp140 * (mMix - lp1Mix);
+      lp2Mix  += kLp140 * (lp1Mix - lp2Mix);
+
+      if (s >= 1200) {
+        bassSoloSq += static_cast<double>(lp2Solo) * lp2Solo;
+        bassMixSq  += static_cast<double>(lp2Mix)  * lp2Mix;
+        const float hiComp = mMix - lp2Mix;
+        highMixSq  += static_cast<double>(hiComp) * hiComp;
+      }
+    }
+    const float bassSoloRms = std::sqrt(static_cast<float>(bassSoloSq / (kEvalSamples - 1200)));
+    const float bassMixRms  = std::sqrt(static_cast<float>(bassMixSq  / (kEvalSamples - 1200)));
+    const float highMixRms  = std::sqrt(static_cast<float>(highMixSq  / (kEvalSamples - 1200)));
+
+    assert(bassSoloRms > 0.22f);                   // Sub-grave C2 gordo e presente
+    assert(bassMixRms >= bassSoloRms * 0.965f);    // ZERO ducking do grave pelos agudos (< 0.3 dB de diferença!)
+    assert(highMixRms > 0.35f);                    // Agudos C5..G5 cristalinos, fortes e independentes por cima do grave!
+  }
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Linear Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ", singlePeak=" << singlePeak << ")\n";
   return 0;
 }

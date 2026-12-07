@@ -29,6 +29,10 @@
 #define JP8_ENABLE_STAGE2_PANEL 0
 #endif
 
+#ifndef JP8_AUTO_DEMO_ON_BOOT
+#define JP8_AUTO_DEMO_ON_BOOT 0
+#endif
+
 // --- 1. Subsistema de Áudio Híbrido: I2S 32-Bit (PCM5102A) + Interface de Áudio USB (DAW / Android) ---
 // Nota Técnica Teensy Audio Library: AudioOutputI2S atua como Clock Master DMA de 44.1 kHz
 // enquanto AudioOutputUSB transmite o mesmo barramento estéreo digital 16-bit PCM via USB
@@ -1313,6 +1317,7 @@ void handleProgramChange(uint8_t channel, uint8_t program) {
 void handleAfterTouchChannel(uint8_t channel, uint8_t pressure) {
   if (channel < 1 || channel > 16 || pressure > 127) return;
   trsMidiPacketCount++;
+  cancelAutoShowcaseIfActive();
   lastMidiChannel = channel;
   uiDirty = true;
 }
@@ -2128,10 +2133,8 @@ void loop() {
   }
   lastTuneBtnState = tuneBtn;
 
-  // Showcase Musical & Visual Contínuo (enquanto nenhum teclado MIDI externo enviar notas):
-  // Toca acordes/arpejo do Jupiter-8 com varredura suave do filtro IR3109 e alterna as telas
-  // contextuais (VCF -> ENV -> VCO -> MOD -> PATCH -> SYS) para demonstrar toda a interface!
-  if (trsMidiPacketCount == 0) {
+  // Showcase Musical & Visual Opcional (DESATIVADO por padrão em hardware real p/ bootar limpo e afinado em A1):
+  if (JP8_AUTO_DEMO_ON_BOOT && trsMidiPacketCount == 0) {
     static const uint8_t kTestNotes[6] = {48, 55, 60, 64, 67, 72};
 
     // Varredura suave contínua do filtro IR3109 (Cutoff + Resonance) a 30 Hz

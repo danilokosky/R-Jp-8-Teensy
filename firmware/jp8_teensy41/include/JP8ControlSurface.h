@@ -65,7 +65,7 @@ inline int8_t decodeQuadratureStep(uint8_t prevAB, uint8_t currAB) {
 // Registro serializável de Patch para cartão MicroSD (/JP8_PATCHES/SLOT_XX.JP8)
 struct JP8PatchRecord {
   static constexpr uint32_t kMagic = 0x4A503831u; // "JP81"
-  static constexpr uint16_t kVersion = 1;
+  static constexpr uint16_t kVersion = 2;
 
   uint32_t magic = kMagic;
   uint16_t version = kVersion;
@@ -123,8 +123,8 @@ struct JP8PatchRecord {
   float   unisonDetuneCents = 10.0f;
   float   pitchBendRangeSemi = 2.0f;
 
-  // Master Effect Plus (True-Stereo Delay + Lexicon/Dattorro Reverb + Chorus)
-  uint8_t chorusEnabled = 1;
+  // Master Effect Plus (True-Stereo Delay + Lexicon/Dattorro Reverb + Chorus — OFF por padrão)
+  uint8_t chorusEnabled = 0;
   uint8_t delayEnabled = 0;
   uint8_t delayMode = 1; // 0=STEREO, 1=STUDIO, 2=HALL
   uint8_t delayPingPong = 1;

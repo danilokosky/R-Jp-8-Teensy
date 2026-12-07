@@ -114,10 +114,10 @@ export const JP8SignalVisualizer: React.FC<JP8SignalVisualizerProps> = ({
           cctx.lineTo(w, h * 0.5);
           cctx.stroke();
 
-          // -0.50 dBFS (0.944) Console C-infinity ceiling lines
+          // -0.10 dBFS (0.988) C4-continuous DAC ceiling lines
           const scaleY = h * 0.36;
-          const ceilYTop = h * 0.5 - 0.944 * scaleY;
-          const ceilYBot = h * 0.5 + 0.944 * scaleY;
+          const ceilYTop = h * 0.5 - 0.988 * scaleY;
+          const ceilYBot = h * 0.5 + 0.988 * scaleY;
           cctx.save();
           cctx.setLineDash([4, 4]);
           cctx.strokeStyle = 'rgba(244, 63, 94, 0.65)';
@@ -181,7 +181,7 @@ export const JP8SignalVisualizer: React.FC<JP8SignalVisualizerProps> = ({
 
           cctx.fillStyle = '#FB7185';
           cctx.font = '10px "JetBrains Mono", monospace';
-          cctx.fillText('TETO CONSOLE C-INF -0.50 dBFS (0.944)', 8, ceilYTop - 4);
+          cctx.fillText('TETO LINEAR C4 DAC -0.10 dBFS (0.988)', 8, ceilYTop - 4);
         }
       }
 
@@ -211,7 +211,7 @@ export const JP8SignalVisualizer: React.FC<JP8SignalVisualizerProps> = ({
   }
   const simRms = Math.sqrt(simSq / Math.max(1, simWave.currentDsp.length));
   const simPrePeakDb = 20 * Math.log10(Math.max(1e-4, simPeak));
-  const simPostPeakDb = Math.min(-0.5, simPrePeakDb);
+  const simPostPeakDb = Math.min(-0.1, simPrePeakDb);
   const simCrestDb = Math.max(3.0, simPostPeakDb - 20 * Math.log10(Math.max(1e-4, simRms)));
   const simLimiterGrDb = Math.max(0, simPrePeakDb - simPostPeakDb);
 

@@ -374,9 +374,19 @@ function toDb(linear: number): number {
   return Number((20 * Math.log10(Math.max(1e-4, linear))).toFixed(1));
 }
 
+function c4RailSegmentTs(x: number, linearKnee: number, ceiling: number): number {
+  const ax = Math.abs(x);
+  if (ax <= linearKnee) return x;
+  const sign = x >= 0 ? 1 : -1;
+  const span = Math.max(0.005, ceiling - linearKnee);
+  const u = (ax - linearKnee) / span;
+  const u2 = u * u;
+  return sign * (linearKnee + span * (u / Math.sqrt(Math.sqrt(1 + u2 * u2))));
+}
+
 /**
  * Pure stage-by-stage mathematical comparison between the original Roland Jupiter-8
- * Service Notes (OPH-123 / OPH-124 / OPH-125, ±15V analog rails) and the digital DSP chain.
+ * Service Notes (OPH-123 / OPH-124 / OPH-125, ±15V analog rails) and the Teensy 4.1 C++17 DSP chain.
  */
 export function computeGainStagingComparison(
   patch: JP8Patch,
@@ -388,32 +398,34 @@ export function computeGainStagingComparison(
   // Uncorrelated dual-oscillator RMS sum power factor
   const dualOscSumFactor = Math.sqrt(mix1 * mix1 + mix2 * mix2);
 
-  // Stage 1: VCO Source Mix (BA662 IC28A - Service Notes p.27: 10V p-p AC-coupled)
+  // Stage 1: VCO Source Mix (BA662 IC28A - Service Notes p.15, p.31 TP-4 10V p-p & Page 48 Item 9 12h mod)
   const origMixLinear = 1.0 * dualOscSumFactor;
-  const dspMixMult = 1.42; // Teensy JP8DspCore.h: +3.0 dB clean uncorrelated phase-sum compensation
-  const dspMixLinear = dspMixMult * dualOscSumFactor;
+  const mixG1 = mix1 * (1.0 + 0.34 * mix2);
+  const mixG2 = mix2 * (1.0 + 0.34 * mix1);
+  const dspMixLinear = Math.sqrt(mixG1 * mixG1 + mixG2 * mixG2) * 1.18;
 
-  // Stage 2: IR3109 VCF + BA662 Resonance (Point 1) + Post-VCF clean bass recovery
+  // Stage 2: IR3109 VCF + BA662 Resonance + VR16 Key-Follow + VR21 ENV-1 (Service Notes p.16 & p.31)
   const normRes = Math.max(0, Math.min(1, patch.vcfResonance / 10));
-  const hfDamp = mode === 'pure' ? 1.0 : 1.0 / (1.0 + patch.vcfCutoffHz * 0.000018);
+  const hfDamp = mode === 'pure' ? 1.0 : 1.0 / (1.0 + patch.vcfCutoffHz * 0.000012);
   const ir3109KRes = Number((normRes * (2.95 + 1.17 * normRes) * hfDamp).toFixed(2));
   const origFilterPassbandGain = 1.0 / (1.0 + ir3109KRes);
-  const dspBassComp = mode === 'pure' ? 1.0 : 1.0 + 0.62 * ir3109KRes;
+  const dspBassComp = mode === 'pure' ? 1.0 : 1.0 + 0.78 * ir3109KRes;
   const dspFilterPassbandGain = dspBassComp / (1.0 + ir3109KRes);
 
-  // Cutoff roll-off estimate for sawtooth harmonics
-  const cutoffFactor = Math.min(1.0, Math.max(0.42, Math.log2(Math.max(60, patch.vcfCutoffHz) / 40) / 8.5));
+  // Effective harmonic passband including VR21 ENV-1 exponential filter opening (0.56 oct/unit)
+  const effCutoffHz =
+    patch.vcfCutoffHz * Math.pow(2, Math.max(0, patch.vcfEnvMod * 0.56 * Math.max(0.28, patch.env1Sustain)));
+  const cutoffFactor = Math.min(1.0, Math.max(0.48, Math.log2(Math.max(60, effCutoffHz) / 40) / 8.5));
 
-  // Stage 3: VCA BA662A + Velocity (Point 6 - Service Notes p.28: 3V p-p at TP-6)
-  // Original JP-8 has no keyboard velocity sensitivity (always 1.0 trigger).
+  // Stage 3: Dual VCA BA662A Linear (IC29A/IC30A - Service Notes p.32 Para. 18: 3V p-p at TP-6, <0.2% THD)
   const vcaSliderNorm = Math.max(0.05, Math.min(1, patch.vcaLevel / 10));
   const velFactor = mode === 'pure' ? 1.0 : 0.98; // Teensy: 0.84 + 0.16*sqrt(vel)
   const envSustainFactor = Math.max(0.25, patch.env2Sustain);
   const origVcaLinear = vcaSliderNorm * envSustainFactor;
-  const dspVoiceFixedGain = mode === 'pure' ? 1.0 : 1.30; // Teensy kVoiceChannelFixedGain = 1.30f
+  const dspVoiceFixedGain = mode === 'pure' ? 1.0 : 0.92; // Teensy kVoiceChannelFixedGain = 0.92f (100% linear post-VCF)
   const dspVcaLinear = vcaSliderNorm * envSustainFactor * velFactor * dspVoiceFixedGain;
 
-  // Stage 4: OPH-125/126 Summing Bus (Point 5: 1 Voice vs 8 Voices)
+  // Stage 4: OPH-125 LO/UP Decoupled Summing Bus (Sub <= F3 decoupled from High >= A3 via DC VCA CVs)
   const voicesClamped = Math.max(1, Math.min(8, activeVoices));
   const voiceSumSqrt = Math.sqrt(voicesClamped);
 
@@ -422,83 +434,79 @@ export function computeGainStagingComparison(
   const singleCurrentRms = sawRms * dspMixLinear * dspFilterPassbandGain * cutoffFactor * dspVcaLinear;
 
   const chord8OriginalRms = singleOriginalRms * Math.sqrt(8);
-  const chord8RawDspRms = singleCurrentRms * Math.sqrt(8);
-  // Estágio Console RMS Headroom (limiar 0.58) + teto C-infinito -0.50 dBFS (0.944f)
-  const rmsThresh = 0.58;
-  const chord8RmsGain =
-    chord8RawDspRms > rmsThresh
-      ? rmsThresh / (rmsThresh + 0.85 * (chord8RawDspRms - rmsThresh))
-      : 1.0;
-  const chord8CurrentRms = Math.min(0.68, chord8RawDspRms * chord8RmsGain);
+  // Decoupled OPH-125 DC CV governance scales high-voice stacking cleanly without broadband RMS compression
+  const decoupledBusScale = (nVoices: number): number => {
+    if (mode === 'pure' || nVoices <= 1) return 1.0;
+    const subLoad = 1.0; // Sub-bass voice remains at unity (0.00 dB ducking!)
+    const hiLoad = Math.max(0, nVoices - 1);
+    const hiGain = 1.0 / Math.sqrt(1.0 + 1.95 * Math.max(0, hiLoad + 1.85 * subLoad - 1.0));
+    const power = (subLoad + hiLoad * hiGain * hiGain) / nVoices;
+    return Math.sqrt(power);
+  };
 
-  const rawVoiceSumRms = singleCurrentRms * voiceSumSqrt;
-  const busRmsGain =
-    rawVoiceSumRms > rmsThresh
-      ? rmsThresh / (rmsThresh + 0.85 * (rawVoiceSumRms - rmsThresh))
-      : 1.0;
-  const currentVoiceSumRms = Math.min(0.68, rawVoiceSumRms * busRmsGain);
+  const chord8CurrentRms = Math.min(0.72, singleCurrentRms * Math.sqrt(8) * decoupledBusScale(8));
+  const currentVoiceSumRms = Math.min(0.72, singleCurrentRms * voiceSumSqrt * decoupledBusScale(voicesClamped));
   const origVoiceSumRms = singleOriginalRms * voiceSumSqrt;
 
-  // Stage 5: Final Output Ceiling (±15V analog rails vs Console RMS + C-infinity -0.50 dBFS DAC)
-  const origHeadroomDb = 0.0; // ±15V rails have ~+18 dB above nominal before op-amp clip
-  const limGainReductionDb = busRmsGain < 1.0 ? toDb(busRmsGain) : 0.0;
+  // Stage 5: Final Output Ceiling (OPH-125 ±15V vs Linear Master + C4-Continuous -0.10 dBFS = 0.988 DAC)
+  // ZERO Master RMS Compressor -> 0.0 dB broadband pumping / 0.0 dB bass ducking!
+  const origHeadroomDb = 0.0;
+  const masterBusCompressionDb = 0.0;
 
   const stages: GainStageComparison[] = [
     {
       id: 'vco-mix',
-      stageLabel: '1. VCO-1 + VCO-2 Mix',
-      serviceNotesRef: 'BA662 IC28A (10V p-p TP-4)',
+      stageLabel: '1. VCO-1/2 + Source Mix',
+      serviceNotesRef: 'BA662 IC28A (TP-4 10V p-p / Pág. 48 #9)',
       originalGainDb: toDb(origMixLinear),
       currentDspGainDb: toDb(dspMixLinear),
       deltaDb: Number((toDb(dspMixLinear) - toDb(origMixLinear)).toFixed(1)),
       explanation:
-        'Teensy DSP aplica +3.0 dB (1.42x) p/ compensar soma fora de fase + pulso AC-acoplado (zero DC em PWM).',
+        'Lei complementar BA662 da Pág. 48 Item 9 (compensação central às 12h + OTA 1.18x) e zero filtro passa-baixas nos VCOs.',
     },
     {
       id: 'ir3109-vcf',
-      stageLabel: '2. VCF IR3109 + Res (Ponto 1)',
-      serviceNotesRef: 'IC27A + BA662 IC25A',
+      stageLabel: '2. VCF IR3109 + KF/ENV-1',
+      serviceNotesRef: 'IC27A + BA662 IC25A (VR16/VR21 Pág. 31)',
       originalGainDb: toDb(origFilterPassbandGain),
       currentDspGainDb: toDb(dspFilterPassbandGain),
       deltaDb: Number((toDb(dspFilterPassbandGain) - toDb(origFilterPassbandGain)).toFixed(1)),
       explanation:
         mode === 'pure'
           ? `IR3109 cru (k=${ir3109KRes}): queda natural 1/(1+k) e auto-oscilação real em RES 9-10.`
-          : `k=${ir3109KRes} com entrada OTA limpa + reposição linear pós-VCF (${dspBassComp.toFixed(2)}x) e bypass real em HPF=0.`,
+          : `Key-Follow ${(patch.vcfKeyFollow * 100).toFixed(0)}% (VR16) + ENV-1 0.56 oct/u (VR21) + reposição sub pós-VCF (${dspBassComp.toFixed(2)}x).`,
     },
     {
       id: 'vca-vel',
-      stageLabel: '3. VCA BA662A & Vel (Ponto 6)',
-      serviceNotesRef: 'IC30 (TP-6 3V p-p, s/ Vel.)',
+      stageLabel: '3. Dual VCA BA662A Linear',
+      serviceNotesRef: 'IC29A/IC30A (TP-6 3V p-p, <0.2% THD)',
       originalGainDb: toDb(origVcaLinear),
       currentDspGainDb: toDb(dspVcaLinear),
       deltaDb: Number((toDb(dspVcaLinear) - toDb(origVcaLinear)).toFixed(1)),
       explanation:
         mode === 'pure'
-          ? 'Trigger 100% fixo (0 dB perda de velocity) + barramento mono OPH-126 como no teclado original.'
-          : 'Ganho Teensy 1.30x (+2.28 dB), piso de velocity 84% (0.84 + 0.16*sqrt) e LFO VCA exponencial.',
+          ? 'Trigger 100% fixo (0 dB perda de velocity) + barramento mono OPH-125/126 original.'
+          : 'VCA pós-filtro 100% linear (0.92x, zero distorção harmônica acima de cutoffs graves) + piso de velocity 84%.',
     },
     {
       id: 'bus-headroom',
-      stageLabel: `4. Bus OPH-126 (${voicesClamped}V vs 8V) (Ponto 5)`,
-      serviceNotesRef: 'IC1/IC4 4558 (±15V Rails)',
+      stageLabel: `4. Bus OPH-125 LO/UP (${voicesClamped}V)`,
+      serviceNotesRef: 'Barramentos LO/UP Independentes Pág. 18',
       originalGainDb: toDb(origVoiceSumRms),
       currentDspGainDb: toDb(currentVoiceSumRms),
       deltaDb: Number((toDb(currentVoiceSumRms) - toDb(origVoiceSumRms)).toFixed(1)),
       explanation:
-        'Em ±15V analógico 1 voz não encolhe p/ caber 8 vozes; no DAC PCM5102A da Teensy o teto é 0 dBFS.',
+        'Sub-grave (<= F3) somado em barramento próprio com ganho 1.0 fixo p/ 1 voz grave: 0.00 dB de atenuação quando entram acordes agudos!',
     },
     {
       id: 'master-ceiling',
-      stageLabel: '5. Saída Master / Console RMS',
-      serviceNotesRef: 'OPH-125 ±15V vs -0.50 dBFS DAC',
+      stageLabel: '5. Master Linear s/ Comp. RMS',
+      serviceNotesRef: 'OPH-126 ±15V -> DAC -0.10 dBFS (0.988)',
       originalGainDb: origHeadroomDb,
-      currentDspGainDb: limGainReductionDb,
-      deltaDb: limGainReductionDb,
+      currentDspGainDb: masterBusCompressionDb,
+      deltaDb: masterBusCompressionDb,
       explanation:
-        limGainReductionDb === 0
-          ? '100% livre de bombeamento (0.0 dB de redução RMS); teto C-infinito -0.50 dBFS sem degrau.'
-          : `Console RMS Headroom contendo excesso de ${Math.abs(limGainReductionDb).toFixed(1)} dB sem pumping de transientes.`,
+        'Compressor RMS Master REMOVIDO (0.0 dB pumping) + Chorus OFF por padrão + teto C4-contínuo -0.10 dBFS (100% bit-linear até ±0.42).',
     },
   ];
 
@@ -518,15 +526,15 @@ export function computeGainStagingComparison(
     selfOscillationActive: ir3109KRes >= 3.9,
     diagnosisHeadline:
       mode === 'pure'
-        ? 'Firmware Teensy — Modo Service Notes Puro: VCA 100% fixo, IR3109 sem compensação pós-VCF e soma mono OPH-126.'
-        : 'Firmware Teensy — Modo Balanceado 8V: VCOs 1.42x, VCA 1.30x, HPF=0 bypass, Console RMS + teto C-infinito -0.50 dBFS.',
+        ? 'Firmware Teensy 4.1 — Modo Service Notes Puro: VCA 100% fixo, IR3109 cru e soma direta OPH-125/126.'
+        : 'Firmware Teensy 4.1 — Topologia Linear OPH-124/125: Zero Compressor RMS, Sub Independente dos Agudos, Chorus OFF e Teto C4 -0.10 dBFS.',
   };
 }
 
 /**
  * Generates side-by-side 1-cycle (256 samples) output curves comparing:
  * - originalRef: Roland Service Notes OPH-124/126 analog signal path (10V p-p VCOs, raw 4-pole IR3109, ±15V rail headroom)
- * - currentDsp: Teensy 4.1 C++ Firmware DSP path (JP8DspCore.h) with clean sub-bass path & -0.50 dBFS C-infinity ceiling
+ * - currentDsp: Teensy 4.1 C++17 Firmware DSP path (JP8DspCore.h) with linear post-VCF VCA & -0.10 dBFS (0.988) C4 ceiling
  */
 export function synthesizeOriginalVsCompensatedComparison(
   patch: JP8Patch,
@@ -544,13 +552,15 @@ export function synthesizeOriginalVsCompensatedComparison(
 
   const mix2 = patch.sourceMix / 10;
   const mix1 = 1 - mix2;
+  const mixG1 = mix1 * (1 + 0.34 * mix2);
+  const mixG2 = mix2 * (1 + 0.34 * mix1);
 
-  const normCutoff = Math.min(0.88, Math.max(0.035, patch.vcfCutoffHz / 9000));
+  const normCutoff = Math.min(0.92, Math.max(0.035, patch.vcfCutoffHz / 8500));
   const normRes = Math.max(0, Math.min(1, patch.vcfResonance / 10));
   const kOrig = normRes * (2.95 + 1.17 * normRes);
-  const hfDamp = mode === 'pure' ? 1.0 : 1.0 / (1.0 + patch.vcfCutoffHz * 0.000018);
+  const hfDamp = mode === 'pure' ? 1.0 : 1.0 / (1.0 + patch.vcfCutoffHz * 0.000012);
   const kCurr = kOrig * hfDamp;
-  const bassCompCurr = mode === 'pure' ? 1.0 : 1.0 + 0.62 * kCurr;
+  const bassCompCurr = mode === 'pure' ? 1.0 : 1.0 + 0.78 * kCurr;
 
   // 4-stage ladder states for Original vs Teensy C++ Firmware
   let o1 = 0, o2 = 0, o3 = 0, o4 = 0;
@@ -581,7 +591,7 @@ export function synthesizeOriginalVsCompensatedComparison(
       s2 = Math.sin(idx * 12.9898) * 0.7;
     }
 
-    const xModPhaseOffset = (patch.vco1CrossMod / 10) * 0.45 * s2;
+    const xModPhaseOffset = (patch.vco1CrossMod / 10) * 0.60 * s2;
     let modPhase1 = (phase1 + xModPhaseOffset) % 1.0;
     if (modPhase1 < 0) modPhase1 += 1.0;
 
@@ -598,6 +608,7 @@ export function synthesizeOriginalVsCompensatedComparison(
     }
 
     const baseMix = s1 * mix1 + s2 * mix2;
+    const eqMix = (s1 * mixG1 + s2 * mixG2) * 1.18;
 
     // Original Roland analog path: 10V p-p VCOs + raw 4-pole IR3109 (no bassComp) + ±15V soft op-amp rail
     const oU = Math.tanh(baseMix * 1.12 - kOrig * Math.tanh(o4));
@@ -608,23 +619,21 @@ export function synthesizeOriginalVsCompensatedComparison(
     const oVcf = patch.vcfSlope === 12 ? o2 : o4;
     const oOut = Math.tanh(oVcf * vcaAmp * 1.18);
 
-    // Current Teensy 4.1 C++ Firmware path: 1.42x source mix + clean OTA + post-VCF bassComp + 1.30x + C-infinity -0.50 dBFS
-    const mixMult = 1.42;
-    const cU = Math.tanh(baseMix * mixMult - kCurr * Math.tanh(c4));
+    // Current Teensy 4.1 C++17 Firmware path: Page 48 #9 BA662 mix + IR3109 OTA + linear BA662A VCA + C4 -0.10 dBFS (0.988)
+    const cU = Math.tanh(eqMix - kCurr * Math.tanh(c4));
     c1 += normCutoff * (cU - c1);
     c2 += normCutoff * (c1 - c2);
     c3 += normCutoff * (c2 - c3);
     c4 += normCutoff * (c3 - c4);
     const cVcf = (patch.vcfSlope === 12 ? c2 : c4) * bassCompCurr;
-    const voiceFixed = mode === 'pure' ? 1.0 : 1.30;
+    const voiceFixed = mode === 'pure' ? 1.0 : 0.92;
     const cRaw = cVcf * vcaAmp * voiceFixed;
-    const uLim = cRaw / 0.944;
-    const cOut = cRaw / Math.sqrt(Math.sqrt(1 + uLim * uLim * uLim * uLim));
+    const cOut = c4RailSegmentTs(cRaw, 0.42, 0.988);
 
     if (idx >= startRecord) {
       const outIdx = idx - startRecord;
       originalRef[outIdx] = Number(Math.max(-1.15, Math.min(1.15, oOut)).toFixed(4));
-      currentDsp[outIdx] = Number(Math.max(-1, Math.min(1, cOut)).toFixed(4));
+      currentDsp[outIdx] = Number(Math.max(-0.988, Math.min(0.988, cOut)).toFixed(4));
     }
   }
 
