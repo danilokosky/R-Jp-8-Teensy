@@ -1,6 +1,12 @@
 #include "AudioSynthJupiter8.h"
+#include <Audio.h>
 #include <algorithm>
 #include <cmath>
+
+#ifndef AudioNoInterrupts
+#define AudioNoInterrupts() (NVIC_DISABLE_IRQ(IRQ_SOFTWARE))
+#define AudioInterrupts()   (NVIC_ENABLE_IRQ(IRQ_SOFTWARE))
+#endif
 
 void AudioSynthJupiter8::noteOn(uint8_t midiNote, uint8_t velocity127) {
   AudioNoInterrupts();

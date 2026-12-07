@@ -357,8 +357,7 @@ public:
       activeParams_.dualBalance = keepDualBal;
     }
     if (p.patchName) {
-      std::strncpy(activeNameBuf_, p.patchName, sizeof(activeNameBuf_) - 1);
-      activeNameBuf_[sizeof(activeNameBuf_) - 1] = '\0';
+      std::snprintf(activeNameBuf_, sizeof(activeNameBuf_), "%s", p.patchName);
       activeParams_.patchName = activeNameBuf_;
     }
     savedSnapshot_ = activeParams_;
@@ -392,7 +391,7 @@ public:
     if (bannerOut && bannerLen > 0) {
       char loCode[8];
       formatSlotCode(activeParams_.dualLowerSlot, loCode, sizeof(loCode));
-      std::snprintf(bannerOut, bannerLen, "KEY MODE: %s (LOWER [%s] BAL:%.0f%%)",
+      std::snprintf(bannerOut, bannerLen, "%s (LOW [%s] %.0f%%)",
                     activeParams_.dualModeEnabled ? "DUAL LAYER" : "WHOLE 8-V",
                     loCode, activeParams_.dualBalance * 100.0f);
     }
@@ -417,8 +416,7 @@ public:
   void syncExternalParameters(const JP8Parameters& p) {
     activeParams_ = p;
     if (p.patchName && p.patchName != activeNameBuf_) {
-      std::strncpy(activeNameBuf_, p.patchName, sizeof(activeNameBuf_) - 1);
-      activeNameBuf_[sizeof(activeNameBuf_) - 1] = '\0';
+      std::snprintf(activeNameBuf_, sizeof(activeNameBuf_), "%s", p.patchName);
       activeParams_.patchName = activeNameBuf_;
     }
     invalidateAllFaders();
@@ -1464,7 +1462,7 @@ private:
   JP8Parameters activeParams_;
   JP8Parameters savedSnapshot_;
   JP8Parameters editBackup_;
-  char activeNameBuf_[24] = "A1: Imperial JP8";
+  char activeNameBuf_[32] = "A1: Imperial JP8";
   JP8Page page_ = JP8Page::VCF;
   uint8_t selectedParam_ = 0;
   uint8_t currentSlot_ = 0;

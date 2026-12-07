@@ -96,7 +96,9 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
     assert.ok(mainCpp.includes('Serial1.write(0xFE);'));
     assert.ok(mainCpp.includes('cancelAutoShowcaseIfActive()'));
     assert.ok(mainCpp.includes('telemetryDirty'));
+    assert.ok(mainCpp.includes('static char statusBanner[64]'));
 
+    assert.ok(synthCpp.includes('#include <Audio.h>'));
     assert.ok(synthCpp.includes('AudioNoInterrupts()'));
     assert.ok(!synthCpp.includes('__disable_irq()'));
 
