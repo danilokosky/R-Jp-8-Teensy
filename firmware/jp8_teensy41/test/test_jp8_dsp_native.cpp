@@ -16,9 +16,9 @@ int main() {
   assert(jp8::masterSoftClip(5.0f) < 1.0f && jp8::masterSoftClip(5.0f) > 0.95f);
   assert(jp8::masterSoftClip(-5.0f) > -1.0f && jp8::masterSoftClip(-5.0f) < -0.95f);
   assert(std::fabs(jp8::masterConsoleLimit(0.0f)) < 1e-6f);
-  assert(std::fabs(jp8::masterConsoleLimit(0.42f) - 0.42f) < 1e-6f); // 100% bit-linear até ±0.42f!
-  assert(jp8::masterConsoleLimit(5.0f) <= 0.989f && jp8::masterConsoleLimit(5.0f) > 0.982f);
-  assert(jp8::masterConsoleLimit(-5.0f) >= -0.989f && jp8::masterConsoleLimit(-5.0f) < -0.982f);
+  assert(std::fabs(jp8::masterConsoleLimit(0.68f) - 0.68f) < 1e-6f); // 100% bit-linear até ±0.68f (-3.35 dBFS)!
+  assert(jp8::masterConsoleLimit(5.0f) <= 0.986f && jp8::masterConsoleLimit(5.0f) > 0.979f);
+  assert(jp8::masterConsoleLimit(-5.0f) >= -0.986f && jp8::masterConsoleLimit(-5.0f) < -0.979f);
   assert(std::fabs(jp8::voiceChannelSat(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(0.0f)) < 1e-6f);
   assert(std::fabs(jp8::fastOtaClip(2.25f) - 1.50f) < 1e-5f);
@@ -757,6 +757,74 @@ int main() {
     assert(bassSoloRms > 0.22f);                   // Sub-grave C2 gordo e presente
     assert(bassMixRms >= bassSoloRms * 0.965f);    // ZERO ducking do grave pelos agudos (< 0.3 dB de diferença!)
     assert(highMixRms > 0.35f);                    // Agudos C5..G5 cristalinos, fortes e independentes por cima do grave!
+  }
+
+  // 14. Prova Quantitativa Anti-Saturação na Master em Graves + Agudos (Zero efeito "carro de som estourado"):
+  //     Mede a distorção não-linear efetiva (< 180 Hz) entre o sinal linear pré-master (lastPreMasterL/R) e a saída final:
+  //     a) 1 voz grave C2: prePeak <= 0.92f (0% acima de 1.0) e BassTHD < 0.05% (antes era 1.42%)
+  //     b) Oitava grave C1+C2: prePeak <= 0.98f (0% acima de 1.0) e BassTHD < 0.25% (antes era 6.49%)
+  //     c) Grave C2 + Tríade C4+E4+G4: BassTHD < 1.10% (antes era 3.52%)
+  //     d) Oitava C1+C2 + Tríade C4+E4+G4 e Oitava C2+C3 + Tríade C5+E5+G5: BassTHD < 1.85% (antes era 7.21%!)
+  {
+    auto measureMasterBassThd = [](const uint8_t* notes, int count, float& outPrePeak) {
+      auto eng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+      JP8Parameters p = makeFactoryPresetBank(0);
+      p.delayEnabled = false;
+      p.reverbEnabled = false;
+      p.chorusEnabled = false;
+      eng->setParameters(p);
+      for (int i = 0; i < count; ++i) {
+        eng->noteOn(notes[i], 1.0f);
+      }
+      constexpr float kLp180 = 0.0253f;
+      float lpPre1 = 0.0f, lpPre2 = 0.0f;
+      float lpPost1 = 0.0f, lpPost2 = 0.0f;
+      double lowPreSq = 0.0, lowPostSq = 0.0, lowCross = 0.0;
+      float prePk = 0.0f;
+      constexpr int kTotal = 22050;
+      for (int s = 0; s < kTotal; ++s) {
+        float l = 0.0f, r = 0.0f;
+        eng->processSampleStereo(l, r);
+        const float preL = eng->lastPreMasterL();
+        const float preR = eng->lastPreMasterR();
+        prePk = std::max(prePk, std::max(std::fabs(preL), std::fabs(preR)));
+        const float mPre  = 0.5f * (preL + preR);
+        const float mPost = 0.5f * (l + r);
+        lpPre1  += kLp180 * (mPre  - lpPre1);
+        lpPre2  += kLp180 * (lpPre1 - lpPre2);
+        lpPost1 += kLp180 * (mPost - lpPost1);
+        lpPost2 += kLp180 * (lpPost1 - lpPost2);
+        if (s > 1000) {
+          lowPreSq  += static_cast<double>(lpPre2)  * lpPre2;
+          lowPostSq += static_cast<double>(lpPost2) * lpPost2;
+          lowCross  += static_cast<double>(lpPre2)  * lpPost2;
+        }
+      }
+      outPrePeak = prePk;
+      const double alpha = (lowPreSq > 1e-12) ? (lowCross / lowPreSq) : 1.0;
+      const double residSq = std::max(0.0, lowPostSq - alpha * lowCross);
+      const double linSq = alpha * alpha * lowPreSq;
+      return (linSq > 1e-12) ? static_cast<float>(100.0 * std::sqrt(residSq / linSq)) : 0.0f;
+    };
+
+    float pkSingle = 0.0f, pkOct = 0.0f, pkBassTriad = 0.0f, pkOctMid = 0.0f, pkOctHi = 0.0f;
+    const uint8_t nSingle[1]    = {36};
+    const uint8_t nOct[2]       = {24, 36};
+    const uint8_t nBassTriad[4] = {36, 60, 64, 67};
+    const uint8_t nOctMid[5]    = {24, 36, 60, 64, 67};
+    const uint8_t nOctHi[5]     = {36, 48, 72, 76, 79};
+
+    const float thdSingle    = measureMasterBassThd(nSingle, 1, pkSingle);
+    const float thdOct       = measureMasterBassThd(nOct, 2, pkOct);
+    const float thdBassTriad = measureMasterBassThd(nBassTriad, 4, pkBassTriad);
+    const float thdOctMid    = measureMasterBassThd(nOctMid, 5, pkOctMid);
+    const float thdOctHi     = measureMasterBassThd(nOctHi, 5, pkOctHi);
+
+    assert(pkSingle <= 0.92f && thdSingle < 0.05f);
+    assert(pkOct <= 0.98f && thdOct < 0.25f);
+    assert(thdBassTriad < 1.10f);
+    assert(thdOctMid < 1.85f);
+    assert(thdOctHi < 1.60f);
   }
 
   std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Linear Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ", singlePeak=" << singlePeak << ")\n";

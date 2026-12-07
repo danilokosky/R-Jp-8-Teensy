@@ -123,12 +123,12 @@ test('computeGainStagingComparison exposes IR3109 bass compensation vs pure Serv
   assert.ok(selfOscAudit.ir3109KRes >= 4.0);
 });
 
-test('synthesizeOriginalVsCompensatedComparison renders bounded dual curves within -0.10 dBFS (0.988) C4 DAC ceiling', () => {
+test('synthesizeOriginalVsCompensatedComparison renders bounded dual curves within -0.13 dBFS (0.985) C4 DAC ceiling', () => {
   const { originalRef, currentDsp } = synthesizeOriginalVsCompensatedComparison(defaultPatch, 'balanced', 256);
   assert.equal(originalRef.length, 256);
   assert.equal(currentDsp.length, 256);
   for (let i = 0; i < 256; i++) {
     assert.ok(originalRef[i] >= -1.15 && originalRef[i] <= 1.15);
-    assert.ok(currentDsp[i] >= -0.988 && currentDsp[i] <= 0.988);
+    assert.ok(currentDsp[i] >= -0.985 && currentDsp[i] <= 0.985);
   }
 });

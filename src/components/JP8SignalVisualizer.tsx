@@ -114,10 +114,10 @@ export const JP8SignalVisualizer: React.FC<JP8SignalVisualizerProps> = ({
           cctx.lineTo(w, h * 0.5);
           cctx.stroke();
 
-          // -0.10 dBFS (0.988) C4-continuous DAC ceiling lines
+          // -0.13 dBFS (0.985) C4-continuous DAC ceiling lines
           const scaleY = h * 0.36;
-          const ceilYTop = h * 0.5 - 0.988 * scaleY;
-          const ceilYBot = h * 0.5 + 0.988 * scaleY;
+          const ceilYTop = h * 0.5 - 0.985 * scaleY;
+          const ceilYBot = h * 0.5 + 0.985 * scaleY;
           cctx.save();
           cctx.setLineDash([4, 4]);
           cctx.strokeStyle = 'rgba(244, 63, 94, 0.65)';
@@ -181,7 +181,7 @@ export const JP8SignalVisualizer: React.FC<JP8SignalVisualizerProps> = ({
 
           cctx.fillStyle = '#FB7185';
           cctx.font = '10px "JetBrains Mono", monospace';
-          cctx.fillText('TETO LINEAR C4 DAC -0.10 dBFS (0.988)', 8, ceilYTop - 4);
+          cctx.fillText('TETO LINEAR C4 DAC -0.13 dBFS (0.985)', 8, ceilYTop - 4);
         }
       }
 
