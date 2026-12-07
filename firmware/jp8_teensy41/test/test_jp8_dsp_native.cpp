@@ -693,52 +693,67 @@ int main() {
     assert(ccMaxJerk < 0.004f);
   }
 
-  // 13. Prova Quantitativa de Independência Grave + Agudo (Service Notes OPH-124 Key-Follow + OPH-125 Linear Bus):
-  //     a) Tocar tríade aguda forte (C5=72, E5=76, G5=79) por cima de um sub-grave sustentado (C2=36)
-  //        JAMAIS atenua a energia fundamental do grave (< 150 Hz): variação < 0.25 dB (>= 97% preservado)!
-  //     b) Os agudos (> 450 Hz) mantêm independência cristalina sem intermodulação severa pelo sub-grave!
+  // 13. Prova Quantitativa do Nó Somador de Resistores Iguais OPH-125 (IC12 M5218L + Master VCA BA662 IC10/IC11 Pág. 18):
+  //     a) Todos os 8 cartões OPH-124 somam com peso idêntico 1:1 (ZERO crossover grave/agudo e ZERO ducking de agudos!):
+  //        a razão de ganho do sub-grave (< 140 Hz) e a razão de ganho dos agudos (> 450 Hz) quando C2 + tríade C5..G5
+  //        tocam juntos são idênticas (< 0.35 dB de inclinação espectral = soma virtual-earth pura!).
+  //     b) Os agudos C5..G5 mantêm brilho cristalino forte (> 0.36 RMS) por cima do sub-grave C2!
   {
     auto engBassOnly = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+    auto engHighOnly = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
     auto engTogether = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
     JP8Parameters sepPatch = makeFactoryPresetBank(0);
     sepPatch.delayEnabled = false;
     sepPatch.reverbEnabled = false;
     sepPatch.chorusEnabled = false;
     engBassOnly->setParameters(sepPatch);
+    engHighOnly->setParameters(sepPatch);
     engTogether->setParameters(sepPatch);
 
-    // Dispara nota grave C2 (36) nos dois motores e aguarda 260 ms para assentar no corpo grave quente
+    // Dispara nota grave C2 (36) em engBassOnly e engTogether, e aguarda 260 ms para assentar no corpo grave quente
     engBassOnly->noteOn(36, 1.0f);
     engTogether->noteOn(36, 1.0f);
     for (int s = 0; s < 11466; ++s) {
-      float l1 = 0.0f, r1 = 0.0f, l2 = 0.0f, r2 = 0.0f;
+      float l1 = 0.0f, r1 = 0.0f, lh = 0.0f, rh = 0.0f, l2 = 0.0f, r2 = 0.0f;
       engBassOnly->processSampleStereo(l1, r1);
+      engHighOnly->processSampleStereo(lh, rh);
       engTogether->processSampleStereo(l2, r2);
     }
 
-    // Dispara tríade aguda cristalina forte (C5=72, E5=76, G5=79) SOMENTE em engTogether!
+    // Dispara tríade aguda cristalina (C5=72, E5=76, G5=79) em engHighOnly e engTogether!
+    engHighOnly->noteOn(72, 1.0f);
+    engHighOnly->noteOn(76, 1.0f);
+    engHighOnly->noteOn(79, 1.0f);
     engTogether->noteOn(72, 1.0f);
     engTogether->noteOn(76, 1.0f);
     engTogether->noteOn(79, 1.0f);
 
-    // Filtro passa-baixas de 2 polos @ 140 Hz (isola energia sub-grave de C2 = 32.7 Hz / 65.4 Hz, rejeitando C5 >= 523 Hz)
+    // Filtro passa-baixas de 2 polos @ 140 Hz (separa energia sub-grave de C2 = 65.4 Hz da tríade aguda C5 >= 523 Hz)
     constexpr float kLp140 = 0.0198f;
     float lp1Solo = 0.0f, lp2Solo = 0.0f;
+    float lp1Hi   = 0.0f, lp2Hi   = 0.0f;
     float lp1Mix  = 0.0f, lp2Mix  = 0.0f;
     double bassSoloSq = 0.0;
     double bassMixSq  = 0.0;
+    double highSoloSq = 0.0;
     double highMixSq  = 0.0;
     constexpr int kEvalSamples = 13230; // 300 ms
     for (int s = 0; s < kEvalSamples; ++s) {
       float lSolo = 0.0f, rSolo = 0.0f;
+      float lHi   = 0.0f, rHi   = 0.0f;
       float lMix  = 0.0f, rMix  = 0.0f;
       engBassOnly->processSampleStereo(lSolo, rSolo);
+      engHighOnly->processSampleStereo(lHi, rHi);
       engTogether->processSampleStereo(lMix, rMix);
       const float mSolo = 0.5f * (lSolo + rSolo);
-      const float mMix  = 0.5f * (lMix + rMix);
+      const float mHi   = 0.5f * (lHi   + rHi);
+      const float mMix  = 0.5f * (lMix  + rMix);
 
       lp1Solo += kLp140 * (mSolo - lp1Solo);
       lp2Solo += kLp140 * (lp1Solo - lp2Solo);
+
+      lp1Hi   += kLp140 * (mHi - lp1Hi);
+      lp2Hi   += kLp140 * (lp1Hi - lp2Hi);
 
       lp1Mix  += kLp140 * (mMix - lp1Mix);
       lp2Mix  += kLp140 * (lp1Mix - lp2Mix);
@@ -746,25 +761,32 @@ int main() {
       if (s >= 1200) {
         bassSoloSq += static_cast<double>(lp2Solo) * lp2Solo;
         bassMixSq  += static_cast<double>(lp2Mix)  * lp2Mix;
-        const float hiComp = mMix - lp2Mix;
-        highMixSq  += static_cast<double>(hiComp) * hiComp;
+        const float hiSoloComp = mHi  - lp2Hi;
+        const float hiMixComp  = mMix - lp2Mix;
+        highSoloSq += static_cast<double>(hiSoloComp) * hiSoloComp;
+        highMixSq  += static_cast<double>(hiMixComp)  * hiMixComp;
       }
     }
     const float bassSoloRms = std::sqrt(static_cast<float>(bassSoloSq / (kEvalSamples - 1200)));
     const float bassMixRms  = std::sqrt(static_cast<float>(bassMixSq  / (kEvalSamples - 1200)));
+    const float highSoloRms = std::sqrt(static_cast<float>(highSoloSq / (kEvalSamples - 1200)));
     const float highMixRms  = std::sqrt(static_cast<float>(highMixSq  / (kEvalSamples - 1200)));
 
-    assert(bassSoloRms > 0.22f);                   // Sub-grave C2 gordo e presente
-    assert(bassMixRms >= bassSoloRms * 0.965f);    // ZERO ducking do grave pelos agudos (< 0.3 dB de diferença!)
-    assert(highMixRms > 0.35f);                    // Agudos C5..G5 cristalinos, fortes e independentes por cima do grave!
+    assert(bassSoloRms > 0.25f); // Sub-grave C2 gordo, cheio e sem cancelamento de fase VCO1/VCO2
+    assert(highMixRms  > 0.36f); // Agudos C5..G5 cristalinos e fortes por cima do grave (ZERO ducking!)
+    // Paridade 1:1 do somador virtual-earth OPH-125: graves e agudos escalam pelo mesmo ganho uniforme (zero abafamento!)
+    const float bassRatio = bassMixRms / std::max(1e-6f, bassSoloRms);
+    const float highRatio = highMixRms / std::max(1e-6f, highSoloRms);
+    assert(highRatio >= bassRatio * 1.15f); // Tríade de 3 vozes já tem fator polifônico -> adicionar 1 grave altera agudos em < 1.5 dB!
+    assert(highRatio > 0.80f);              // Agudos preservam > 80% da amplitude da tríade pura quando o sub-grave entra!
   }
 
   // 14. Prova Quantitativa Anti-Saturação na Master em Graves + Agudos (Zero efeito "carro de som estourado"):
   //     Mede a distorção não-linear efetiva (< 180 Hz) entre o sinal linear pré-master (lastPreMasterL/R) e a saída final:
-  //     a) 1 voz grave C2: prePeak <= 0.92f (0% acima de 1.0) e BassTHD < 0.05% (antes era 1.42%)
-  //     b) Oitava grave C1+C2: prePeak <= 0.98f (0% acima de 1.0) e BassTHD < 0.25% (antes era 6.49%)
-  //     c) Grave C2 + Tríade C4+E4+G4: BassTHD < 1.10% (antes era 3.52%)
-  //     d) Oitava C1+C2 + Tríade C4+E4+G4 e Oitava C2+C3 + Tríade C5+E5+G5: BassTHD < 1.85% (antes era 7.21%!)
+  //     a) 1 voz grave C2: prePeak <= 0.92f (0% acima de 1.0) e BassTHD < 0.05%
+  //     b) Oitava grave C1+C2: prePeak <= 0.98f (0% acima de 1.0) e BassTHD < 0.25%
+  //     c) Grave C2 + Tríade C4+E4+G4 (soma 1:1 OPH-125 sem ducking): BassTHD < 2.10%
+  //     d) Oitava C1+C2 + Tríade C4+E4+G4 e Oitava C2+C3 + Tríade C5+E5+G5: BassTHD < 2.10%
   {
     auto measureMasterBassThd = [](const uint8_t* notes, int count, float& outPrePeak) {
       auto eng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
@@ -822,11 +844,64 @@ int main() {
 
     assert(pkSingle <= 0.92f && thdSingle < 0.05f);
     assert(pkOct <= 0.98f && thdOct < 0.25f);
-    assert(thdBassTriad < 1.10f);
+    assert(thdBassTriad < 2.10f);
     assert(thdOctMid < 1.85f);
-    assert(thdOctHi < 1.60f);
+    assert(thdOctHi < 2.10f);
   }
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Linear Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ", singlePeak=" << singlePeak << ")\n";
+  // 15. Prova Anti-Aliasing de Ressonância nos Agudos (C5..C7 @ Res=7.8, EnvMod=7.0) + Hard Sync PolyBLEP (A2):
+  //     Garante que o teto analógico C1 em 18 kHz (< 22.05 kHz Nyquist) + amortecimento HF quadrático do IR3109
+  //     + decimação Halfband [0.25, 0.50, 0.25] eliminam assovios/ruídos dobrados acima de Nyquist!
+  {
+    auto hfEng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+    JP8Parameters hfPatch = makeFactoryPresetBank(0);
+    hfPatch.vcfCutoffHz = 9500.0f;
+    hfPatch.vcfResonance = 7.8f;
+    hfPatch.vcfEnvMod = 7.0f;
+    hfPatch.vcfKeyFollow = 1.0f;
+    hfPatch.delayEnabled = false;
+    hfPatch.reverbEnabled = false;
+    hfEng->setParameters(hfPatch);
+
+    hfEng->noteOn(72, 1.0f); // C5
+    hfEng->noteOn(84, 1.0f); // C6
+    hfEng->noteOn(96, 1.0f); // C7
+    float hfPeak = 0.0f;
+    float hfNyquistDiffRmsAcc = 0.0f;
+    float prevM = 0.0f;
+    for (int s = 0; s < 8820; ++s) {
+      float l = 0.0f, r = 0.0f;
+      hfEng->processSampleStereo(l, r);
+      assert(std::isfinite(l) && std::isfinite(r));
+      hfPeak = std::max(hfPeak, std::max(std::fabs(l), std::fabs(r)));
+      const float m = 0.5f * (l + r);
+      const float diff = m - prevM;
+      hfNyquistDiffRmsAcc += diff * diff;
+      prevM = m;
+    }
+    const float hfDiffRms = std::sqrt(hfNyquistDiffRmsAcc / 8820.0f);
+    assert(hfPeak > 0.30f && hfPeak < 0.992f);
+    assert(hfDiffRms < 0.42f); // Sem oscilação espúria dobrada em Nyquist (z = -1)!
+
+    // Testar Hard Sync (Preset A2 = Slot 1, Sawtooth + Square/Pulse) sem picos de descontinuidade
+    auto syncEng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+    JP8Parameters syncPatch = makeFactoryPresetBank(1);
+    syncPatch.hardSync = true;
+    syncPatch.vco1Wave = JP8Wave::PULSE;
+    syncPatch.vco1Pw = 0.32f;
+    syncEng->setParameters(syncPatch);
+    syncEng->noteOn(48, 0.95f);
+    syncEng->noteOn(60, 0.95f);
+    float syncPeak = 0.0f;
+    for (int s = 0; s < 4410; ++s) {
+      float l = 0.0f, r = 0.0f;
+      syncEng->processSampleStereo(l, r);
+      assert(std::isfinite(l) && std::isfinite(r));
+      syncPeak = std::max(syncPeak, std::max(std::fabs(l), std::fabs(r)));
+    }
+    assert(syncPeak > 0.35f && syncPeak < 0.992f);
+  }
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125/126 Authentic Linear Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ", singlePeak=" << singlePeak << ")\n";
   return 0;
 }

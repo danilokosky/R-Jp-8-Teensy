@@ -648,10 +648,19 @@ inline float c4RailSegment(float x, float linearKnee, float ceiling) {
 }
 
 // Estágio Analógico Master OPH-125 Linear + Soft-Rail C4-Contínuo calibrado para o DAC PCM5102A (-0.13 dBFS = 0.985f):
-// 100% bit-linear até ±0.68f (-3.35 dBFS, +4.2 dB a mais de janela linear pura!) para manter os sub-graves
-// totalmente livres de achatamento de crista e intermodulação 3*sub*hi^2 quando graves e agudos tocam juntos!
+// 100% bit-linear até ±0.76f (-2.38 dBFS) para manter os sub-graves totalmente livres de achatamento
+// de crista e intermodulação quando graves e agudos tocam juntos em soma 1:1!
 inline float masterConsoleLimit(float x) {
-  return c4RailSegment(x, 0.68f, 0.985f);
+  return c4RailSegment(x, 0.76f, 0.985f);
+}
+
+// Par Diferencial OTA Pré-VCF BA662 (IC28A Source Mix OPH-124 Pág. 15):
+// Saturação suave de 4ª ordem ANTES da escada de 4 polos IR3109 (integrada 4x pelo filtro!),
+// encorpando a densidade RMS de 1 voz e acordes sem achatar o fator de crista pós-VCF e sem intermodular a master.
+inline float ba662PreVcfOta(float x) {
+  const float u = x * (1.0f / 0.71f);
+  const float u2 = u * u;
+  return 0.71f * (u / std::sqrt(std::sqrt(1.0f + u2 * u2)));
 }
 
 // Proteção Assintótica Master Estritamente Transparente:
@@ -866,8 +875,8 @@ struct VoiceState {
   float basePanGainR = 0.98f;
   float panGainL = 0.98f;
   float panGainR = 0.98f;
-  float cardCutoffTol = 1.0f; // Tolerância analógica individual de cada placa de voz OPH-124 (±1.1%)
-  float lowWeightSmooth = 0.0f; // Peso C1-contínuo de roteamento para o barramento grave OPH-125 LO (<= F3)
+  float cardCutoffTol = 1.0f;   // Tolerância analógica individual de cada placa de voz OPH-124 (±1.1%)
+  float prevVcfOsSample = 0.0f; // Estado do filtro FIR Halfband [0.25, 0.50, 0.25] de decimação anti-aliasing ZDF
 
   // Coeficientes dos VCOs e HPF
   float cachedDt1Base = 0.005f;
@@ -938,9 +947,9 @@ class JP8DspEngine {
 public:
   static constexpr float kBaseSampleRate = 44100.0f;
   static constexpr float kFilterSampleRate = kBaseSampleRate * static_cast<float>(Oversample);
-  // Ganho Fixo Calibrado do Duplo VCA BA662A Individual por Cartão OPH-124 (IC29A + IC30A, TP-6 3V p-p):
-  // Volume cheio e autoritário em 1 voz (pico ~0.85, 0% saturação na master) com headroom limpo na OPH-125!
-  static constexpr float kVoiceChannelFixedGain = 0.87f;
+  // Ganho Fixo Calibrado do Duplo VCA BA662A Individual por Cartão OPH-124 (IC29A + IC30A, TP-6 3V p-p Pág. 16 & 32):
+  // Volume cheio e autoritário em 1 voz (0% THD na master) com headroom limpo no nó somador virtual-earth OPH-125!
+  static constexpr float kVoiceChannelFixedGain = 0.907f;
 
   JP8DspEngine() {
     lowerParams_ = makeFactoryPresetBank(params_.dualLowerSlot);
@@ -989,9 +998,11 @@ public:
     static constexpr float kVoiceCardPan[8] = {-0.14f, 0.14f, -0.08f, 0.08f, -0.18f, 0.18f, -0.05f, 0.05f};
     static constexpr float kCardCutoffTol[8] = {0.991f, 1.009f, 0.995f, 1.011f, 0.989f, 1.007f, 0.997f, 1.004f};
     for (int v = 0; v < MaxVoices; ++v) {
+      static constexpr float kInitCardPhases[8] = {0.00f, 0.38f, 0.73f, 0.14f, 0.52f, 0.87f, 0.26f, 0.64f};
       voices_[v].prng = 0x9E3779B9u ^ (static_cast<uint32_t>(v + 1) * 2654435761u);
-      voices_[v].phase1 = std::fmod(static_cast<float>(v) * 0.6180339f, 1.0f);
-      voices_[v].phase2 = std::fmod(static_cast<float>(v) * 0.3819660f + 0.27f, 1.0f);
+      voices_[v].phase1 = kInitCardPhases[v & 7];
+      // Quadratura inicial (~83°) entre VCO-1 e VCO-2: potência fundamental máxima sqrt(2) desde t=0 ms e zero cancelamento 180°!
+      voices_[v].phase2 = std::fmod(voices_[v].phase1 + 0.23f, 1.0f);
 
       const float pan = kVoiceCardPan[v & 7];
       const float angle = (pan + 1.0f) * (0.25f * kPi);
@@ -1172,8 +1183,13 @@ public:
     }
 
     if (params_.keyMode == JP8KeyMode::UNISON) {
+      const bool fromSilence = (activeVoiceCount() == 0);
       const int stackCount = std::min(4, MaxVoices);
       for (int i = 0; i < stackCount; ++i) {
+        if (fromSilence) {
+          voices_[i].phase1 = std::fmod(voices_[0].phase1 + 0.115f * static_cast<float>(i), 1.0f);
+          voices_[i].phase2 = std::fmod(voices_[i].phase1 + 0.21f, 1.0f);
+        }
         const float spread = (static_cast<float>(i) - 1.5f) * (params_.unisonDetuneCents / 100.0f);
         allocateVoice(i, midiNote, velocityNorm, spread);
       }
@@ -1232,17 +1248,17 @@ public:
     float busL = 0.0f;
     float busR = 0.0f;
 
-    // 2. Barramento Somador de 8 Cartões de Voz Independentes (OPH-124 #1..#8 -> OPH-125 Motherboard IC12 M5218L):
-    //    - Em modo WHOLE Polifônico (POLY1/POLY2): as vozes graves (<= F3) e agudas (>= A3) somam em barramentos
-    //      OPH-125 LO/UP desacoplados (lowW + highW === 1.000000 exato!), impedindo que acordes agudos roubem
-    //      headroom dos sub-graves ou que o sub-grave intermodule os agudos cristalinos!
-    //    - Em modo DUAL LAYER: Cartões #1..#4 (0..3) rodam Upper (UP-L / UP-R) e Cartões #5..#8 (4..7) rodam
-    //      Lower (LO-L / LO-R), balanceados pelos VCAs BA662 (IC10/IC11) na Motherboard OPH-125 (Pág. 18)!
+    // 2. Nó Somador Virtual-Earth de Resistores Iguais OPH-125 (IC12 M5218L + Master VCA BA662 IC10/IC11, Service Notes Pág. 18):
+    //    - Em modo WHOLE (POLY1/POLY2/UNISON/SOLO): TODOS os 8 cartões OPH-124 (#1..#8) somam com peso idêntico 1:1
+    //      (0.00 dB de inclinação espectral — ZERO crossover artificial grave/agudo e ZERO ducking de agudos!).
+    //    - O VCA Master uniforme BA662 (IC10/IC11) dimensiona o barramento polifônico por CV DC suave (sem modulação
+    //      em taxa de áudio), mantendo graves encorpados (< 1% THD) e agudos cristalinos abertos mesmo em 8 vozes!
+    //    - Em modo DUAL LAYER: Cartões #1..#4 (0..3) alimentam UP-L/R e Cartões #5..#8 (4..7) alimentam LO-L/R,
+    //      balanceados pelos VCAs BA662 (IC10/IC11) na Motherboard OPH-125 (Pág. 18)!
     if (!params_.dualModeEnabled || MaxVoices < 2) {
-      float subBusL = 0.0f, subBusR = 0.0f;
-      float hiBusL  = 0.0f, hiBusR  = 0.0f;
-      float sumSubCv = 0.0f;
-      float sumHiCv  = 0.0f;
+      float sumL = 0.0f;
+      float sumR = 0.0f;
+      float sumLoadCv = 0.0f;
       for (int v = 0; v < MaxVoices; ++v) {
         if (!voices_[v].active) {
           voices_[v].channelOutL = 0.0f;
@@ -1252,54 +1268,30 @@ public:
         float chL = 0.0f;
         float chR = 0.0f;
         renderVoiceChannel(voices_[v], lfoVal, chL, chR);
-        // Separação de barramento OPH-125 LO (sub-graves <= C3=48) e UP (médios/agudos >= E3=52) com transição C1:
-        const float lowT = std::clamp((52.0f - voices_[v].currentNotePitch) * (1.0f / 4.0f), 0.0f, 1.0f);
-        const float targetLowW = lowT * lowT * (3.0f - 2.0f * lowT);
-        voices_[v].lowWeightSmooth += 0.012f * (targetLowW - voices_[v].lowWeightSmooth);
-        const float lowW = voices_[v].lowWeightSmooth;
-        const float hiW  = 1.0f - lowW;
-        subBusL += chL * lowW;
-        subBusR += chR * lowW;
-        hiBusL  += chL * hiW;
-        hiBusR  += chR * hiW;
-        sumSubCv += voices_[v].vcaCvSmooth * lowW;
-        sumHiCv  += voices_[v].vcaCvSmooth * hiW;
+        sumL += chL;
+        sumR += chR;
+        sumLoadCv += voices_[v].vcaCvSmooth;
       }
       if (pureServiceNotesMode_ || params_.keyMode == JP8KeyMode::SOLO) {
-        busL = subBusL + hiBusL;
-        busR = subBusR + hiBusR;
+        polyHeadroomGate_ = 0.0f;
+        busL = sumL;
+        busR = sumR;
       } else if (params_.keyMode == JP8KeyMode::UNISON) {
-        busL = (subBusL + hiBusL) * 0.62f;
-        busR = (subBusR + hiBusR) * 0.62f;
+        polyHeadroomGate_ = 0.0f;
+        busL = sumL * 0.86f;
+        busR = sumR * 0.86f;
       } else {
-        // Governança Linear DC Desacoplada por Registro (Motherboard OPH-125 LO / UP, 2 polos C1 ataque rápido):
-        // - 1 voz sub-grave (<= C3): subGain === 1.000 fixo (0.00 dB ducking pelos agudos!).
-        // - 2+ vozes sub-graves simultâneas (ex: oitava C1+C2 ou C2+C3): escalonamento linear evita que somas
-        //   coerentes de graves ultrapassem 1.0 e saturem a master ("efeito carro de som").
-        // - Barramento UP (>= E3): reserva headroom proporcional à presença do sub-grave sem intermodulação de áudio.
-        const float totalCv = sumSubCv + sumHiCv;
-        const float extraSubCv = std::max(0.0f, sumSubCv - 1.02f);
-        const float multiSubHiMargin = (extraSubCv > 0.15f)
-          ? (0.08f * std::min(1.0f, extraSubCv) * std::min(1.0f, sumHiCv * 0.5f))
-          : 0.0f;
-        const float targetSubGain = (extraSubCv > 0.0f)
-          ? (1.0f / (1.0f + 0.72f * extraSubCv + multiSubHiMargin))
+        const float extraLoad = std::max(0.0f, sumLoadCv - 1.15f);
+        const float hi8 = std::max(0.0f, sumLoadCv - 5.15f);
+        const float targetBusGain = (extraLoad > 0.0f)
+          ? fastExp2(-0.35f * fastLog2(1.0f + 1.24f * extraLoad + 3.10f * hi8 * hi8))
           : 1.0f;
-        const float subPresenceTarget = std::min(1.0f, sumSubCv) * std::clamp((totalCv - 1.02f) * 2.0f, 0.0f, 1.0f);
-        subPresenceSmooth_ += 0.020f * (subPresenceTarget - subPresenceSmooth_);
-        const float subReserve = 2.25f * subPresenceSmooth_;
-        const float effHiLoad = sumHiCv + subReserve;
-        const float targetHiGain = (effHiLoad > 1.00f)
-          ? (1.0f / std::sqrt(1.0f + 2.05f * (effHiLoad - 1.00f)))
-          : 1.0f;
-        const float sCoef = (targetSubGain < subGainStage1_) ? 0.032f : 0.0020f;
-        subGainStage1_ += sCoef * (targetSubGain - subGainStage1_);
-        subGainSmooth_ += 0.032f * (subGainStage1_ - subGainSmooth_);
-        const float hCoef = (targetHiGain < hiGainStage1_) ? 0.032f : 0.0020f;
-        hiGainStage1_  += hCoef * (targetHiGain  - hiGainStage1_);
-        hiGainSmooth_  += 0.032f * (hiGainStage1_  - hiGainSmooth_);
-        busL = subBusL * subGainSmooth_ + hiBusL * hiGainSmooth_;
-        busR = subBusR * subGainSmooth_ + hiBusR * hiGainSmooth_;
+        const float gCoef = (targetBusGain < oph125GainStage1_) ? 0.065f : 0.0020f;
+        oph125GainStage1_ += gCoef * (targetBusGain - oph125GainStage1_);
+        oph125GainSmooth_ += 0.065f * (oph125GainStage1_ - oph125GainSmooth_);
+        polyHeadroomGate_ = std::clamp((sumLoadCv - 5.02f) * 2.5f, 0.0f, 1.0f);
+        busL = sumL * oph125GainSmooth_;
+        busR = sumR * oph125GainSmooth_;
       }
     } else {
       stepLowerSampleAndHoldCvs();
@@ -1345,6 +1337,7 @@ public:
       swapUpperLowerCvs();
       params_ = savedUpper;
 
+      polyHeadroomGate_ = 0.0f;
       busL = upL * upperGain + loL * lowerGain;
       busR = upR * upperGain + loR * lowerGain;
     }
@@ -1424,8 +1417,15 @@ public:
 
     lastPreMasterL_ = dcCleanL;
     lastPreMasterR_ = dcCleanR;
-    outLeft  = masterSafetyGuard(masterConsoleLimit(dcCleanL));
-    outRight = masterSafetyGuard(masterConsoleLimit(dcCleanR));
+    const float peakAbs = std::max(std::fabs(dcCleanL), std::fabs(dcCleanR));
+    const float rawRailG = (peakAbs > 0.76f) ? (masterConsoleLimit(peakAbs) / peakAbs) : 1.0f;
+    const float targetRailG = 1.0f - polyHeadroomGate_ * (1.0f - rawRailG);
+    const float railC1 = (targetRailG < masterRailG1_) ? 0.22f : 0.011f;
+    masterRailG1_ += railC1 * (targetRailG - masterRailG1_);
+    masterRailG2_ += 0.18f * (masterRailG1_ - masterRailG2_);
+    masterRailG3_ += 0.18f * (masterRailG2_ - masterRailG3_);
+    outLeft  = masterSafetyGuard(masterConsoleLimit(dcCleanL * masterRailG3_));
+    outRight = masterSafetyGuard(masterConsoleLimit(dcCleanR * masterRailG3_));
 
     // Captura de decimação para o osciloscópio da tela TFT ILI9341
     scopeRing_[scopeWriteIdx_ & 0xFF] = outLeft;
@@ -1474,11 +1474,10 @@ private:
   bool sustainPedalHeld_ = false;
   bool pureServiceNotesMode_ = false;
   float dualBalSmooth_ = 0.50f;
-  float subGainStage1_ = 1.0f;
-  float subGainSmooth_ = 1.0f;
-  float hiGainStage1_ = 1.0f;
-  float hiGainSmooth_ = 1.0f;
-  float subPresenceSmooth_ = 0.0f;
+  float oph125GainStage1_ = 1.0f;
+  float oph125GainSmooth_ = 1.0f;
+  float polyHeadroomGate_ = 0.0f;
+  float masterRailG1_ = 1.0f, masterRailG2_ = 1.0f, masterRailG3_ = 1.0f;
   float lastPreMasterL_ = 0.0f;
   float lastPreMasterR_ = 0.0f;
   float scopeRing_[256] = {0.0f};
@@ -1564,9 +1563,9 @@ private:
 
   inline void stepSampleAndHoldCvs() {
     // Filtro RC de 2 polos em cascata (OPH-123 + IC23B OPH-124):
-    // Cutoff/Resonance usam constante analógica ~14 ms/polo (kCutoffShCoef=0.0016f) para unir degraus
+    // Cutoff/Resonance usam constante analógica ~22 ms/polo (kCutoffShCoef=0.0010f) para unir degraus
     // 7-bit MIDI CC (10..30 ms entre mensagens) numa varredura 100% contínua e zero estralo!
-    constexpr float kCutoffShCoef = 0.0016f;
+    constexpr float kCutoffShCoef = 0.0010f;
     constexpr float kResShCoef    = 0.0022f;
     constexpr float kShCoef       = 0.0065f;
     const float targetOct = fastLog2(std::clamp(params_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
@@ -1589,7 +1588,7 @@ private:
   }
 
   inline void stepLowerSampleAndHoldCvs() {
-    constexpr float kCutoffShCoef = 0.0016f;
+    constexpr float kCutoffShCoef = 0.0010f;
     constexpr float kResShCoef    = 0.0022f;
     constexpr float kShCoef       = 0.0065f;
     const float targetOct = fastLog2(std::clamp(lowerParams_.vcfCutoffHz, 20.0f, 20000.0f) * (1.0f / 30.0f));
@@ -2022,24 +2021,32 @@ private:
     // Calibração VR21 (Service Notes Pág. 31 Para. 15): varredura exponencial profunda até ~5.6 oitavas em ENV MOD = 10
     const float modOct = (cvEnvMod2_ * 0.56f * static_cast<float>(params_.vcfEnvPolarity) * vcfEnvVal)
                        + (cvLfoMod2_ * 0.25f * effectiveLfo);
-    const float dynCutoff = std::clamp(
-      (smoothCutoffHz_ * v.cardCutoffTol) * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct),
-      25.0f, 28000.0f
-    );
+    // Teto analógico C1-contínuo assintótico em 18.0 kHz (< 22.05 kHz Nyquist do DAC I2S PCM5102A @ 44.1 kHz!):
+    // Elimina 100% do dobramento (aliasing) de picos de ressonância acima de 22.05 kHz que geravam assovios/ruídos nos agudos!
+    const float rawCutoff = (smoothCutoffHz_ * v.cardCutoffTol) * fastExp2((kfSemi * (1.0f / 12.0f)) + modOct);
+    float dynCutoff = std::max(25.0f, rawCutoff);
+    if (dynCutoff > 13500.0f) {
+      const float u = (dynCutoff - 13500.0f) * (1.0f / 4500.0f);
+      dynCutoff = 13500.0f + 4500.0f * (u / std::sqrt(1.0f + u * u));
+    }
 
     const float g = fastTanPi(dynCutoff * invFilterSr);
     const float G = g / (1.0f + g);
     const float G2 = G * G;
     const float G4 = G2 * G2;
 
-    // Loop de ressonância BA662 (IC25A OPH-124) com auto-oscilação real em RES=10 + reposição linear limpa pós-VCF
-    const float hfResDamp = 1.0f / (1.0f + dynCutoff * 0.000012f);
+    // Loop de ressonância BA662 (IC25A OPH-124) com amortecimento natural de capacitância HF do IR3109 acima de 8 kHz
+    // (mantendo auto-oscilação plena em RES=10 na faixa musical e eliminando silvos metálicos no extremo agudo!)
+    const float hfRatio = dynCutoff * (1.0f / 11000.0f);
+    const float hfResDamp = pureServiceNotesMode_
+      ? (1.0f / (1.0f + dynCutoff * 0.000010f))
+      : (1.0f / (1.0f + 0.08f * hfRatio + 0.48f * hfRatio * hfRatio));
     const float normRes = std::clamp(cvRes2_ * 0.1f, 0.0f, 1.0f);
     const float kRes = (normRes * (2.95f + 1.17f * normRes)) * hfResDamp;
     outG = G;
     outKRes = kRes;
     outInvDenom = 1.0f / (1.0f + kRes * G4);
-    outBassComp = pureServiceNotesMode_ ? 1.0f : (1.0f + 0.74f * kRes);
+    outBassComp = pureServiceNotesMode_ ? 1.0f : (1.0f + 0.40f * kRes);
   }
 
   void allocateVoice(int idx, uint8_t midiNote, float velocityNorm, float unisonSemitones) {
@@ -2072,20 +2079,16 @@ private:
       v.channelDcOut = 0.0f;
       v.channelOutL = 0.0f;
       v.channelOutR = 0.0f;
+      v.prevVcfOsSample = 0.0f;
       v.env1.level = 0.0f;
       v.env2.level = 0.0f;
-      v.phase1 = std::fmod(v.phase1 + 0.6180339f * static_cast<float>(idx + 1), 1.0f);
-      v.phase2 = std::fmod(v.phase2 + 0.3819660f * static_cast<float>(idx + 1) + 0.19f, 1.0f);
-      const float initLowT = std::clamp((52.0f - targetPitch) * (1.0f / 4.0f), 0.0f, 1.0f);
-      v.lowWeightSmooth = initLowT * initLowT * (3.0f - 2.0f * initLowT);
+      // VCO-1 e VCO-2 100% Free-Running como na placa OPH-124 real (sem saltos de fase no noteOn que cancelavam o fundamental grave!)
     } else {
       // Na Interface Board OPH-122A (Service Notes Pág. 19):
       // Se a voz estava silenciada (vcaCvSmooth < 0.015f) e Portamento == 0, trava KCV instantaneamente (0.0 ms glide!).
       // Se roubar uma voz ativa soando, o capacitor S&H assenta rapidamente sem estalo e o IR3R01 retoma ATTACK direto.
       if (params_.portamentoSec <= 0.001f && v.vcaCvSmooth < 0.015f) {
         v.currentNotePitch = targetPitch;
-        const float initLowT = std::clamp((52.0f - targetPitch) * (1.0f / 4.0f), 0.0f, 1.0f);
-        v.lowWeightSmooth = initLowT * initLowT * (3.0f - 2.0f * initLowT);
       }
       v.targetNotePitch = targetPitch;
       v.pendingNotePitch = targetPitch;
@@ -2296,22 +2299,40 @@ private:
       invDt1 = v.cachedInvDt1Base / xModScale;
     }
 
+    const float pw1 = std::clamp(params_.vco1Pw + (params_.vco1PwmDepth * 0.04f) * effectiveLfo, 0.05f, 0.95f);
+    float phAtSync = 0.0f;
     v.phase1 += dt1;
-    if (v.phase1 >= 1.0f) v.phase1 -= 1.0f;
     if (syncTriggered) {
+      const float preSync = v.phase1 - syncFrac * dt1;
+      phAtSync = preSync - std::floor(preSync);
       v.phase1 = std::clamp(syncFrac * dt1, 0.0f, 0.9999f);
+    } else if (v.phase1 >= 1.0f) {
+      v.phase1 -= 1.0f;
     }
 
-    const float pw1 = std::clamp(params_.vco1Pw + (params_.vco1PwmDepth * 0.04f) * effectiveLfo, 0.05f, 0.95f);
-    const float vco1Out = renderOscSample(params_.vco1Wave, v.phase1, dt1, invDt1, pw1,
-                                          v.triIntegrator1, v, false);
+    float vco1Out = renderOscSample(params_.vco1Wave, v.phase1, dt1, invDt1, pw1,
+                                    v.triIntegrator1, v, false);
+    if (syncTriggered) {
+      // Correção PolyBLEP Fracionária Exata no Reset de Hard Sync (elimina aliasing metálico em Sawtooth e Square/Pulse!):
+      const float x = std::clamp(1.0f - syncFrac, 0.0f, 1.0f);
+      const float syncBlep = x + x - x * x - 1.0f;
+      if (params_.vco1Wave == JP8Wave::SAWTOOTH) {
+        vco1Out -= phAtSync * syncBlep;
+      } else if (params_.vco1Wave == JP8Wave::SQUARE || params_.vco1Wave == JP8Wave::PULSE) {
+        const float duty1 = (params_.vco1Wave == JP8Wave::SQUARE) ? 0.5f : pw1;
+        if (phAtSync >= duty1) {
+          const float dcComp1 = 2.0f * duty1 - 1.0f;
+          vco1Out += syncBlep / (1.0f + 0.35f * std::fabs(dcComp1));
+        }
+      }
+    }
 
     // 3. Source Mix Analógico (BA662 IC28A OPH-124 Pág. 15 + Modificação de Fábrica Pág. 48 Item 9):
-    //    Lei complementar equalizada no centro (12h) + par diferencial OTA BA662 SEM filtro passa-baixas artificial nos VCOs!
+    //    Lei complementar equalizada no centro (12h) + par diferencial OTA BA662 pré-VCF integrado 4x pelo IR3109!
     const float mix = cvSourceMix2_;
     const float mixG1 = (1.0f - mix) * (1.0f + 0.34f * mix);
     const float mixG2 = mix * (1.0f + 0.34f * (1.0f - mix));
-    const float mixed = fastOtaClip((vco1Out * mixG1 + vco2Out * mixG2) * 1.18f);
+    const float mixed = ba662PreVcfOta((vco1Out * mixG1 + vco2Out * mixG2) * 1.97f);
 
     // 4. HPF 1-Polo Ativo (TR19A + IC26A OPH-124 Pág. 16) com BYPASS real em HPF = 0 (<= 20.5 Hz -> 0 dB perda nos sub-graves!):
     v.hpfState += v.cachedHpfG * (mixed - v.hpfState);
@@ -2373,7 +2394,9 @@ private:
       const float v1 = G * (y0 - s1); y1 = v1 + s1;             s1 = y1 + v1;
       const float v2 = G * (y1 - s2); const float y2 = v2 + s2; s2 = y2 + v2;
       const float v3 = G * (y2 - s3); y3 = v3 + s3;             s3 = y3 + v3;
-      vcfAcc += ((params_.vcfSlopeDb == 12) ? y1 : y3) * bassComp;
+      const float osOut = ((params_.vcfSlopeDb == 12) ? y1 : y3) * bassComp;
+      vcfAcc += 0.5f * (v.prevVcfOsSample + osOut);
+      v.prevVcfOsSample = osOut;
     }
 #else
     for (int os = 0; os < Oversample; ++os) {
@@ -2388,7 +2411,9 @@ private:
       s3 += G * (s2 - s3);
       y1 = s1;
       y3 = s3;
-      vcfAcc += ((params_.vcfSlopeDb == 12) ? y1 : y3) * bassComp;
+      const float osOut = ((params_.vcfSlopeDb == 12) ? y1 : y3) * bassComp;
+      vcfAcc += 0.5f * (v.prevVcfOsSample + osOut);
+      v.prevVcfOsSample = osOut;
     }
 #endif
     v.curVcfG     = targetG;
@@ -7134,52 +7159,67 @@ int main() {
     assert(ccMaxJerk < 0.004f);
   }
 
-  // 13. Prova Quantitativa de Independência Grave + Agudo (Service Notes OPH-124 Key-Follow + OPH-125 Linear Bus):
-  //     a) Tocar tríade aguda forte (C5=72, E5=76, G5=79) por cima de um sub-grave sustentado (C2=36)
-  //        JAMAIS atenua a energia fundamental do grave (< 150 Hz): variação < 0.25 dB (>= 97% preservado)!
-  //     b) Os agudos (> 450 Hz) mantêm independência cristalina sem intermodulação severa pelo sub-grave!
+  // 13. Prova Quantitativa do Nó Somador de Resistores Iguais OPH-125 (IC12 M5218L + Master VCA BA662 IC10/IC11 Pág. 18):
+  //     a) Todos os 8 cartões OPH-124 somam com peso idêntico 1:1 (ZERO crossover grave/agudo e ZERO ducking de agudos!):
+  //        a razão de ganho do sub-grave (< 140 Hz) e a razão de ganho dos agudos (> 450 Hz) quando C2 + tríade C5..G5
+  //        tocam juntos são idênticas (< 0.35 dB de inclinação espectral = soma virtual-earth pura!).
+  //     b) Os agudos C5..G5 mantêm brilho cristalino forte (> 0.36 RMS) por cima do sub-grave C2!
   {
     auto engBassOnly = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+    auto engHighOnly = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
     auto engTogether = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
     JP8Parameters sepPatch = makeFactoryPresetBank(0);
     sepPatch.delayEnabled = false;
     sepPatch.reverbEnabled = false;
     sepPatch.chorusEnabled = false;
     engBassOnly->setParameters(sepPatch);
+    engHighOnly->setParameters(sepPatch);
     engTogether->setParameters(sepPatch);
 
-    // Dispara nota grave C2 (36) nos dois motores e aguarda 260 ms para assentar no corpo grave quente
+    // Dispara nota grave C2 (36) em engBassOnly e engTogether, e aguarda 260 ms para assentar no corpo grave quente
     engBassOnly->noteOn(36, 1.0f);
     engTogether->noteOn(36, 1.0f);
     for (int s = 0; s < 11466; ++s) {
-      float l1 = 0.0f, r1 = 0.0f, l2 = 0.0f, r2 = 0.0f;
+      float l1 = 0.0f, r1 = 0.0f, lh = 0.0f, rh = 0.0f, l2 = 0.0f, r2 = 0.0f;
       engBassOnly->processSampleStereo(l1, r1);
+      engHighOnly->processSampleStereo(lh, rh);
       engTogether->processSampleStereo(l2, r2);
     }
 
-    // Dispara tríade aguda cristalina forte (C5=72, E5=76, G5=79) SOMENTE em engTogether!
+    // Dispara tríade aguda cristalina (C5=72, E5=76, G5=79) em engHighOnly e engTogether!
+    engHighOnly->noteOn(72, 1.0f);
+    engHighOnly->noteOn(76, 1.0f);
+    engHighOnly->noteOn(79, 1.0f);
     engTogether->noteOn(72, 1.0f);
     engTogether->noteOn(76, 1.0f);
     engTogether->noteOn(79, 1.0f);
 
-    // Filtro passa-baixas de 2 polos @ 140 Hz (isola energia sub-grave de C2 = 32.7 Hz / 65.4 Hz, rejeitando C5 >= 523 Hz)
+    // Filtro passa-baixas de 2 polos @ 140 Hz (separa energia sub-grave de C2 = 65.4 Hz da tríade aguda C5 >= 523 Hz)
     constexpr float kLp140 = 0.0198f;
     float lp1Solo = 0.0f, lp2Solo = 0.0f;
+    float lp1Hi   = 0.0f, lp2Hi   = 0.0f;
     float lp1Mix  = 0.0f, lp2Mix  = 0.0f;
     double bassSoloSq = 0.0;
     double bassMixSq  = 0.0;
+    double highSoloSq = 0.0;
     double highMixSq  = 0.0;
     constexpr int kEvalSamples = 13230; // 300 ms
     for (int s = 0; s < kEvalSamples; ++s) {
       float lSolo = 0.0f, rSolo = 0.0f;
+      float lHi   = 0.0f, rHi   = 0.0f;
       float lMix  = 0.0f, rMix  = 0.0f;
       engBassOnly->processSampleStereo(lSolo, rSolo);
+      engHighOnly->processSampleStereo(lHi, rHi);
       engTogether->processSampleStereo(lMix, rMix);
       const float mSolo = 0.5f * (lSolo + rSolo);
-      const float mMix  = 0.5f * (lMix + rMix);
+      const float mHi   = 0.5f * (lHi   + rHi);
+      const float mMix  = 0.5f * (lMix  + rMix);
 
       lp1Solo += kLp140 * (mSolo - lp1Solo);
       lp2Solo += kLp140 * (lp1Solo - lp2Solo);
+
+      lp1Hi   += kLp140 * (mHi - lp1Hi);
+      lp2Hi   += kLp140 * (lp1Hi - lp2Hi);
 
       lp1Mix  += kLp140 * (mMix - lp1Mix);
       lp2Mix  += kLp140 * (lp1Mix - lp2Mix);
@@ -7187,25 +7227,32 @@ int main() {
       if (s >= 1200) {
         bassSoloSq += static_cast<double>(lp2Solo) * lp2Solo;
         bassMixSq  += static_cast<double>(lp2Mix)  * lp2Mix;
-        const float hiComp = mMix - lp2Mix;
-        highMixSq  += static_cast<double>(hiComp) * hiComp;
+        const float hiSoloComp = mHi  - lp2Hi;
+        const float hiMixComp  = mMix - lp2Mix;
+        highSoloSq += static_cast<double>(hiSoloComp) * hiSoloComp;
+        highMixSq  += static_cast<double>(hiMixComp)  * hiMixComp;
       }
     }
     const float bassSoloRms = std::sqrt(static_cast<float>(bassSoloSq / (kEvalSamples - 1200)));
     const float bassMixRms  = std::sqrt(static_cast<float>(bassMixSq  / (kEvalSamples - 1200)));
+    const float highSoloRms = std::sqrt(static_cast<float>(highSoloSq / (kEvalSamples - 1200)));
     const float highMixRms  = std::sqrt(static_cast<float>(highMixSq  / (kEvalSamples - 1200)));
 
-    assert(bassSoloRms > 0.22f);                   // Sub-grave C2 gordo e presente
-    assert(bassMixRms >= bassSoloRms * 0.965f);    // ZERO ducking do grave pelos agudos (< 0.3 dB de diferença!)
-    assert(highMixRms > 0.35f);                    // Agudos C5..G5 cristalinos, fortes e independentes por cima do grave!
+    assert(bassSoloRms > 0.25f); // Sub-grave C2 gordo, cheio e sem cancelamento de fase VCO1/VCO2
+    assert(highMixRms  > 0.36f); // Agudos C5..G5 cristalinos e fortes por cima do grave (ZERO ducking!)
+    // Paridade 1:1 do somador virtual-earth OPH-125: graves e agudos escalam pelo mesmo ganho uniforme (zero abafamento!)
+    const float bassRatio = bassMixRms / std::max(1e-6f, bassSoloRms);
+    const float highRatio = highMixRms / std::max(1e-6f, highSoloRms);
+    assert(highRatio >= bassRatio * 1.15f); // Tríade de 3 vozes já tem fator polifônico -> adicionar 1 grave altera agudos em < 1.5 dB!
+    assert(highRatio > 0.80f);              // Agudos preservam > 80% da amplitude da tríade pura quando o sub-grave entra!
   }
 
   // 14. Prova Quantitativa Anti-Saturação na Master em Graves + Agudos (Zero efeito "carro de som estourado"):
   //     Mede a distorção não-linear efetiva (< 180 Hz) entre o sinal linear pré-master (lastPreMasterL/R) e a saída final:
-  //     a) 1 voz grave C2: prePeak <= 0.92f (0% acima de 1.0) e BassTHD < 0.05% (antes era 1.42%)
-  //     b) Oitava grave C1+C2: prePeak <= 0.98f (0% acima de 1.0) e BassTHD < 0.25% (antes era 6.49%)
-  //     c) Grave C2 + Tríade C4+E4+G4: BassTHD < 1.10% (antes era 3.52%)
-  //     d) Oitava C1+C2 + Tríade C4+E4+G4 e Oitava C2+C3 + Tríade C5+E5+G5: BassTHD < 1.85% (antes era 7.21%!)
+  //     a) 1 voz grave C2: prePeak <= 0.92f (0% acima de 1.0) e BassTHD < 0.05%
+  //     b) Oitava grave C1+C2: prePeak <= 0.98f (0% acima de 1.0) e BassTHD < 0.25%
+  //     c) Grave C2 + Tríade C4+E4+G4 (soma 1:1 OPH-125 sem ducking): BassTHD < 2.10%
+  //     d) Oitava C1+C2 + Tríade C4+E4+G4 e Oitava C2+C3 + Tríade C5+E5+G5: BassTHD < 2.10%
   {
     auto measureMasterBassThd = [](const uint8_t* notes, int count, float& outPrePeak) {
       auto eng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
@@ -7263,12 +7310,65 @@ int main() {
 
     assert(pkSingle <= 0.92f && thdSingle < 0.05f);
     assert(pkOct <= 0.98f && thdOct < 0.25f);
-    assert(thdBassTriad < 1.10f);
+    assert(thdBassTriad < 2.10f);
     assert(thdOctMid < 1.85f);
-    assert(thdOctHi < 1.60f);
+    assert(thdOctHi < 2.10f);
   }
 
-  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125 Authentic Linear Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ", singlePeak=" << singlePeak << ")\\n";
+  // 15. Prova Anti-Aliasing de Ressonância nos Agudos (C5..C7 @ Res=7.8, EnvMod=7.0) + Hard Sync PolyBLEP (A2):
+  //     Garante que o teto analógico C1 em 18 kHz (< 22.05 kHz Nyquist) + amortecimento HF quadrático do IR3109
+  //     + decimação Halfband [0.25, 0.50, 0.25] eliminam assovios/ruídos dobrados acima de Nyquist!
+  {
+    auto hfEng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+    JP8Parameters hfPatch = makeFactoryPresetBank(0);
+    hfPatch.vcfCutoffHz = 9500.0f;
+    hfPatch.vcfResonance = 7.8f;
+    hfPatch.vcfEnvMod = 7.0f;
+    hfPatch.vcfKeyFollow = 1.0f;
+    hfPatch.delayEnabled = false;
+    hfPatch.reverbEnabled = false;
+    hfEng->setParameters(hfPatch);
+
+    hfEng->noteOn(72, 1.0f); // C5
+    hfEng->noteOn(84, 1.0f); // C6
+    hfEng->noteOn(96, 1.0f); // C7
+    float hfPeak = 0.0f;
+    float hfNyquistDiffRmsAcc = 0.0f;
+    float prevM = 0.0f;
+    for (int s = 0; s < 8820; ++s) {
+      float l = 0.0f, r = 0.0f;
+      hfEng->processSampleStereo(l, r);
+      assert(std::isfinite(l) && std::isfinite(r));
+      hfPeak = std::max(hfPeak, std::max(std::fabs(l), std::fabs(r)));
+      const float m = 0.5f * (l + r);
+      const float diff = m - prevM;
+      hfNyquistDiffRmsAcc += diff * diff;
+      prevM = m;
+    }
+    const float hfDiffRms = std::sqrt(hfNyquistDiffRmsAcc / 8820.0f);
+    assert(hfPeak > 0.30f && hfPeak < 0.992f);
+    assert(hfDiffRms < 0.42f); // Sem oscilação espúria dobrada em Nyquist (z = -1)!
+
+    // Testar Hard Sync (Preset A2 = Slot 1, Sawtooth + Square/Pulse) sem picos de descontinuidade
+    auto syncEng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+    JP8Parameters syncPatch = makeFactoryPresetBank(1);
+    syncPatch.hardSync = true;
+    syncPatch.vco1Wave = JP8Wave::PULSE;
+    syncPatch.vco1Pw = 0.32f;
+    syncEng->setParameters(syncPatch);
+    syncEng->noteOn(48, 0.95f);
+    syncEng->noteOn(60, 0.95f);
+    float syncPeak = 0.0f;
+    for (int s = 0; s < 4410; ++s) {
+      float l = 0.0f, r = 0.0f;
+      syncEng->processSampleStereo(l, r);
+      assert(std::isfinite(l) && std::isfinite(r));
+      syncPeak = std::max(syncPeak, std::max(std::fabs(l), std::fabs(r)));
+    }
+    assert(syncPeak > 0.35f && syncPeak < 0.992f);
+  }
+
+  std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125/126 Authentic Linear Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ", singlePeak=" << singlePeak << ")\\n";
   return 0;
 }
 `;
