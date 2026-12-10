@@ -238,6 +238,7 @@ build_flags =
   -D JP8_OVERSAMPLE=${oversampling}
   -D JP8_USE_ZDF=${useZdfFilter ? 1 : 0}
   -D JP8_STEREO_PAN=${enableStereoSplit ? 1 : 0}
+  -D JP8_ENABLE_MCP23017_PANEL=1
   -D JP8_ENABLE_STAGE2_PANEL=0
 lib_deps =
   fortyseveneffects/MIDI Library@^5.0.2
@@ -5043,6 +5044,10 @@ static volatile bool telemetryDirty = false;
 static elapsedMillis telemetryTimer;
 static bool autoTestNoteGate = false;
 static float autoSweepPhase = 0.0f;
+static uint8_t lastPortA = 0x3F;
+static uint8_t lastPortB = 0xFF;
+static int8_t enc1Accum = 0;
+static int8_t enc2Accum = 0;
 
 // --- Persistência de 64 Patches (A1..H8) no Slot MicroSD Nativo da Teensy 4.1 ---
 void getPatchFilePath(uint8_t slot, char* out, size_t len) {
@@ -6189,18 +6194,17 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.setCursor(8, 206);
   tft.printf("%-11.11s", valStr);
 
-  tft.setTextColor(trsMidiPacketCount > 0 ? COL_JP8_EMERALD : (trsHeartbeatCount > 0 ? COL_JP8_CYAN : COL_TEXT_MUTED), COL_PANEL_SLATE);
+  tft.setTextColor(panelI2c.isPresent() ? COL_JP8_EMERALD : (trsMidiPacketCount > 0 ? COL_JP8_CYAN : COL_JP8_AMBER), COL_PANEL_SLATE);
   tft.setTextSize(1);
   tft.setCursor(8, 226);
-  if (trsMidiPacketCount > 0) {
-    tft.printf("RX1 OK! CH:%u PKT:%lu",
-               static_cast<unsigned>(lastMidiChannel),
-               static_cast<unsigned long>(trsMidiPacketCount % 10000));
-  } else if (trsHeartbeatCount > 0) {
-    tft.printf("RX1 31250 OK (%lu HB)",
-               static_cast<unsigned long>(trsHeartbeatCount % 1000));
+  if (panelI2c.isPresent()) {
+    tft.printf("RX1:%lu | MCP:%02X B:%02X",
+               static_cast<unsigned long>(trsMidiPacketCount % 10000),
+               static_cast<unsigned>(panelI2c.activeAddress()),
+               static_cast<unsigned>(lastPortB));
   } else {
-    tft.print("RX1 PIN0: WAIT 31250");
+    tft.printf("RX1:%lu | MCP:OFF P18/19",
+               static_cast<unsigned long>(trsMidiPacketCount % 10000));
   }
 
   // Card Direito: RACK VISUAL AO VIVO DOS 8 SLIDERS CONTÍNUOS (K1..K8) DA PÁGINA ATIVA
@@ -6240,14 +6244,17 @@ void drawJupiterDashboard(bool forceFull = false) {
 }
 
 // --- Leitura de Hardware dos 8 Faders (CD74HC4067) e Painel I2C (MCP23017) ---
-static uint8_t lastPortA = 0x3F;
-static uint8_t lastPortB = 0xFF;
-static int8_t enc1Accum = 0;
-static int8_t enc2Accum = 0;
-
 void pollModularI2cPanel() {
   uint8_t portA = 0x3F, portB = 0xFF;
-  if (!panelI2c.readPorts(portA, portB)) return;
+  if (!panelI2c.readPorts(portA, portB)) {
+    // Se houver falha transitória no barramento I2C (mau contato em fio), tenta reinicializar
+    panelI2c.begin();
+    return;
+  }
+
+  if (portB != lastPortB) {
+    uiDirty = true; // Atualiza o monitor hexadecimal ao vivo (MCP:20 B:xx) no card inferior esquerdo
+  }
 
   enc1Accum += jp8::decodeQuadratureStep(lastPortA & 0x03u, portA & 0x03u);
   if (enc1Accum >= 4 || enc1Accum <= -4) {

@@ -14,7 +14,9 @@ Firmware C++17 completo, compilável no GitHub Actions e projetado para prototip
 | **Banco de 8 Faders** | **8× Faders `B10K` (45/60mm) + 1× `CD74HC4067` (16-ch)** | `SIG = Pino 14 (A0)`, `S0..S3 = Pinos 2, 3, 4, 5` (+ `3.3V` e `GND`). Modo **Catch / Pickup** + **8 canais livres (`C8..C15`)** para futuras expansões! |
 
 ## 2. Operação do Painel Frontal (Zero Menu-Diving)
-- **6 Botões de Seção (`GPB0..GPB5`)**: `[VCO]`, `[VCF]`, `[ENV]`, `[MOD]`, `[PATCH]`, `[SYS]`. Um 2º toque alterna Sub-página `A/B` (ou `ENV-1 ↔ ENV-2`).
+- **Botão 1 (`GPB0` · Pino 1 do `MCP23017`) = `[PAGE +]`**: Sobe / Avança ciclicamente para a próxima página da tela (`VCO → VCF → ENV → MOD → PATCH → SYS → FX → VCO`).
+- **Botão 2 (`GPB1` · Pino 2 do `MCP23017`) = `[PAGE -]`**: Desce / Volta ciclicamente para a página anterior da tela (`FX ← SYS ← PATCH ← MOD ← ENV ← VCF ← VCO`).
+- **Botões 3 a 6 (`GPB2..GPB5` · Pinos 3 a 6)**: Atalhos diretos `[ENV]`, `[MOD]`, `[PATCH]`, `[SYS]`.
 - **2 Botões Utilitários (`GPB6..GPB7`)**: `[COMPARE]` (compara timbre editado vs salvo no SD) e `[ENV 1/2]` (alterna os Faders 5–8 entre ENV-1 e ENV-2 com 1 toque).
 - **Encoder 1 (`PARAM / SLOT`)**: Seleciona o parâmetro (ou slot `A1..H8` no MicroSD); **Push** alterna Sub-página `A/B` ou carrega Patch (`LOAD`).
 - **Encoder 2 (`VALUE / FINE`)**: Ajusta o valor em tempo real; **Push** alterna **Coarse ↔ Fine** (`1 Hz / 0.5 cent / 1 ms`) ou salva no MicroSD (`SAVE`).

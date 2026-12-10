@@ -41,18 +41,18 @@ enum class JP8KeyMode : uint8_t {
 };
 
 struct JP8Parameters {
-  const char* patchName   = "A1: Imperial Jupiter Brass";
+  const char* patchName   = "A1: Imperial JP8 Brass";
 
-  // VCO-1 (Module Board OPH124, Pág. 15) — 16' Sub-Octave Foundation (-1) p/ graves profundos e marcantes
+  // VCO-1 (Module Board OPH124, Pág. 15)
   int8_t  vco1OctaveShift = -1;
   JP8Wave vco1Wave        = JP8Wave::SAWTOOTH;
-  float   crossModDepth   = 0.00f; // 0..10 (Zero FM por padrão p/ eliminar assovios inarmônicos!)
+  float   crossModDepth   = 0.00f; // 0..10 (3 oitavas @ 5.0, Pág. 33)
   float   vco1ModEnv      = 0.00f;   // 0..10
   float   vco1ModLfo      = 0.00f;   // 0..10
   float   vco1Pw          = 0.500f;       // 0.05..0.95
   float   vco1PwmDepth    = 0.00f; // 0..10
 
-  // VCO-2 (Module Board OPH124, Pág. 15) — 8' Concert Pitch (0) com detune analógico sutil (+3.8c, afinação firme nos acordes)
+  // VCO-2 (Module Board OPH124, Pág. 15)
   int8_t  vco2OctaveShift = 0;
   bool    vco2LowFreq     = false;
   float   vco2FineCents   = 3.80f;     // -50..+50 cents
@@ -60,36 +60,32 @@ struct JP8Parameters {
   bool    hardSync        = false;
   float   vco2Pw          = 0.500f;
 
-  // Source Mix (BA662 IC28A Pág. 15 & Mod Pág. 48 Item 9) & HPF (TR19A + IC26A)
-  // 0.52 = equilíbrio autêntico entre fundação 16' encorpada (VCO-1) e definição cristalina 8' (VCO-2)
-  float   sourceMix       = 0.520f;
-  float   hpfCutoffHz     = 20.0f;  // 20 Hz (Bypass Flat): preserva 100% do sub-grave fundamental!
+  // Source Mix (BA662 IC28A) & HPF (TR19A + IC26A)
+  float   sourceMix       = 0.520f; // 0.0 (VCO1) .. 1.0 (VCO2)
+  float   hpfCutoffHz     = 20.0f;
 
-  // VCF Roland IR3109 (IC27A Quad OTA + BA662 IC25A, Pág. 16 & Calibração VR16/VR21 Pág. 31)
-  // Cutoff base 1150 Hz + Key-Follow 82% (1V/Oct) + ENV-1 5.20:
-  // -> Notas graves (C1..C2) recebem impacto profundo de modulação no ataque e assentam num sub-grave quente e limpo (< 800 Hz, zero embolo nos médios!)
-  // -> Notas agudas (C5..C6) abrem seu próprio cartão IR3109 até 5..18 kHz, flutuando cristalinas e independentes por cima dos graves!
+  // VCF Roland IR3109 (IC27A Quad OTA + BA662 IC25A, Pág. 16)
   float   vcfCutoffHz     = 1150.0f;
-  float   vcfResonance    = 1.85f;   // 0..10 (Ressonância analógica quente do BA662 IC25A)
-  uint8_t vcfSlopeDb      = 24;      // 12 ou 24 dB/oct
-  float   vcfEnvMod       = 5.20f;   // 0..10 (Sweep exponencial VR21 Pág. 31 com impacto marcante no sub)
-  int8_t  vcfEnvPolarity  = 1;       // +1 ou -1
+  float   vcfResonance    = 1.85f; // 0..10
+  uint8_t vcfSlopeDb      = 24;                 // 12 ou 24 dB/oct
+  float   vcfEnvMod       = 5.20f;    // 0..10
+  int8_t  vcfEnvPolarity  = 1;           // +1 ou -1
   bool    vcfEnvFromEnv2  = false;
   float   vcfLfoMod       = 0.06f;
-  float   vcfKeyFollow    = 0.820f;  // 0..1.2 (Calibração VR16 Pág. 31: separa espectro de graves e agudos por voz!)
+  float   vcfKeyFollow    = 0.820f; // 0..1.2
 
-  // VCA (BA662A Selecionado por Offset IC29A/IC30A — Pág. 16 & 32 TP-6 3V p-p)
+  // VCA (BA662A Selecionado por Offset IC29A/IC30A)
   float   vcaLevel        = 1.000f;
   float   vcaLfoMod       = 0.00f;
 
-  // ENV-1 (IR3R01 IC38A + 555 PWM Key-Follow IC50 — Ataque vivo e modulação encorpada no sub-grave)
+  // ENV-1 (IR3R01 IC38A)
   float   env1AttackSec   = 0.0160f;
   float   env1DecaySec    = 0.5200f;
   float   env1Sustain     = 0.380f;
   float   env1ReleaseSec  = 0.4000f;
   bool    env1KeyFollow   = true;
 
-  // ENV-2 (IR3R01 IC36A — Ataque firme, Sustain cheio e Release natural)
+  // ENV-2 (IR3R01 IC36A)
   float   env2AttackSec   = 0.0035f;
   float   env2DecaySec    = 0.6800f;
   float   env2Sustain     = 0.980f;
@@ -105,30 +101,30 @@ struct JP8Parameters {
   float      unisonDetuneCents = 4.5f;
   float      pitchBendRangeSemi = 2.0f; // Ajustável de 2 a 12 semitons
 
-  // Master Effect Plus (7ª Tela FX — DESLIGADOS por padrão: caminho 100% analógico seco OPH-124 -> OPH-125/126 como no Jupiter-8 real!)
+  // --- Master Effect Plus (7ª Tela FX: True-Stereo Delay + Lexicon/Dattorro Modulated Stereo Reverb na Master) ---
   // Modos 100% Estéreo: 0 = STEREO, 1 = STUDIO, 2 = HALL
-  bool       chorusEnabled     = false;   // Switch R3 (Pad 6 / CC 49 na Tela FX — OFF por padrão: zero batimento/desafinação artificial)
-  bool       delayEnabled      = false;   // Switch R1 (Pad 8 / CC 51 na Tela FX)
-  uint8_t    delayMode         = 1;       // Switch R5 (Pad 15 / CC 42 na Tela FX: 0=STEREO, 1=STUDIO, 2=HALL)
+  bool       chorusEnabled     = false;   // Switch R3 (Pad 6 / CC 49): Roland Dimension Dual-BBD Chorus ON/OFF (OFF por padrão como no JP-8 real!)
+  bool       delayEnabled      = false;   // Switch R1 (Pad 8 / CC 51): Master True-Stereo Delay ON/OFF
+  uint8_t    delayMode         = 1;       // Switch R5 (Pad 15 / CC 42): 0=STEREO, 1=STUDIO, 2=HALL
   bool       delayPingPong     = true;    // Mantido para compatibilidade binária (mapeado junto aos modos estéreo)
-  float      delayTimeSec      = 0.360f;  // Knob K1 (CC 21 na Tela FX: 40 ms .. 720 ms)
-  float      delayFeedback     = 0.420f;  // Knob K2 (CC 22 na Tela FX: 0% .. 88%)
-  float      delayToneHz       = 4800.0f; // Knob K3 (CC 23 na Tela FX: 800 Hz .. 12 kHz)
-  float      delayMix          = 0.340f;  // Knob K4 (CC 24 na Tela FX: 0% .. 100%)
+  float      delayTimeSec      = 0.360f;  // Knob K1 (CC 21): Delay Time (0.040 s a 0.720 s = 40 ms a 720 ms)
+  float      delayFeedback     = 0.420f;  // Knob K2 (CC 22): Delay Feedback (0.00 a 0.88)
+  float      delayToneHz       = 4800.0f; // Knob K3 (CC 23): Delay High-Cut Tone (800 Hz a 12000 Hz — BBD/Tape Warmth)
+  float      delayMix          = 0.340f;  // Knob K4 (CC 24): Delay Wet Level (0.00 a 1.00)
 
-  bool       reverbEnabled     = false;   // Switch R2 (Pad 7 / CC 50 na Tela FX)
-  uint8_t    reverbMode        = 2;       // Switch R4 (Pad 16 / CC 43 na Tela FX: 0=STEREO, 1=STUDIO, 2=HALL)
-  float      reverbSize        = 0.780f;  // Knob K5 (CC 25 na Tela FX: 10% .. 100%)
-  float      reverbDecay       = 0.720f;  // Knob K6 (CC 26 na Tela FX: 10% .. 95%)
-  float      reverbToneHz      = 5800.0f; // Knob K7 (CC 27 na Tela FX: 1 kHz .. 14 kHz)
-  float      reverbMix         = 0.380f;  // Knob K8 (CC 28 na Tela FX: 0% .. 100%)
+  bool       reverbEnabled     = false;   // Switch R2 (Pad 7 / CC 50): Lexicon/Dattorro True-Stereo Reverb ON/OFF
+  uint8_t    reverbMode        = 2;       // Switch R4 (Pad 16 / CC 43): 0=STEREO, 1=STUDIO, 2=HALL
+  float      reverbSize        = 0.780f;  // Knob K5 (CC 25): Reverb Room Size (0.10 a 1.00)
+  float      reverbDecay       = 0.720f;  // Knob K6 (CC 26): Reverb Decay Time (0.10 a 0.95)
+  float      reverbToneHz      = 5800.0f; // Knob K7 (CC 27): Reverb Damping Tone (1000 Hz a 14000 Hz)
+  float      reverbMix         = 0.380f;  // Knob K8 (CC 28): Reverb Wet Level (0.00 a 1.00)
 
-  // Roland Jupiter-8 Authentic Dual Layer Mode (KEY MODE: DUAL — Service Notes Pág. 12-13 & 18)
-  // Upper Layer = Cartões OPH-124 #1..#4 (Barramentos UP-L / UP-R)
-  // Lower Layer = Cartões OPH-124 #5..#8 (Barramentos LO-L / LO-R) + Balanço BA662 IC10/IC11 na Motherboard OPH-125
-  bool       dualModeEnabled   = false;   // Pad 5 (CC 48) ou Switch na Tela PATCH/MOD (WHOLE <-> DUAL)
-  uint8_t    dualLowerSlot     = 2;       // Slot A1..H8 (0..63) da camada Lower (Default: 2 = A3: Lush PWM Strings)
-  float      dualBalance       = 0.500f;  // Balanço Upper/Lower (0.0 = 100% Upper, 0.5 = 50/50, 1.0 = 100% Lower)
+  // --- Roland Jupiter-8 Authentic KEY MODE: DUAL (Service Notes Feb. 1982, Págs. 12–13 & 18) ---
+  // Divide as 8 placas OPH-124 em Upper (Vozes 0..3 -> UP-L/R) e Lower (Vozes 4..7 -> LO-L/R)
+  // e soma os barramentos através dos VCAs de Balanço Upper/Lower (BA662 IC10/IC11 na placa OPH-125)
+  bool       dualModeEnabled   = false;   // Switch R6 na tela PATCH (ou Pad 5 / CC 48): KEY MODE WHOLE (8V) vs DUAL (4V UP + 4V LO)
+  uint8_t    dualLowerSlot     = 2;       // Knob K7 (CC 27) na tela PATCH: Slot do Patch Lower (0..63 = A1..H8; Default A3: Lush PWM Strings)
+  float      dualBalance       = 0.500f;  // Knob K8 (CC 28) na tela PATCH: Balanço OPH-125 BA662 Upper/Lower (0.0=100% UP, 0.5=50/50, 1.0=100% LO)
 };
 
 inline JP8Parameters makeDefaultJP8Patch() {

@@ -1,7 +1,6 @@
 # ============================================================================
 # GitHub Actions CI/CD — Compilação Automática do Firmware JP-8 para Teensy 4.1
-# Detecta automaticamente se o repositório foi exportado completo da raiz
-# (firmware/jp8_teensy41) ou apenas a pasta do firmware na raiz.
+# Gera firmware.hex e firmware.elf na nuvem a cada push ou tag (sem IDE local)
 # ============================================================================
 name: Build Roland JP-8 Teensy 4.1 Firmware
 

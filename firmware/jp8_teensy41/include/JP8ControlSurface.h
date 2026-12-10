@@ -34,14 +34,17 @@ enum class JP8Page : uint8_t {
 };
 
 enum class PanelButton : uint8_t {
-  BTN_VCO        = 0, // GPB0
-  BTN_VCF        = 1, // GPB1
-  BTN_ENV        = 2, // GPB2
-  BTN_MOD        = 3, // GPB3
-  BTN_PATCH      = 4, // GPB4
-  BTN_SYS        = 5, // GPB5
-  BTN_COMPARE    = 6, // GPB6
-  BTN_ENV_TOGGLE = 7  // GPB7
+  BTN_PAGE_PLUS  = 0, // GPB0 (Pino 1 MCP23017) — Botão 1: PÁGINA + (Sobe / Avança página: VCO->VCF->ENV->MOD->PATCH->SYS->FX)
+  BTN_PAGE_MINUS = 1, // GPB1 (Pino 2 MCP23017) — Botão 2: PÁGINA - (Desce / Volta página: FX->SYS->PATCH->MOD->ENV->VCF->VCO)
+  BTN_ENV        = 2, // GPB2 (Pino 3 MCP23017) — Botão 3: Seção ENV / Alterna ENV-1 <-> ENV-2
+  BTN_MOD        = 3, // GPB3 (Pino 4 MCP23017) — Botão 4: Seção MOD (LFO / PWM / Unison)
+  BTN_PATCH      = 4, // GPB4 (Pino 5 MCP23017) — Botão 5: Seção PATCH (64 Bancos A1..H8)
+  BTN_SYS        = 5, // GPB5 (Pino 6 MCP23017) — Botão 6: Seção SYS / Compu-Tune
+  BTN_COMPARE    = 6, // GPB6 (Pino 7 MCP23017) — Botão 7: COMPARE (Timbre Editado vs Salvo)
+  BTN_ENV_TOGGLE = 7, // GPB7 (Pino 8 MCP23017) — Botão 8: Alterna Faders entre ENV-1 e ENV-2
+  // Aliases compatíveis:
+  BTN_VCO        = 0,
+  BTN_VCF        = 1
 };
 
 enum class SurfaceAction : uint8_t {
@@ -123,7 +126,7 @@ struct JP8PatchRecord {
   float   unisonDetuneCents = 10.0f;
   float   pitchBendRangeSemi = 2.0f;
 
-  // Master Effect Plus (True-Stereo Delay + Lexicon/Dattorro Reverb + Chorus — OFF por padrão)
+  // Master Effect Plus (True-Stereo Delay + Lexicon/Dattorro Reverb + Chorus)
   uint8_t chorusEnabled = 0;
   uint8_t delayEnabled = 0;
   uint8_t delayMode = 1; // 0=STEREO, 1=STUDIO, 2=HALL
@@ -366,6 +369,8 @@ public:
     invalidateAllFaders();
   }
 
+  static constexpr uint8_t kNumPages = 7; // VCO(0), VCF(1), ENV(2), MOD(3), PATCH(4), SYS(5), FX(6)
+
   const JP8Parameters& parameters() const { return activeParams_; }
   JP8Page activePage() const { return page_; }
   void selectPage(JP8Page p) {
@@ -373,6 +378,13 @@ public:
       page_ = p;
       selectedParam_ = 0;
     }
+  }
+  // Navegação cíclica de páginas (+1 = Sobe/Próxima página via Botão 1 GPB0; -1 = Desce/Página anterior via Botão 2 GPB1)
+  void stepPage(int8_t delta) {
+    const int cur = static_cast<int>(page_);
+    const int next = ((cur + static_cast<int>(delta)) % static_cast<int>(kNumPages) + static_cast<int>(kNumPages)) % static_cast<int>(kNumPages);
+    page_ = static_cast<JP8Page>(next);
+    selectedParam_ = 0;
   }
   void setSelectedParam(uint8_t idx) {
     const uint8_t count = paramCountForPage(page_);
@@ -1071,11 +1083,13 @@ public:
     return "PRM";
   }
 
-  // --- Botões de Seção (MCP23017 Port B: GPB0..GPB7) ---
+  // --- Botões do Painel Frontal (MCP23017 Port B: GPB0..GPB7 — Pinos 1 a 8 do CI) ---
+  // Botão 1 (GPB0 / Pino 1): PÁGINA + (Sobe / Avança página ciclicamente: VCO->VCF->ENV->MOD->PATCH->SYS->FX->VCO)
+  // Botão 2 (GPB1 / Pino 2): PÁGINA - (Desce / Volta página ciclicamente: FX<-SYS<-PATCH<-MOD<-ENV<-VCF<-VCO)
   SurfaceAction pressButton(PanelButton btn) {
     switch (btn) {
-      case PanelButton::BTN_VCO:   selectOrCyclePage(JP8Page::VCO, 4);   break;
-      case PanelButton::BTN_VCF:   selectOrCyclePage(JP8Page::VCF, 4);   break;
+      case PanelButton::BTN_PAGE_PLUS:  stepPage(1);  break;
+      case PanelButton::BTN_PAGE_MINUS: stepPage(-1); break;
       case PanelButton::BTN_ENV:
         if (page_ == JP8Page::ENV) {
           toggleActiveEnv();

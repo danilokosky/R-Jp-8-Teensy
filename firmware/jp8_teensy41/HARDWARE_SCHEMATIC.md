@@ -35,9 +35,9 @@ Este documento mantém **100% intactas as 17 ligações originais** da Teensy 4.
   - `GPA6 (Pino 27)` → Resistor `330 Ω` → LED 1 (`ENV-2 Ativo`) → `GND`
   - `GPA7 (Pino 28)` → Resistor `330 Ω` → LED 2 (`COMPARE / EDIT`) → `GND`
 - **Port B (`GPB0..GPB7` — Pinos 1 a 8 do DIP-28 — todos botões ligam o pino ao `GND`):**
-  - `GPB0 (Pino 1)` → Botão `[VCO]` · `GPB1 (Pino 2)` → Botão `[VCF]` · `GPB2 (Pino 3)` → Botão `[ENV]`
-  - `GPB3 (Pino 4)` → Botão `[MOD]` · `GPB4 (Pino 5)` → Botão `[PATCH]` · `GPB5 (Pino 6)` → Botão `[SYS/TUNE]`
-  - `GPB6 (Pino 7)` → Botão `[COMPARE]` · `GPB7 (Pino 8)` → Botão `[ENV 1/2]`
+  - `GPB0 (Pino 1)` → **Botão 1 `[PAGE +]`** (Sobe / Avança página) · `GPB1 (Pino 2)` → **Botão 2 `[PAGE -]`** (Desce / Volta página)
+  - `GPB2 (Pino 3)` → Botão 3 `[ENV]` · `GPB3 (Pino 4)` → Botão 4 `[MOD]` · `GPB4 (Pino 5)` → Botão 5 `[PATCH]` · `GPB5 (Pino 6)` → Botão 6 `[SYS/TUNE]`
+  - `GPB6 (Pino 7)` → Botão 7 `[COMPARE]` · `GPB7 (Pino 8)` → Botão 8 `[ENV 1/2]`
 
 ---
 

@@ -92,7 +92,7 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
       'pinMode(0, INPUT_PULLUP) must be called BEFORE trsMidi.begin() so LPUART6_RX (ALT2) mux is not overwritten to GPIO (ALT5)'
     );
     assert.ok(mainCpp.includes('IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B0_03'));
-    assert.ok(mainCpp.includes('RX1 OK! CH:%u PKT:%lu'));
+    assert.ok(mainCpp.includes('RX1:%lu | MCP:%02X B:%02X'));
     assert.ok(mainCpp.includes('Serial1.write(0xFE);'));
     assert.ok(mainCpp.includes('cancelAutoShowcaseIfActive()'));
     assert.ok(mainCpp.includes('telemetryDirty'));
@@ -117,6 +117,16 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
     assert.ok(mainCpp.includes('BTN1 [PAGE +] -> TELA %u/7 [%s]'));
     assert.ok(mainCpp.includes('BTN2 [PAGE -] -> TELA %u/7 [%s]'));
     assert.ok(mainCpp.includes('lastBtnDebounceMs'));
+
+    // Verify on-disk /firmware/jp8_teensy41/ directory used by GitHub Actions CI is 100% synced
+    const diskFiles = generateTeensy41ProjectFiles(JP8_FACTORY_PATCHES[0], 8, 2, true, true);
+    for (const df of diskFiles) {
+      if (!df.path.startsWith('.github/')) {
+        const diskPath = path.join(process.cwd(), 'firmware/jp8_teensy41', df.path);
+        const diskContent = fs.readFileSync(diskPath, 'utf8');
+        assert.equal(diskContent, df.content, `On-disk file ${diskPath} must stay in sync with generator`);
+      }
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
