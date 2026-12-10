@@ -670,43 +670,24 @@ public:
     present_ = false;
     return false;
 #else
-    pinMode(22, INPUT_PULLUP); // Pino 22 = INTA do MCP23017
-    pinMode(18, INPUT_PULLUP); // Pino 18 = SDA0
-    pinMode(19, INPUT_PULLUP); // Pino 19 = SCL0
-    delayMicroseconds(200);
+    initBusOnce();
 
-    Wire.begin();
-    // 100 kHz Standard Mode garante leitura ultra-estável em protoboard/placa perfurada
-    // mesmo com capacitância de fios longos ou pull-ups internos de 22 kOhms:
-    Wire.setClock(100000);
-#if defined(__IMXRT1062__)
-    // Reforça Pull-Up interno de 22kOhms + Open-Drain + Histerese nos pinos 18 (SDA0) e 19 (SCL0)
-    // do NXP i.MX RT1062 para que o barramento I2C funcione mesmo se um resistor 4.7k externo falhar:
-    const uint32_t i2cPadFlags =
-        IOMUXC_PAD_PKE | IOMUXC_PAD_PUE | IOMUXC_PAD_PUS(3) | IOMUXC_PAD_ODE | IOMUXC_PAD_HYS | IOMUXC_PAD_DSE(6);
-    IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_01 = i2cPadFlags; // Pino 18 (LPI2C1_SDA)
-    IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_00 = i2cPadFlags; // Pino 19 (LPI2C1_SCL)
-#endif
-
-    // Varre automaticamente 0x20..0x27 caso A0/A1/A2 (pinos 15,16,17) tenham outra combinação
-    present_ = false;
+    // Varre todos os endereços 0x20..0x27 (caso A0/A1/A2 nos pinos 15,16,17 estejam flutuando,
+    // configura pull-ups de 100k em qualquer endereço 0x20..0x27 que responder no momento!)
+    bool foundAny = false;
     for (uint8_t candidate = 0x20; candidate <= 0x27; ++candidate) {
       Wire.beginTransmission(candidate);
-      if (Wire.endTransmission() == 0) {
+      if (Wire.endTransmission(true) == 0) {
         addr_ = candidate;
-        present_ = true;
-        break;
+        foundAny = true;
+        configureChipAt(candidate);
       }
     }
-    if (!present_) return false;
-
-    writeReg(kIocon,  0x00); // BANK=0 sequencial padrão
-    writeReg(kIodirA, 0x3F); // GPA0..GPA5 entradas (encoders), GPA6..GPA7 saídas (LEDs)
-    writeReg(kGppuA,  0x3F); // Pull-up interno 100k ativado em GPA0..GPA5
-    writeReg(kIodirB, 0xFF); // GPB0..GPB7 (Pinos 1 a 8) 100% entradas para os 8 botões!
-    writeReg(kGppuB,  0xFF); // Pull-up interno 100k ativado nos 8 botões (GPB0..GPB7)!
-    writeReg(kOlatA,  0x00);
-    return true;
+    if (foundAny) {
+      present_ = true;
+      failCount_ = 0;
+    }
+    return present_;
 #endif
   }
 
@@ -714,37 +695,95 @@ public:
   uint8_t activeAddress() const { return addr_; }
 
   bool readPorts(uint8_t& portA, uint8_t& portB) {
-    if (!present_) return false;
-    Wire.beginTransmission(addr_);
-    Wire.write(kGpioA);
-    if (Wire.endTransmission(false) != 0) return false;
-    if (Wire.requestFrom(static_cast<int>(addr_), 2) != 2) return false;
-    portA = Wire.read();
-    portB = Wire.read();
-    return true;
+#if !JP8_ENABLE_MCP23017_PANEL
+    return false;
+#else
+    initBusOnce();
+
+    // 1. Tenta ler diretamente no último endereço ativo (0x20..0x27)
+    if (probeAndRead(addr_, portA, portB)) {
+      present_ = true;
+      failCount_ = 0;
+      if (portA == 0x00 && portB == 0x00) {
+        configureChipAt(addr_);
+        probeAndRead(addr_, portA, portB);
+      }
+      return true;
+    }
+
+    // 2. Se A0/A1/A2 (pinos 15, 16, 17 do MCP23017) estiverem flutuando e o endereço mudou
+    //    entre 0x20..0x27, acompanha o chip instantaneamente no mesmo ciclo sem desconectar!
+    for (uint8_t c = 0x20; c <= 0x27; ++c) {
+      Wire.beginTransmission(c);
+      if (Wire.endTransmission(true) == 0) {
+        addr_ = c;
+        configureChipAt(c);
+        if (probeAndRead(c, portA, portB)) {
+          present_ = true;
+          failCount_ = 0;
+          return true;
+        }
+      }
+    }
+
+    // Só marca ausente após 12 falhas completas consecutivas em todos os 8 endereços
+    if (++failCount_ >= 12) {
+      present_ = false;
+    }
+    return false;
+#endif
   }
 
   void setStatusLeds(bool env2Active, bool midiOrCompareLed) {
-    if (!present_) return;
-    uint8_t val = 0;
-    if (env2Active)       val |= (1u << 6);
-    if (midiOrCompareLed) val |= (1u << 7);
-    if (val != lastLedMask_) {
-      lastLedMask_ = val;
-      writeReg(kOlatA, val);
-    }
+    (void)env2Active;
+    (void)midiOrCompareLed;
   }
 
 private:
+  bool busInitialized_ = false;
   bool present_ = false;
   uint8_t addr_ = kDefaultAddr;
-  uint8_t lastLedMask_ = 0xFF;
+  uint8_t failCount_ = 0;
 
-  void writeReg(uint8_t reg, uint8_t val) {
-    Wire.beginTransmission(addr_);
+  void initBusOnce() {
+    if (busInitialized_) return;
+    busInitialized_ = true;
+    pinMode(22, INPUT_PULLUP); // Pino 22 = INTA do MCP23017
+    Wire.begin();
+    Wire.setClock(100000);     // 100 kHz Standard Mode ultra-estável
+#if defined(__IMXRT1062__)
+    // Reforça Pull-Up interno de 22kOhms + Open-Drain + Histerese nos pinos 18 (SDA0) e 19 (SCL0)
+    // SEM chamar pinMode(18/19) depois de Wire.begin() (o que desligaria o MUX ALT3 do LPI2C1!):
+    const uint32_t i2cPadFlags =
+        IOMUXC_PAD_PKE | IOMUXC_PAD_PUE | IOMUXC_PAD_PUS(3) | IOMUXC_PAD_ODE | IOMUXC_PAD_HYS | IOMUXC_PAD_DSE(6);
+    IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_01 = i2cPadFlags; // Pino 18 (LPI2C1_SDA)
+    IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_00 = i2cPadFlags; // Pino 19 (LPI2C1_SCL)
+#endif
+  }
+
+  void configureChipAt(uint8_t targetAddr) {
+    writeRegAt(targetAddr, kIocon,  0x00); // BANK=0 sequencial padrão
+    writeRegAt(targetAddr, kIodirA, 0xFF); // GPA0..GPA7 (Pinos 21 a 28) 100% entradas com pull-up
+    writeRegAt(targetAddr, kGppuA,  0xFF); // Pull-up interno 100k ativado em GPA0..GPA7
+    writeRegAt(targetAddr, kIodirB, 0xFF); // GPB0..GPB7 (Pinos 1 a 8) 100% entradas para os 8 botões!
+    writeRegAt(targetAddr, kGppuB,  0xFF); // Pull-up interno 100k ativado nos 8 botões (GPB0..GPB7)!
+  }
+
+  bool probeAndRead(uint8_t targetAddr, uint8_t& outA, uint8_t& outB) {
+    Wire.beginTransmission(targetAddr);
+    Wire.write(kGpioA);
+    if (Wire.endTransmission(true) != 0) return false;
+    if (Wire.requestFrom(static_cast<int>(targetAddr), 2) != 2) return false;
+    outA = static_cast<uint8_t>(Wire.read());
+    outB = static_cast<uint8_t>(Wire.read());
+    return true;
+  }
+
+  void writeRegAt(uint8_t targetAddr, uint8_t reg, uint8_t val) {
+    Wire.beginTransmission(targetAddr);
     Wire.write(reg);
     Wire.write(val);
-    Wire.endTransmission();
+    Wire.endTransmission(true);
   }
 };
 
@@ -768,10 +807,11 @@ static volatile bool telemetryDirty = false;
 static elapsedMillis telemetryTimer;
 static bool autoTestNoteGate = false;
 static float autoSweepPhase = 0.0f;
-static uint8_t lastPortA = 0x3F;
+static uint8_t lastPortA = 0xFF;
 static uint8_t lastPortB = 0xFF;
-static int8_t enc1Accum = 0;
-static int8_t enc2Accum = 0;
+static uint8_t prevRawPortA = 0xFF;
+static uint8_t prevRawPortB = 0xFF;
+static bool mcpBannerAnnounced = false;
 
 // --- Persistência de 64 Patches (A1..H8) no Slot MicroSD Nativo da Teensy 4.1 ---
 void getPatchFilePath(uint8_t slot, char* out, size_t len) {
@@ -1922,9 +1962,9 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.setTextSize(1);
   tft.setCursor(8, 226);
   if (panelI2c.isPresent()) {
-    tft.printf("RX1:%lu | MCP:%02X B:%02X",
+    tft.printf("RX1:%lu MCP:A%02X B%02X",
                static_cast<unsigned long>(trsMidiPacketCount % 10000),
-               static_cast<unsigned>(panelI2c.activeAddress()),
+               static_cast<unsigned>(lastPortA),
                static_cast<unsigned>(lastPortB));
   } else {
     tft.printf("RX1:%lu | MCP:OFF P18/19",
@@ -1969,52 +2009,36 @@ void drawJupiterDashboard(bool forceFull = false) {
 
 // --- Leitura de Hardware dos 8 Faders (CD74HC4067) e Painel I2C (MCP23017) ---
 void pollModularI2cPanel() {
-  uint8_t portA = 0x3F, portB = 0xFF;
-  if (!panelI2c.readPorts(portA, portB)) {
-    // Se houver falha transitória no barramento I2C (mau contato em fio), tenta reinicializar
-    panelI2c.begin();
+  uint8_t rawA = 0xFF, rawB = 0xFF;
+  if (!panelI2c.readPorts(rawA, rawB)) {
     return;
   }
 
-  if (portB != lastPortB) {
-    uiDirty = true; // Atualiza o monitor hexadecimal ao vivo (MCP:20 B:xx) no card inferior esquerdo
-  }
+  // Filtro digital de coincidência de 2 amostras consecutivas (elimina 100% de ruído de transição I2C):
+  // Um pino só é validado como LOW (0 = botão pressionado) se for 0 em duas leituras seguidas!
+  const uint8_t portA = static_cast<uint8_t>(rawA | prevRawPortA);
+  const uint8_t portB = static_cast<uint8_t>(rawB | prevRawPortB);
+  prevRawPortA = rawA;
+  prevRawPortB = rawB;
 
-  enc1Accum += jp8::decodeQuadratureStep(lastPortA & 0x03u, portA & 0x03u);
-  if (enc1Accum >= 4 || enc1Accum <= -4) {
-    surface.turnParamEncoder(enc1Accum > 0 ? 1 : -1);
-    enc1Accum = 0;
-    uiDirty = true;
-  }
-  if ((lastPortA & (1u << 2)) && !(portA & (1u << 2))) {
-    executeSurfaceAction(surface.pressParamEncoder());
-    uiDirty = true;
-  }
-
-  enc2Accum += jp8::decodeQuadratureStep((lastPortA >> 3) & 0x03u, (portA >> 3) & 0x03u);
-  if (enc2Accum >= 4 || enc2Accum <= -4) {
-    if (surface.turnValueEncoder(enc2Accum > 0 ? 1 : -1)) {
-      jp8Synth.setParameters(surface.parameters());
-    }
-    enc2Accum = 0;
-    uiDirty = true;
-  }
-  if ((lastPortA & (1u << 5)) && !(portA & (1u << 5))) {
-    executeSurfaceAction(surface.pressValueEncoder());
-    uiDirty = true;
+  if (portB != lastPortB || portA != lastPortA) {
+    uiDirty = true; // Atualiza o monitor hexadecimal ao vivo (MCP:Axx Bxx) no card inferior esquerdo
   }
 
   static uint32_t lastBtnDebounceMs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  static uint32_t lastBtnADebounceMs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   const uint32_t nowMs = millis();
-  const uint8_t pressedMask = static_cast<uint8_t>(lastPortB & (~portB));
+  static constexpr const char* kPgNames[7] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS", "FX"};
+
+  // 1. Port B (GPB0..GPB7 — Pinos 1 a 8 do MCP23017):
+  //    GPB0 (Pino 1) = Botão 1 [PAGE +] | GPB1 (Pino 2) = Botão 2 [PAGE -]
+  const uint8_t pressedMaskB = static_cast<uint8_t>(lastPortB & (~portB));
   for (uint8_t b = 0; b < 8; ++b) {
-    if (pressedMask & (1u << b)) {
-      // Debounce de hardware de 140 ms por botão para evitar salto duplo em botões táteis de 4 pernas
+    if (pressedMaskB & (1u << b)) {
       if (nowMs - lastBtnDebounceMs[b] >= 140u) {
         lastBtnDebounceMs[b] = nowMs;
         executeSurfaceAction(surface.pressButton(static_cast<jp8::PanelButton>(b)));
         jp8Synth.setParameters(surface.parameters());
-        static constexpr const char* kPgNames[7] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS", "FX"};
         const uint8_t pgIdx = static_cast<uint8_t>(surface.activePage()) % 7u;
         if (b == 0) {
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN1 [PAGE +] -> TELA %u/7 [%s]",
@@ -2032,7 +2056,29 @@ void pollModularI2cPanel() {
     }
   }
 
-  panelI2c.setStatusLeds(surface.isEditingEnv2(), surface.isCompareActive());
+  // 2. Port A (GPA0..GPA7 — Pinos 21 a 28 do MCP23017):
+  //    Caso os botões tenham sido soldados no lado GPA0..GPA7 do CI, também responde a PAGE + e PAGE -!
+  const uint8_t pressedMaskA = static_cast<uint8_t>(lastPortA & (~portA));
+  for (uint8_t a = 0; a < 8; ++a) {
+    if (pressedMaskA & (1u << a)) {
+      if (nowMs - lastBtnADebounceMs[a] >= 140u) {
+        lastBtnADebounceMs[a] = nowMs;
+        if (a == 0 || a == 7) {
+          surface.stepPage(1);
+        } else if (a == 1 || a == 6) {
+          surface.stepPage(-1);
+        } else {
+          executeSurfaceAction(surface.pressButton(static_cast<jp8::PanelButton>(a)));
+        }
+        jp8Synth.setParameters(surface.parameters());
+        const uint8_t pgIdx = static_cast<uint8_t>(surface.activePage()) % 7u;
+        std::snprintf(statusBanner, sizeof(statusBanner), "BTN (GPA%u) -> TELA %u/7 [%s]",
+                      static_cast<unsigned>(a), static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
+        uiDirty = true;
+      }
+    }
+  }
+
   lastPortA = portA;
   lastPortB = portB;
 }
@@ -2093,11 +2139,14 @@ void setup() {
   // 3. Inicializa o Expansor I2C MCP23017 (0x20..0x27 nos Pinos 18=SDA0, 19=SCL0, 22=INTA)
   // mantendo o scanner de faders CD74HC4067 (Pino 14/A0) desativado até que o MUX analógico seja conectado:
   if (panelI2c.begin()) {
-    uint8_t initA = 0x3F, initB = 0xFF;
+    uint8_t initA = 0xFF, initB = 0xFF;
     if (panelI2c.readPorts(initA, initB)) {
       lastPortA = initA;
       lastPortB = initB;
+      prevRawPortA = initA;
+      prevRawPortB = initB;
     }
+    mcpBannerAnnounced = true;
   }
   faderMuxReady = (JP8_ENABLE_STAGE2_PANEL != 0);
 
@@ -2170,22 +2219,27 @@ void loop() {
     Serial1.write(0xFE);
   }
 
-  // Prioridade #3: Painel Modular I2C MCP23017 (Com auto-reconexão Hot-Plug a cada 500 ms se não detectado no boot)
+  // Prioridade #3: Painel Modular I2C MCP23017 (Varredura contínua multi-endereço 0x20..0x27 sem piscar banner)
   if (panelI2c.isPresent()) {
-    if (panelPollTimer >= 3) {
+    if (panelPollTimer >= 5) {
       panelPollTimer = 0;
       pollModularI2cPanel();
     }
   } else if (mcpRetryTimer >= 500) {
     mcpRetryTimer = 0;
     if (panelI2c.begin()) {
-      uint8_t initA = 0x3F, initB = 0xFF;
+      uint8_t initA = 0xFF, initB = 0xFF;
       if (panelI2c.readPorts(initA, initB)) {
         lastPortA = initA;
         lastPortB = initB;
+        prevRawPortA = initA;
+        prevRawPortB = initB;
       }
-      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 CONECTADO (0x%02X)!",
-                    static_cast<unsigned>(panelI2c.activeAddress()));
+      if (!mcpBannerAnnounced) {
+        mcpBannerAnnounced = true;
+        std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X) | BTN1+ BTN2-",
+                      static_cast<unsigned>(panelI2c.activeAddress()));
+      }
       uiDirty = true;
     }
   }
