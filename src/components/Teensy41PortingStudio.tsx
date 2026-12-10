@@ -117,8 +117,17 @@ export const Teensy41PortingStudio: React.FC<Teensy41PortingStudioProps> = ({
   const safeParamIdx = paramIdx % pageParams.length;
   const activeParamLabel = pageParams[safeParamIdx];
 
+  const DESKTOP_PAGES: DesktopPage[] = ['VCO', 'VCF', 'ENV', 'MOD', 'PATCH', 'SYS'];
+
   const handleSelectPage = (page: DesktopPage) => {
     setActivePage(page);
+    setParamIdx(0);
+  };
+
+  const handleStepPage = (delta: number) => {
+    const curIdx = DESKTOP_PAGES.indexOf(activePage);
+    const nextIdx = ((curIdx + delta) % DESKTOP_PAGES.length + DESKTOP_PAGES.length) % DESKTOP_PAGES.length;
+    setActivePage(DESKTOP_PAGES[nextIdx]);
     setParamIdx(0);
   };
 
@@ -631,8 +640,30 @@ export const Teensy41PortingStudio: React.FC<Teensy41PortingStudioProps> = ({
             </div>
           </div>
 
-          {/* Interactive Virtual Front-Panel Hardware Controls (Encoders + Utility Buttons) */}
+          {/* Interactive Virtual Front-Panel Hardware Controls (BTN1/BTN2 Page Selector + Encoders + Utility Buttons) */}
           <div className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] text-amber-400 font-bold">MCP23017 PÁGINAS:</span>
+              <button
+                type="button"
+                data-testid="sim-btn2-page-minus"
+                onClick={() => handleStepPage(-1)}
+                title="Botão 2 (GPB1 · Pino 2 do MCP23017): Desce / Volta Página (-)"
+                className="px-2 py-0.5 bg-slate-900 hover:bg-slate-800 border border-amber-500/60 rounded text-amber-300 font-bold text-[10px]"
+              >
+                BTN2: PÁG - (GPB1)
+              </button>
+              <button
+                type="button"
+                data-testid="sim-btn1-page-plus"
+                onClick={() => handleStepPage(1)}
+                title="Botão 1 (GPB0 · Pino 1 do MCP23017): Sobe / Avança Página (+)"
+                className="px-2 py-0.5 bg-amber-500 hover:bg-amber-400 border border-amber-300 rounded text-slate-950 font-bold text-[10px]"
+              >
+                BTN1: PÁG + (GPB0)
+              </button>
+            </div>
+
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] text-teal-400 font-bold">ENC1:</span>
               <button

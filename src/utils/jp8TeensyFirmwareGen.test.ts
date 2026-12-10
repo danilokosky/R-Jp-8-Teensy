@@ -105,6 +105,15 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
     assert.ok(dspCoreH.includes('masterConsoleLimit'));
     assert.ok(!dspCoreH.includes('limDelayL_'));
     assert.ok(dspCoreH.includes('fxSubTick_ ^= 1u;'));
+
+    const controlSurfaceH = files.find((f) => f.path === 'include/JP8ControlSurface.h')?.content ?? '';
+    assert.ok(controlSurfaceH.includes('BTN_PAGE_PLUS  = 0'));
+    assert.ok(controlSurfaceH.includes('BTN_PAGE_MINUS = 1'));
+    assert.ok(controlSurfaceH.includes('stepPage(1)'));
+    assert.ok(controlSurfaceH.includes('stepPage(-1)'));
+    assert.ok(mainCpp.includes('BTN1 [PAGE +] -> TELA %u/7 [%s]'));
+    assert.ok(mainCpp.includes('BTN2 [PAGE -] -> TELA %u/7 [%s]'));
+    assert.ok(mainCpp.includes('lastBtnDebounceMs'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

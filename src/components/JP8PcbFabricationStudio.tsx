@@ -1,1383 +1,2133 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  CAT6_WIRE_PALETTE,
+  Cat6WireColorId,
   JP8_PCB_SPEC,
   PCB_COMPONENTS,
+  PCB_PASSIVE_COMPONENTS,
   PCB_TRACES,
   PERFBOARD_SOLDER_BRIDGES,
   TFT_EDGE_DOCK_CABLE_MAP,
+  PcbPad,
+  PcbPassiveComponentSpec,
   SignalDomain,
   buildPcbPads,
-  gridToMm,
+  calculateCat6WireCutLengthMm,
+  colToSilkscreenLetter,
   formatGridCoord,
-  rowToPerfboardLetter,
   generateTonerTransferSvg1to1,
   generateTopSilkscreenSvg1to1,
+  gridToMm,
+  rowToSilkscreenNumber,
   validatePcbDrc,
 } from '../utils/jp8PcbLayoutEngine';
 import {
+  CheckCircle2,
+  Cpu,
+  Download,
+  Eye,
+  FlipHorizontal,
+  Grid,
   Layers,
   Printer,
-  Download,
+  Radio,
+  Ruler,
+  Scissors,
   ShieldCheck,
-  Grid,
-  Cpu,
-  Cable,
-  CheckCircle2,
-  FlipHorizontal,
-  ExternalLink,
+  Sparkles,
   Wrench,
-  Stamp,
 } from 'lucide-react';
 
-type FabricationTab =
-  | 'FENOLITE_XRAY'
-  | 'TONER_MASK_1TO1'
-  | 'TOP_SILKSCREEN_1TO1'
-  | 'UNIVERSAL_PERFBOARD'
-  | 'DOCK_PINOUT_GUIDE';
+type BoardFabricationMode =
+  | 'PERFBOARD_CAT6_TOP'
+  | 'PERFBOARD_SOLDER_BOTTOM'
+  | 'TONER_TRANSFER_COPPER'
+  | 'TONER_TRANSFER_TOP_SILK';
 
-const DOMAIN_COLORS: Record<SignalDomain, { stroke: string; fill: string; badge: string; label: string }> = {
+const DOMAIN_COLORS: Record<
+  SignalDomain,
+  { stroke: string; fill: string; badge: string; label: string }
+> = {
   GND_AUDIO: {
-    stroke: '#22d3ee',
-    fill: '#083344',
-    badge: 'bg-cyan-950 text-cyan-300 border-cyan-700',
-    label: 'GND_AUDIO (Estrela Exclusiva DAC · Pino K05)',
+    stroke: '#38bdf8',
+    fill: '#0284c7',
+    badge: 'bg-sky-950/80 text-sky-300 border-sky-700/60',
+    label: 'Estrela #1: GND_AUDIO + Aterramentos DAC (SCK, FLT, DEMP, FMT, AGND)',
   },
   GND_TFT: {
     stroke: '#34d399',
-    fill: '#064e3b',
-    badge: 'bg-emerald-950 text-emerald-300 border-emerald-700',
-    label: 'GND_TFT (Estrela Exclusiva Tela + Blindagem · Pino K18)',
+    fill: '#059669',
+    badge: 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60',
+    label: 'Estrela #2: GND_TFT + Blindagem Coplanar 16 MHz (C29, C31, C33-L034)',
   },
   GND_DIG: {
     stroke: '#94a3b8',
-    fill: '#1e293b',
+    fill: '#475569',
     badge: 'bg-slate-900 text-slate-300 border-slate-700',
-    label: 'GND_DIG (Estrela MIDI 6N138 + Painel · Pino Q04)',
+    label: 'Estrela #3: GND_DIG (6N138 Pino 5 / R_4.7kΩ / Faders)',
   },
   VCC_AUDIO_3V3: {
-    stroke: '#f43f5e',
-    fill: '#4c0519',
-    badge: 'bg-rose-950 text-rose-300 border-rose-700',
-    label: '+3.3V_AUDIO (Dedicado DAC B16 + R_VDD 10Ω · Pino K06)',
+    stroke: '#fb7185',
+    fill: '#e11d48',
+    badge: 'bg-rose-950/80 text-rose-300 border-rose-700/60',
+    label: '+3.3V_AUDIO (DAC VIN + XSMT H3L Unmute) & +3.3V_DIG (via 10Ω)',
   },
   VCC_TFT_3V3: {
-    stroke: '#fb7185',
-    fill: '#881337',
-    badge: 'bg-pink-950 text-pink-300 border-pink-700',
-    label: '+3.3V_TFT (Dedicado Tela + LED · Pino Q18)',
+    stroke: '#f43f5e',
+    fill: '#be123c',
+    badge: 'bg-pink-950/80 text-pink-300 border-pink-700/60',
+    label: '+3.3V_TFT Exclusivo (Pino C31-L022 → C_TFT → C34-L034)',
   },
   I2S_AUDIO: {
-    stroke: '#c084fc',
-    fill: '#3b0764',
-    badge: 'bg-purple-950 text-purple-300 border-purple-700',
-    label: 'I2S Áudio (BCK 47Ω · LCK 47Ω · DIN 33Ω → Dock Vertical DAC B16..G16)',
+    stroke: '#f59e0b',
+    fill: '#d97706',
+    badge: 'bg-amber-950/80 text-amber-300 border-amber-700/60',
+    label: 'Barramento I2S1 DAC (BCK 47Ω · LCK 47Ω · DIN 33Ω)',
   },
   SPI_TFT: {
-    stroke: '#f59e0b',
-    fill: '#451a03',
-    badge: 'bg-amber-950 text-amber-300 border-amber-700',
-    label: 'SPI Tela (SCK c/ 47Ω · MOSI c/ 33Ω · DC · CS · RST)',
+    stroke: '#a78bfa',
+    fill: '#7c3aed',
+    badge: 'bg-violet-950/80 text-violet-300 border-violet-700/60',
+    label: 'Barramento SPI0 Tela Horizontal (SCK 47Ω · MOSI 33Ω · CS/DC/RST)',
   },
   MIDI_OPT: {
-    stroke: '#facc15',
-    fill: '#422006',
-    badge: 'bg-yellow-950 text-yellow-300 border-yellow-700',
-    label: 'MIDI TRS P2 Face Norte (B31..B33 → 6N138 → Pino 0 RX1)',
+    stroke: '#fbbf24',
+    fill: '#b45309',
+    badge: 'bg-yellow-950/80 text-yellow-300 border-yellow-700/60',
+    label: 'Circuito Óptico MIDI TRS P2 (Face Norte) + 6N138 → Pino 0 RX1',
   },
   STAGE2_CTRL: {
-    stroke: '#38bdf8',
-    fill: '#0c4a6e',
-    badge: 'bg-sky-950 text-sky-300 border-sky-700',
-    label: 'Expansão Etapa 2 (I2C MCP23017 B23..B26 + Mux 8 Faders Z04..Z09)',
+    stroke: '#2dd4bf',
+    fill: '#0d9488',
+    badge: 'bg-teal-950/80 text-teal-300 border-teal-700/60',
+    label: 'Expansão Etapa 2 (I2C MCP23017 & MUX Faders)',
   },
 };
 
 export const JP8PcbFabricationStudio: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<FabricationTab>('FENOLITE_XRAY');
-  const [mirroredToner, setMirroredToner] = useState<boolean>(true);
-  const [mirroredSilk, setMirroredSilk] = useState<boolean>(true);
-  const [domainFilter, setDomainFilter] = useState<SignalDomain | 'ALL'>('ALL');
-  const [selectedBridgeId, setSelectedBridgeId] = useState<string>('PERF-01');
+  const [fabMode, setFabMode] = useState<BoardFabricationMode>('PERFBOARD_CAT6_TOP');
+  const [colorMode, setColorMode] = useState<'CAT6_JACKET' | 'SIGNAL_DOMAIN'>('CAT6_JACKET');
+  const [activeDomainFilter, setActiveDomainFilter] = useState<SignalDomain | 'ALL'>('ALL');
+  const [activeCat6Filter, setActiveCat6Filter] = useState<Cat6WireColorId | 'ALL'>('ALL');
+  const [hoveredPad, setHoveredPad] = useState<PcbPad | null>(null);
+  const [hoveredTraceId, setHoveredTraceId] = useState<string | null>(null);
+  const [selectedPassiveId, setSelectedPassiveId] = useState<string | null>(null);
+  const [mirrorCopperPrint, setMirrorCopperPrint] = useState<boolean>(true);
+  const [mirrorTopSilkPrint, setMirrorTopSilkPrint] = useState<boolean>(true);
+  const [showPhotoReference, setShowPhotoReference] = useState<boolean>(true);
 
   const pads = useMemo(() => buildPcbPads(), []);
   const drcReport = useMemo(() => validatePcbDrc(), []);
 
-  const handleDownloadCopperSvg = (mirrored: boolean) => {
-    const svgContent = generateTonerTransferSvg1to1(mirrored);
+  const totalCat6WireLengthMm = useMemo(() => {
+    return Number(
+      PCB_TRACES.reduce((acc, tr) => acc + calculateCat6WireCutLengthMm(tr.pointsGrid), 0).toFixed(1)
+    );
+  }, []);
+
+  const handleDownloadSvgFile = (svgContent: string, filename: string) => {
     const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = mirrored
-      ? 'JP8_Teensy41_FACE1_COBRE_100x75mm_1para1_ESPELHADA_Ferro_Danilo_Kosky.svg'
-      : 'JP8_Teensy41_FACE1_COBRE_100x75mm_1para1_NORMAL_Danilo_Kosky.svg';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadSilkscreenSvg = (mirrored: boolean) => {
-    const svgContent = generateTopSilkscreenSvg1to1(mirrored);
-    const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
+  const handlePrint1to1Sheet = (face: 'COPPER' | 'TOP_SILK' | 'BOTH_FACES') => {
+    const copperSvg = generateTonerTransferSvg1to1(mirrorCopperPrint);
+    const topSilkSvg = generateTopSilkscreenSvg1to1(mirrorTopSilkPrint);
+
+    const htmlDoc = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Gabarito 1:1 Placa Universal 57x74 Furos (150x200mm) · CAT6 Rígido — Danilo Kosky</title>
+  <style>
+    @page { size: A4 portrait; margin: 6mm; }
+    body {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      margin: 0;
+      padding: 4mm;
+      color: #000;
+      background: #fff;
+    }
+    .header {
+      border-bottom: 2px solid #000;
+      padding-bottom: 3mm;
+      margin-bottom: 4mm;
+    }
+    .header h1 { font-size: 13pt; margin: 0 0 1.5mm 0; }
+    .header p { font-size: 8.5pt; margin: 0.8mm 0; }
+    .sheet-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 6mm;
+      align-items: center;
+    }
+    .board-box {
+      border: 1px dashed #666;
+      padding: 3mm;
+      display: inline-block;
+      page-break-inside: avoid;
+    }
+    .board-title {
+      font-size: 9.5pt;
+      font-weight: bold;
+      margin-bottom: 2mm;
+      text-transform: uppercase;
+      border-bottom: 1px solid #000;
+      padding-bottom: 1mm;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>PROJETO MONOLÍTICO 1:1 (150.0 × 200.0 mm · 57 × 74 FUROS · CABO RÍGIDO CAT6 AZUL) — DANILO KOSKY</h1>
+    <p><strong>IMPORTANTE NA IMPRESSÃO:</strong> Configure a escala da impressora em <strong>100% (Tamanho Real / Escala 1:1)</strong>. Confira a barra de calibração de <strong>10.0 mm</strong>.</p>
+    <p><strong>DISPOSIÇÃO SEM CHICOTES:</strong> Topo Traseiro = DAC GY-PCM5102A + P2 TRS MIDI IN (Face Norte) · Meio-Superior = Teensy 4.1 Horizontal (L016/L022) · Meio-Inferior = Tela TFT 2.8" Horizontal (L034..L054).</p>
+  </div>
+  <div class="sheet-grid">
+    ${
+      face === 'COPPER' || face === 'BOTH_FACES'
+        ? `<div class="board-box">
+             <div class="board-title">FACE 1: ROTEAMENTO RÍGIDO CAT6 24 AWG / TRILHAS DE COBRE (${
+               mirrorCopperPrint ? 'ESPELHADO P/ VERSO / SOLDA' : 'VISTA DIRETA NORMAL'
+             })</div>
+             ${copperSvg}
+           </div>`
+        : ''
+    }
+    ${
+      face === 'TOP_SILK' || face === 'BOTH_FACES'
+        ? `<div class="board-box">
+             <div class="board-title">FACE 2: POSICIONAMENTO DOS COMPONENTES &amp; DOBRAS CAT6 (${
+               mirrorTopSilkPrint ? 'ESPELHADO P/ TRANSFERÊNCIA TÉRMICA' : 'MAPA DE MONTAGEM 1:1'
+             })</div>
+             ${topSilkSvg}
+           </div>`
+        : ''
+    }
+  </div>
+  <script>window.onload = () => { setTimeout(() => window.print(), 300); };</script>
+</body>
+</html>`;
+
+    const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = mirrored
-      ? 'JP8_Teensy41_FACE2_COMPONENTES_100x75mm_1para1_ESPELHADA_Ferro_Danilo_Kosky.svg'
-      : 'JP8_Teensy41_FACE2_COMPONENTES_100x75mm_1para1_MAPA_MONTAGEM_Danilo_Kosky.svg';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `JP8_Placa_57x74_CAT6_150x200mm_DaniloKosky_${face}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
-  const selectedBridge =
-    PERFBOARD_SOLDER_BRIDGES.find((b) => b.id === selectedBridgeId) || PERFBOARD_SOLDER_BRIDGES[0];
-
-  const cartouche = JP8_PCB_SPEC.authorCartouche;
-  const dacTopLeft = gridToMm(3.5, 1.5);
-  const dacBotRight = gridToMm(16.1, 8.2);
-  const dacNozzlePos = gridToMm(5.5, 1.5);
-  const midiNozzlePos = gridToMm(32.0, 1.5);
+  const isBottomSolderView = fabMode === 'PERFBOARD_SOLDER_BOTTOM' || fabMode === 'TONER_TRANSFER_COPPER';
+  const isMonochromeView = fabMode === 'TONER_TRANSFER_COPPER' || fabMode === 'TONER_TRANSFER_TOP_SILK';
 
   return (
     <div
-      id="pcb-fabrication-studio"
-      data-testid="pcb-fabrication-studio"
-      className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-6"
+      id="pcb-57x74-cat6-studio"
+      className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden shadow-2xl"
     >
-      {/* Studio Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-emerald-400">
-            <ShieldCheck className="w-4 h-4" />
-            <span>
-              REV 3.0 · TOPOLOGIA PLANAR 1:1 (100.0 mm × 75.0 mm) · DAC REAL 32×17 mm · P2 ÁUDIO &amp; MIDI ALINHADOS NA FACE NORTE
+      {/* Top Engineering Header */}
+      <div className="bg-gradient-to-r from-slate-900 via-blue-950/40 to-emerald-950/30 px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-widest bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded font-bold flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              PLACA UNIVERSAL VERDE 57 × 74 FUROS (150×200mm · PASSO 2.54mm)
             </span>
-            <span
-              data-testid="drc-status-badge"
-              className={`px-2 py-0.5 rounded border font-bold ${
-                drcReport.passed
-                  ? 'bg-emerald-950 text-emerald-300 border-emerald-500'
-                  : 'bg-rose-950 text-rose-300 border-rose-500'
-              }`}
-            >
-              {drcReport.passed
-                ? `DRC 100% APROVADO: ${drcReport.traceIntersections.length} CRUZAMENTOS · ${drcReport.padCollisions.length} CURTOS · ${drcReport.cartoucheCollisions.length} COLISÕES CARTUCHO`
-                : 'ERRO DRC'}
+            <span className="px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-widest bg-blue-500/20 text-blue-300 border border-blue-500/40 rounded font-bold">
+              CABO RÍGIDO DOBRÁVEL CAT6 AZUL (24 AWG · ZERO CHICOTES!)
             </span>
-            <span
-              data-testid="cartouche-author-badge"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border bg-amber-950/80 text-amber-300 border-amber-500 font-bold"
-            >
-              <Stamp className="w-3.5 h-3.5" />
-              <span>CARTUCHO NAS 2 FACES: {cartouche.authorName}</span>
+            <span className="px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-widest bg-purple-500/20 text-purple-300 border border-purple-500/40 rounded font-bold">
+              TEENSY HORIZONTAL (ACIMA) + TELA TFT 2.8&quot; HORIZONTAL (ABAIXO) + DAC/P2 NO TOPO TRASEIRO
             </span>
           </div>
-          <h3 className="text-xl font-bold text-slate-100 mt-1">
-            Projeto Completo 2 Faces (Cobre 1:1 + Serigrafia dos Componentes 1:1) &amp; Placa Universal Ilhada — Cartucho &ldquo;Danilo Kosky&rdquo;
+          <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+            <Layers className="w-5 h-5 text-blue-400" />
+            Simulador de Placa Impressa Monolítica 57×74 Furos — Condutores Rígidos Moldados CAT6 Azul (Sem Chicotes)
           </h3>
-          <p className="text-xs text-slate-300 mt-1 max-w-4xl leading-relaxed">
-            Revisado com as medidas reais de <strong className="text-purple-300">32.0 mm × 17.0 mm (1.26&quot; × 0.67&quot;)</strong> do seu módulo roxo{' '}
-            <strong className="text-purple-300">GY-PCM5102A</strong>: o dock fêmea vertical de 6 pinos fica à direita (<code className="text-cyan-300">B16..G16: VIN, GND, LCK, DIN, BCK, SCK</code>), o corpo de 32×17 mm estende-se para a esquerda (<code className="text-purple-300">Colunas 3.5..16.1</code>) com o jack{' '}
-            <strong className="text-emerald-300">P2 3.5mm LINE OUT apontado para a Face Norte (Col 5.5)</strong>, perfeitamente alinhado na mesma face traseira que o{' '}
-            <strong className="text-yellow-300">Dock P2 TRS MIDI IN (B31..B33, Col 32.0 na Face Norte)</strong>. Inclui as duas faces 1:1 para transferência térmica com cartucho assinado{' '}
-            <strong className="text-amber-300">Danilo Kosky</strong>.
+          <p className="text-xs text-slate-400 max-w-4xl">
+            Projeto atualizado exatamente para a sua placa universal verde de <strong>57 colunas (`A..Z, A..Z, A..E`) × 74 linhas (`001..074`)</strong>:
+            o <strong>DAC GY-PCM5102A</strong> (com todos os aterramentos <code className="text-sky-300">SCK/GND/FLT/DEMP/FMT</code> e unmute <code className="text-rose-300">XSMT→3.3V</code>)
+            e o <strong>Jack P2 TRS MIDI IN (`6N138 → Pino 0 RX1`)</strong> ficam na <strong>parte superior traseira (Linhas 001..012)</strong>;
+            a <strong>Teensy 4.1 fica mais acima na horizontal (Linhas 016 e 022, Colunas 17..40)</strong>; e a <strong>Tela TFT 2.8&quot; ILI9341 fica abaixo na horizontal (Linhas 034..054, Colunas 12..46)</strong>,
+            tudo interligado por fios rígidos de cobre 24 AWG de cabo de rede <strong>CAT6 Azul</strong> dobrados a 90° rente à placa.
           </p>
         </div>
 
-        {/* Download Actions (PDF 1:1 + SVG 1:1 Both Faces) */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <a
-            href="/assets/aistudio/Projeto_PCI_Fenolite_e_Placa_Universal_JP8_Teensy41.pdf"
-            download="Projeto_PCI_Fenolite_e_Placa_Universal_JP8_Teensy41.pdf"
-            data-testid="download-pcb-pdf"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold rounded-lg bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition-colors shadow-sm"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Baixar PDF A4 1:1 (2 Faces + Universal)</span>
-          </a>
-
-          <a
-            href="/assets/aistudio/Projeto_PCI_Fenolite_e_Placa_Universal_JP8_Teensy41.pdf"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="open-pcb-pdf"
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-semibold rounded-lg bg-slate-950 text-slate-200 border border-slate-700 hover:border-emerald-500/70 hover:text-emerald-300 transition-colors"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Abrir PDF 1:1</span>
-          </a>
-
+        {/* Print & Export Actions */}
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            type="button"
-            onClick={() => handleDownloadCopperSvg(true)}
-            data-testid="download-toner-svg-mirrored"
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-semibold rounded-lg bg-amber-500 text-slate-950 hover:bg-amber-400 transition-colors"
+            onClick={() =>
+              handleDownloadSvgFile(
+                generateTonerTransferSvg1to1(mirrorCopperPrint),
+                `JP8_57x74_CAT6_Face1_Cobre_${mirrorCopperPrint ? 'ESPELHADO' : 'NORMAL'}_DaniloKosky.svg`
+              )
+            }
+            data-testid="download-copper-svg-btn"
+            className="px-3 py-2 rounded-lg text-xs font-mono font-bold bg-amber-600 hover:bg-amber-500 text-slate-950 transition-all flex items-center gap-1.5 shadow-lg cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>SVG Face 1 (Cobre)</span>
+            SVG 1:1 Face 1 (Trilhas CAT6/Cobre)
           </button>
 
           <button
-            type="button"
-            onClick={() => handleDownloadSilkscreenSvg(true)}
-            data-testid="download-silkscreen-svg-mirrored"
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-semibold rounded-lg bg-purple-500 text-slate-950 hover:bg-purple-400 transition-colors"
+            onClick={() =>
+              handleDownloadSvgFile(
+                generateTopSilkscreenSvg1to1(mirrorTopSilkPrint),
+                `JP8_57x74_CAT6_Face2_Componentes_${mirrorTopSilkPrint ? 'ESPELHADO' : 'NORMAL'}_DaniloKosky.svg`
+              )
+            }
+            data-testid="download-top-silk-svg-btn"
+            className="px-3 py-2 rounded-lg text-xs font-mono font-bold bg-cyan-600 hover:bg-cyan-500 text-slate-950 transition-all flex items-center gap-1.5 shadow-lg cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>SVG Face 2 (Componentes)</span>
+            SVG 1:1 Face 2 (Mapa 57×74)
+          </button>
+
+          <button
+            onClick={() => handlePrint1to1Sheet('BOTH_FACES')}
+            data-testid="print-both-faces-btn"
+            className="px-3 py-2 rounded-lg text-xs font-mono font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all flex items-center gap-1.5 shadow-lg cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Imprimir Gabarito 1:1 (57×74)
           </button>
         </div>
       </div>
 
-      {/* 5 Main Mode Selector Tabs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2.5">
-        <button
-          type="button"
-          data-testid="tab-fenolite-xray"
-          onClick={() => setActiveTab('FENOLITE_XRAY')}
-          className={`p-3 rounded-lg border text-left transition-all ${
-            activeTab === 'FENOLITE_XRAY'
-              ? 'bg-emerald-950/60 border-emerald-500 text-slate-100'
-              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs font-mono">
-            <span className="text-emerald-400 font-bold">RAIO-X 1:1 · FENOLITE</span>
-            <Layers className="w-4 h-4 text-emerald-400" />
+      <div className="p-5 space-y-6">
+        {/* Summary Cards: 4 Pillars of the 57x74 Monolithic CAT6 Architecture */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-slate-900/90 border border-blue-500/40 rounded-lg p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 font-bold">
+                1. PLACA REAL 57 × 74 FUROS
+              </span>
+              <Grid className="w-4 h-4 text-blue-400" />
+            </div>
+            <div className="text-xs font-bold text-white">
+              Matriz Exata da Foto Anexada (`01..57` × `001..074`)
+            </div>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              57 colunas horizontais (<code className="text-blue-300">A..Z, A..Z, A..E</code>) por 74 linhas verticais (
+              <code className="text-blue-300">001..074</code>) com passo de 2.54 mm e blocos serigrafados de 5×5 furos.
+              Comporta todos os módulos na mesma placa com <strong>zero chicotes externos</strong>.
+            </p>
           </div>
-          <div className="text-sm font-bold text-slate-100 mt-1">
-            DAC 32×17mm + P2 Face Norte
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            Proporção real 1:1 + Cartucho Danilo Kosky
-          </div>
-        </button>
 
-        <button
-          type="button"
-          data-testid="tab-toner-mask"
-          onClick={() => setActiveTab('TONER_MASK_1TO1')}
-          className={`p-3 rounded-lg border text-left transition-all ${
-            activeTab === 'TONER_MASK_1TO1'
-              ? 'bg-amber-950/60 border-amber-500 text-slate-100'
-              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs font-mono">
-            <span className="text-amber-400 font-bold">FACE 1 · COBRE 1:1</span>
-            <Printer className="w-4 h-4 text-amber-400" />
+          <div className="bg-slate-900/90 border border-purple-500/40 rounded-lg p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold">
+                2. TOPO TRASEIRO: DAC + P2 TRS
+              </span>
+              <Radio className="w-4 h-4 text-purple-400" />
+            </div>
+            <div className="text-xs font-bold text-white">
+              Aterramentos Completos do DAC &amp; MIDI P2 (`Linhas 001..012`)
+            </div>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              DAC <code className="text-purple-300">GY-PCM5102A</code> (<code className="text-sky-300">C21-L002..007</code>)
+              com <code className="text-sky-300">SCK, GND, FLT, DEMP, FMT, AGND</code> aterrados na estrela{' '}
+              <code className="text-sky-300">GND_AUDIO</code> + <code className="text-rose-300">XSMT→3.3V</code>. Ao lado,
+              P2 TRS MIDI (<code className="text-amber-300">C38..40-L002</code>) + <code className="text-amber-300">6N138</code>{' '}
+              → <code className="text-emerald-300">Pino 0 (RX1)</code>.
+            </p>
           </div>
-          <div className="text-sm font-bold text-slate-100 mt-1">
-            Máscara de Cobre (Toner/Ferro)
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            Lado da Solda c/ Cartucho Danilo Kosky
-          </div>
-        </button>
 
-        <button
-          type="button"
-          data-testid="tab-top-silkscreen"
-          onClick={() => setActiveTab('TOP_SILKSCREEN_1TO1')}
-          className={`p-3 rounded-lg border text-left transition-all ${
-            activeTab === 'TOP_SILKSCREEN_1TO1'
-              ? 'bg-purple-950/60 border-purple-500 text-slate-100'
-              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs font-mono">
-            <span className="text-purple-400 font-bold">FACE 2 · COMPONENTES 1:1</span>
-            <Stamp className="w-4 h-4 text-purple-400" />
+          <div className="bg-slate-900/90 border border-emerald-500/40 rounded-lg p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                3. TEENSY + TELA NA HORIZONTAL
+              </span>
+              <Cpu className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div className="text-xs font-bold text-white">
+              Teensy Mais Acima (`L016/L022`) e Tela Abaixo (`L034..054`)
+            </div>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              Teensy 4.1 na horizontal (<code className="text-emerald-300">Colunas 17..40, Linhas 016 e 022</code>) e
+              Tela TFT 2.8&quot; ILI9341 também na horizontal (<code className="text-emerald-300">Colunas 12..46, Linhas 034..054</code>)
+              plugada direto no soquete <code className="text-emerald-300">J_TFT (L034, C25..34)</code>!
+            </p>
           </div>
-          <div className="text-sm font-bold text-slate-100 mt-1">
-            Serigrafia Lado Componentes
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            Para transferir no topo da placa + Cartucho Danilo Kosky
-          </div>
-        </button>
 
-        <button
-          type="button"
-          data-testid="tab-universal-perfboard"
-          onClick={() => setActiveTab('UNIVERSAL_PERFBOARD')}
-          className={`p-3 rounded-lg border text-left transition-all ${
-            activeTab === 'UNIVERSAL_PERFBOARD'
-              ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
-              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs font-mono">
-            <span className="text-cyan-400 font-bold">PLACA UNIVERSAL 2.54mm</span>
-            <Grid className="w-4 h-4 text-cyan-400" />
+          <div className="bg-slate-900/90 border border-amber-500/40 rounded-lg p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">
+                4. CABO RÍGIDO CAT6 AZUL 24 AWG
+              </span>
+              <Scissors className="w-4 h-4 text-amber-400" />
+            </div>
+            <div className="text-xs font-bold text-white">
+              4 Pares Sólidos Moldados a 90° (`{totalCat6WireLengthMm} mm` Total)
+            </div>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              Basta desencapar ~30 cm de cabo de rede <strong>CAT6 Azul rígido (100% cobre sólido 24 AWG)</strong>: os 8
+              fios coloridos rígidos dobram com alicate de bico formando trilhas ortogonais perfeitas sem cruzar!
+            </p>
           </div>
-          <div className="text-sm font-bold text-slate-100 mt-1">
-            Grade Ilhada A..AB × 01..38
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            Mesma geometria c/ DAC B16..G16 e MIDI B31..B33
-          </div>
-        </button>
+        </div>
 
-        <button
-          type="button"
-          data-testid="tab-dock-pinout"
-          onClick={() => setActiveTab('DOCK_PINOUT_GUIDE')}
-          className={`p-3 rounded-lg border text-left transition-all ${
-            activeTab === 'DOCK_PINOUT_GUIDE'
-              ? 'bg-rose-950/60 border-rose-500 text-slate-100'
-              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs font-mono">
-            <span className="text-rose-400 font-bold">PINAGEM &amp; BLINDAGEM</span>
-            <Cable className="w-4 h-4 text-rose-400" />
-          </div>
-          <div className="text-sm font-bold text-slate-100 mt-1">
-            Guia DAC Vertical &amp; Cabo TFT
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            Fotos reais do GY-PCM5102A + Tabela do cabo blindado
-          </div>
-        </button>
-      </div>
+        {/* Mode Selector & CAT6 Color Legend Bar */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setFabMode('PERFBOARD_CAT6_TOP')}
+                data-testid="mode-perfboard-top-btn"
+                className={`px-3 py-2 rounded-lg text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  fabMode === 'PERFBOARD_CAT6_TOP'
+                    ? 'bg-blue-600 text-white shadow-md'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                1. Vista Superior 57×74 (Componentes + Fios Rígidos CAT6 Moldados)
+              </button>
 
-      {/* ===================================================================== */}
-      {/* TAB 1: FENOLITE / FR4 COMPOSITE X-RAY VIEW (REAL 32x17mm DAC + P2)    */}
-      {/* ===================================================================== */}
-      {activeTab === 'FENOLITE_XRAY' && (
-        <div className="space-y-4">
-          {/* Domain Filter Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-lg p-3">
-            <span className="text-xs font-mono text-slate-300 font-semibold">
-              FILTRAR CAMADA / DOMÍNIO DE SINAL:
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { id: 'ALL', label: 'Todas as Trilhas (Completo)' },
-                  { id: 'GND_AUDIO', label: '★ GND_AUDIO (DAC K05)' },
-                  { id: 'GND_TFT', label: '★ GND_TFT (Tela K18)' },
-                  { id: 'I2S_AUDIO', label: 'Áudio I2S (Dock Vertical B16..G16)' },
-                  { id: 'SPI_TFT', label: 'Vídeo SPI (Dock Borda Z12..Z21)' },
-                  { id: 'MIDI_OPT', label: 'MIDI TRS Face Norte (B31..B33)' },
-                ] as const
-              ).map((item) => (
+              <button
+                onClick={() => setFabMode('PERFBOARD_SOLDER_BOTTOM')}
+                data-testid="mode-perfboard-bottom-btn"
+                className={`px-3 py-2 rounded-lg text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  fabMode === 'PERFBOARD_SOLDER_BOTTOM'
+                    ? 'bg-emerald-600 text-white shadow-md'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                2. Vista Verso Ilhas (Solda + Trilhas Rígidas CAT6 24 AWG)
+              </button>
+
+              <button
+                onClick={() => setFabMode('TONER_TRANSFER_COPPER')}
+                data-testid="mode-toner-copper-btn"
+                className={`px-3 py-2 rounded-lg text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  fabMode === 'TONER_TRANSFER_COPPER'
+                    ? 'bg-amber-500 text-slate-950 shadow-md'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <FlipHorizontal className="w-3.5 h-3.5" />
+                3. Gabarito P&amp;B 1:1 Face 1 (Trilhas)
+              </button>
+
+              <button
+                onClick={() => setFabMode('TONER_TRANSFER_TOP_SILK')}
+                data-testid="mode-toner-top-silk-btn"
+                className={`px-3 py-2 rounded-lg text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  fabMode === 'TONER_TRANSFER_TOP_SILK'
+                    ? 'bg-cyan-500 text-slate-950 shadow-md'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                4. Gabarito P&amp;B 1:1 Face 2 (Serigrafia)
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800">
                 <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setDomainFilter(item.id)}
-                  className={`px-2.5 py-1 text-xs font-mono rounded border transition-colors ${
-                    domainFilter === item.id
-                      ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold'
-                      : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
+                  onClick={() => setColorMode('CAT6_JACKET')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold cursor-pointer ${
+                    colorMode === 'CAT6_JACKET'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {item.label}
+                  Cores Reais dos Pares CAT6
+                </button>
+                <button
+                  onClick={() => setColorMode('SIGNAL_DOMAIN')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold cursor-pointer ${
+                    colorMode === 'SIGNAL_DOMAIN'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Cores por Domínio Eletrônico
+                </button>
+              </div>
+
+              <button
+                onClick={() => setShowPhotoReference((v) => !v)}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 cursor-pointer"
+              >
+                {showPhotoReference ? 'Ocultar Foto Real 57×74' : 'Mostrar Foto Real 57×74'}
+              </button>
+            </div>
+          </div>
+
+          {/* Interactive Filter Pills by CAT6 Wire Color or Signal Domain */}
+          {colorMode === 'CAT6_JACKET' ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80">
+              <span className="text-[10px] font-mono uppercase text-slate-400 mr-1">
+                Filtrar Fio Rígido do Cabo CAT6 Azul:
+              </span>
+              <button
+                onClick={() => setActiveCat6Filter('ALL')}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold cursor-pointer border ${
+                  activeCat6Filter === 'ALL'
+                    ? 'bg-white text-slate-950 border-white'
+                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                Todos os 8 Fios CAT6 ({PCB_TRACES.length} trilhas)
+              </button>
+              {Object.values(CAT6_WIRE_PALETTE).map((spec) => (
+                <button
+                  key={spec.colorId}
+                  onClick={() =>
+                    setActiveCat6Filter(activeCat6Filter === spec.colorId ? 'ALL' : spec.colorId)
+                  }
+                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold cursor-pointer border flex items-center gap-1.5 transition-all ${
+                    activeCat6Filter === spec.colorId
+                      ? 'bg-slate-800 text-white border-blue-400 ring-1 ring-blue-400'
+                      : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-full inline-block border border-white/40 shrink-0"
+                    style={{
+                      background: spec.stripeHex
+                        ? `repeating-linear-gradient(45deg, ${spec.jacketHex}, ${spec.jacketHex} 3px, ${spec.stripeHex} 3px, ${spec.stripeHex} 6px)`
+                        : spec.jacketHex,
+                    }}
+                  />
+                  {spec.labelPt.replace('Par ', 'P').replace(' (24 AWG Rígido)', '')}
                 </button>
               ))}
             </div>
-          </div>
-
-          {/* Interactive X-Ray SVG of the 100mm x 75mm Single-Sided Board */}
-          <div className="bg-[#06100e] border border-emerald-900/60 rounded-lg p-3 overflow-x-auto">
-            <svg
-              viewBox="-4 -6 108 86"
-              className="w-full min-w-[900px] h-auto font-mono"
-              role="img"
-              aria-label="Layout Raio-X Revisão 3.0 com DAC GY-PCM5102A em escala real 32x17mm, saídas P2 de Áudio e MIDI alinhadas na Face Norte e Cartucho Danilo Kosky"
-            >
-              <defs>
-                <pattern id="pcbMmGrid" width="2.54" height="2.54" patternUnits="userSpaceOnUse" x="3.0" y="3.2">
-                  <circle cx="0" cy="0" r="0.18" fill="#1e293b" />
-                </pattern>
-              </defs>
-
-              {/* FR4 / Fenolite Substrate Base */}
-              <rect
-                x="0"
-                y="0"
-                width={JP8_PCB_SPEC.widthMm}
-                height={JP8_PCB_SPEC.heightMm}
-                rx="1.5"
-                fill="#071712"
-                stroke="#10b981"
-                strokeWidth="0.45"
-              />
-              <rect
-                x="0"
-                y="0"
-                width={JP8_PCB_SPEC.widthMm}
-                height={JP8_PCB_SPEC.heightMm}
-                fill="url(#pcbMmGrid)"
-              />
-
-              {/* North Panel P2 Alignment Callout Banner */}
-              <text x="50" y="-3.2" fill="#6ee7b7" fontSize="1.95" textAnchor="middle" fontWeight="bold">
-                ◄─── FACE NORTE TRASEIRA: SAÍDA P2 ÁUDIO DAC (Col 5.5) E ENTRADA P2 MIDI TRS (Col 32.0) ALINHADAS ───►
-              </text>
-
-              {/* 1. EXACT 1:1 GY-PCM5102A PURPLE DAC MODULE FOOTPRINT (32.0 mm x 17.0 mm) */}
-              <rect
-                x={dacTopLeft.xMm}
-                y={dacTopLeft.yMm}
-                width={Number((dacBotRight.xMm - dacTopLeft.xMm).toFixed(2))}
-                height={Number((dacBotRight.yMm - dacTopLeft.yMm).toFixed(2))}
-                rx="0.9"
-                fill="#4c1d95"
-                fillOpacity="0.34"
-                stroke="#c084fc"
-                strokeWidth="0.45"
-                strokeDasharray="1.3,0.7"
-              />
-              {/* DAC North-Facing Black P2 3.5mm Stereo Jack Barrel */}
-              <rect
-                x={dacNozzlePos.xMm - 3.0}
-                y={dacTopLeft.yMm - 2.3}
-                width="6.0"
-                height="6.2"
-                rx="0.5"
-                fill="#090d16"
-                stroke="#e879f9"
-                strokeWidth="0.4"
-              />
-              <text
-                x={dacNozzlePos.xMm}
-                y={dacTopLeft.yMm - 2.8}
-                fill="#f0abfc"
-                fontSize="1.45"
-                textAnchor="middle"
-                fontWeight="bold"
-              >
-                ▲ P2 LINE OUT (DAC) ▲
-              </text>
-              <text
-                x={(dacTopLeft.xMm + dacBotRight.xMm) / 2 - 1.5}
-                y={dacTopLeft.yMm + 6.4}
-                fill="#f3e8ff"
-                fontSize="1.8"
-                textAnchor="middle"
-                fontWeight="bold"
-              >
-                GY-PCM5102A REAL 1:1
-              </text>
-              <text
-                x={(dacTopLeft.xMm + dacBotRight.xMm) / 2 - 1.5}
-                y={dacTopLeft.yMm + 8.5}
-                fill="#d8b4fe"
-                fontSize="1.45"
-                textAnchor="middle"
-              >
-                32.0 mm × 17.0 mm (1.26&quot; × 0.67&quot;)
-              </text>
-              <text
-                x={(dacTopLeft.xMm + dacBotRight.xMm) / 2 - 1.5}
-                y={dacTopLeft.yMm + 10.4}
-                fill="#c084fc"
-                fontSize="1.3"
-                textAnchor="middle"
-              >
-                Dock Vertical 6P à Direita (B16..G16)
-              </text>
-
-              {/* 2. TRS MIDI IN NORTH-EDGE P2 JACK FOOTPRINT (B31..B33) */}
-              <rect
-                x={midiNozzlePos.xMm - 4.2}
-                y={dacTopLeft.yMm}
-                width="8.4"
-                height="9.0"
-                rx="0.7"
-                fill="#422006"
-                fillOpacity="0.4"
-                stroke="#facc15"
-                strokeWidth="0.4"
-                strokeDasharray="1.1,0.6"
-              />
-              <rect
-                x={midiNozzlePos.xMm - 2.8}
-                y={dacTopLeft.yMm - 2.3}
-                width="5.6"
-                height="3.2"
-                rx="0.45"
-                fill="#090d16"
-                stroke="#facc15"
-                strokeWidth="0.4"
-              />
-              <text
-                x={midiNozzlePos.xMm}
-                y={dacTopLeft.yMm - 2.8}
-                fill="#fef08a"
-                fontSize="1.45"
-                textAnchor="middle"
-                fontWeight="bold"
-              >
-                ▲ P2 MIDI TRS IN (B31..B33) ▲
-              </text>
-
-              {/* 3. Teensy 4.1 Dual Female Dock Outline (Center) */}
-              <rect
-                x="9.2"
-                y="26.8"
-                width="62.2"
-                height="18.8"
-                rx="1"
-                fill="#064e3b"
-                fillOpacity="0.35"
-                stroke="#10b981"
-                strokeWidth="0.45"
-              />
-              <text x="40.3" y="35.6" fill="#ecfdf5" fontSize="2.2" textAnchor="middle" fontWeight="bold">
-                U1: DOCK DUPLO FÊMEA TEENSY 4.1 (2×24 PINOS · 600 MHz)
-              </text>
-              <text x="40.3" y="38.1" fill="#6ee7b7" fontSize="1.5" textAnchor="middle">
-                Linha K (Sup): VIN, GND_AUDIO(K05), 3V3_AUD(K06), 22..13(SCK), GND_TFT(K18), 41..33
-              </text>
-              <text x="40.3" y="40.2" fill="#6ee7b7" fontSize="1.5" textAnchor="middle">
-                Linha Q (Inf): GND_DIG(Q04), 0(RX1)..7(DIN), 8(RST), 9(DC), 10(CS), 11(SDI), 12(NC), 3V3_TFT(Q18)
-              </text>
-
-              {/* 4. TFT Anti-Crosstalk Edge Female Dock Zone (Bottom Center) */}
-              <rect
-                x="28.0"
-                y="50.5"
-                width="26.5"
-                height="19.0"
-                rx="1"
-                fill="#451a03"
-                fillOpacity="0.3"
-                stroke="#f59e0b"
-                strokeWidth="0.35"
-                strokeDasharray="1,0.8"
-              />
-              <text x="29.0" y="52.6" fill="#fde68a" fontSize="1.55" fontWeight="bold">
-                ZONA TELA TFT (GND_TFT · K18)
-              </text>
-              <text x="29.0" y="54.4" fill="#fbbf24" fontSize="1.28">
-                R_SCK(47Ω) + R_MOSI(33Ω) + Dock 10P
-              </text>
-
-              {/* 5. MIDI 6N138 Optocoupler Zone (Right — Below North MIDI P2 Jack) */}
-              <rect
-                x="78.8"
-                y="24.2"
-                width="13.5"
-                height="11.5"
-                rx="0.9"
-                fill="#422006"
-                fillOpacity="0.32"
-                stroke="#facc15"
-                strokeWidth="0.35"
-              />
-              <text x="85.5" y="29.5" fill="#fef08a" fontSize="1.55" textAnchor="middle" fontWeight="bold">
-                U2: 6N138
-              </text>
-              <text x="85.5" y="31.3" fill="#fde047" fontSize="1.25" textAnchor="middle">
-                J32..M35
-              </text>
-
-              {/* 6. AUTHOR CARTOUCHE "Danilo Kosky" (Bottom Right — Present on BOTH Faces) */}
-              <g data-testid="xray-danilo-kosky-cartouche">
-                <rect
-                  x={cartouche.xMm}
-                  y={cartouche.yMm}
-                  width={cartouche.widthMm}
-                  height={cartouche.heightMm}
-                  rx="0.8"
-                  fill="#1c1917"
-                  stroke="#f59e0b"
-                  strokeWidth="0.45"
-                />
-                <rect
-                  x={cartouche.xMm + 0.8}
-                  y={cartouche.yMm + 0.8}
-                  width={cartouche.widthMm - 1.6}
-                  height={cartouche.heightMm - 1.6}
-                  rx="0.5"
-                  fill="none"
-                  stroke="#fbbf24"
-                  strokeWidth="0.22"
-                />
-                <line
-                  x1={cartouche.xMm + 0.8}
-                  y1={cartouche.yMm + 3.6}
-                  x2={cartouche.xMm + cartouche.widthMm - 0.8}
-                  y2={cartouche.yMm + 3.6}
-                  stroke="#fbbf24"
-                  strokeWidth="0.22"
-                />
-                <text
-                  x={cartouche.xMm + cartouche.widthMm / 2}
-                  y={cartouche.yMm + 2.65}
-                  fill="#fde68a"
-                  fontSize="1.35"
-                  textAnchor="middle"
-                  fontWeight="bold"
-                >
-                  {cartouche.projectTitle}
-                </text>
-                <text
-                  x={cartouche.xMm + cartouche.widthMm / 2}
-                  y={cartouche.yMm + 7.2}
-                  fill="#ffffff"
-                  fontSize="2.75"
-                  textAnchor="middle"
-                  fontWeight="bold"
-                >
-                  {cartouche.authorName}
-                </text>
-                <text
-                  x={cartouche.xMm + cartouche.widthMm / 2}
-                  y={cartouche.yMm + 9.65}
-                  fill="#fbbf24"
-                  fontSize="1.2"
-                  textAnchor="middle"
-                  fontWeight="bold"
-                >
-                  {cartouche.revision} · FACE 1 &amp; FACE 2
-                </text>
-              </g>
-
-              {/* Copper Traces */}
-              {PCB_TRACES.map((tr) => {
-                const isDimmed = domainFilter !== 'ALL' && tr.domain !== domainFilter;
-                const style = DOMAIN_COLORS[tr.domain];
-                const pointsAttr = tr.pointsGrid
-                  .map((pt) => {
-                    const { xMm, yMm } = gridToMm(pt.col, pt.row);
-                    return `${xMm},${yMm}`;
-                  })
-                  .join(' ');
-                return (
-                  <g key={tr.id} opacity={isDimmed ? 0.14 : 0.95}>
-                    <polyline
-                      points={pointsAttr}
-                      fill="none"
-                      stroke={style.stroke}
-                      strokeWidth={tr.widthMm}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </g>
-                );
-              })}
-
-              {/* Component Solder Pads (1.9-2.0mm outer ring / 0.85mm drill hole) */}
-              {pads.map((p) => {
-                const isDimmed = domainFilter !== 'ALL' && p.domain !== domainFilter;
-                const style = DOMAIN_COLORS[p.domain];
-                const rOuter = p.outerDiameterMm / 2;
-                const rDrill = p.drillMm / 2;
-                return (
-                  <g key={p.id} opacity={isDimmed ? 0.2 : 1}>
-                    {p.isSquare ? (
-                      <rect
-                        x={p.xMm - rOuter}
-                        y={p.yMm - rOuter}
-                        width={p.outerDiameterMm}
-                        height={p.outerDiameterMm}
-                        fill={style.stroke}
-                        stroke="#020617"
-                        strokeWidth="0.15"
-                      />
-                    ) : (
-                      <circle
-                        cx={p.xMm}
-                        cy={p.yMm}
-                        r={rOuter}
-                        fill={style.stroke}
-                        stroke="#020617"
-                        strokeWidth="0.15"
-                      />
-                    )}
-                    <circle cx={p.xMm} cy={p.yMm} r={rDrill} fill="#020617" />
-                    <text
-                      x={p.xMm + 0.3}
-                      y={p.yMm - 1.25}
-                      fill="#f8fafc"
-                      fontSize="0.88"
-                      textAnchor="start"
-                      fontWeight="bold"
-                      transform={`rotate(-55, ${p.xMm + 0.3}, ${p.yMm - 1.25})`}
-                    >
-                      {p.pinLabel}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Edge Callout Labels */}
-              <text x="62.5" y="4.2" fill="#7dd3fc" fontSize="1.5" textAnchor="middle" fontWeight="bold">
-                ▲ J_I2C: PAINEL 4P (B23..B26) ▲
-              </text>
-              <text x="16.5" y="73.6" fill="#7dd3fc" fontSize="1.55" textAnchor="middle" fontWeight="bold">
-                ▼ J_MUX: 8 FADERS 6P (Z04..Z09) ▼
-              </text>
-              <text x="43.5" y="73.6" fill="#fbbf24" fontSize="1.65" textAnchor="middle" fontWeight="bold">
-                ▼ J_TFT_EDGE: DOCK BORDA 10P (Z12..Z21 · ZERO CRUZAMENTO) ▼
-              </text>
-            </svg>
-          </div>
-
-          {/* 3-Column Engineering Highlights of Revision v3.0 */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-slate-950 border border-purple-800/60 rounded-lg p-4 space-y-1.5">
-              <div className="text-xs font-mono text-purple-400 font-bold">
-                1. PROPORÇÃO REAL 1:1 DO DAC GY-PCM5102A (32.0 × 17.0 mm)
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Conforme as fotos do seu anúncio (<code className="text-purple-300">32mm/1.26in × 17mm/0.67in</code>), quando o jack P2 preto (<code className="text-emerald-300">LINE OUT</code>) aponta para a <strong className="text-slate-100">Face Norte</strong>, a barra de 6 pinos fica na lateral direita (<code className="text-cyan-300">Coluna 16, Linhas B16..G16</code>) na ordem exata de cima para baixo:{' '}
-                <code className="text-rose-300">B16=VIN</code>, <code className="text-cyan-300">C16=GND</code>, <code className="text-purple-300">D16=LCK</code>, <code className="text-purple-300">E16=DIN</code>, <code className="text-purple-300">F16=BCK</code> e <code className="text-cyan-300">G16=SCK (GND)</code>.
-              </p>
-            </div>
-
-            <div className="bg-slate-950 border border-yellow-800/60 rounded-lg p-4 space-y-1.5">
-              <div className="text-xs font-mono text-yellow-400 font-bold">
-                2. P2 TRS MIDI IN ALINHADO NA MESMA FACE NORTE DO P2 DO DAC
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                O dock P2 TRS MIDI (<code className="text-yellow-300">J_MIDI_EDGE</code>) foi posicionado na <strong className="text-slate-100">Face Norte (<code className="text-yellow-300">B31..B33</code>)</strong> com o bocal de 3.5 mm apontado para o Norte (<code className="text-yellow-300">Col 32.0</code>), alinhado na mesma face traseira do gabinete que o jack P2 <code className="text-emerald-300">LINE OUT</code> do DAC (<code className="text-purple-300">Col 5.5</code>), com o optoacoplador <code className="text-yellow-300">6N138</code> logo abaixo (<code className="text-yellow-300">J32..M35</code>).
-              </p>
-            </div>
-
-            <div className="bg-slate-950 border border-amber-800/60 rounded-lg p-4 space-y-1.5">
-              <div className="text-xs font-mono text-amber-400 font-bold">
-                3. DUAS FACES 1:1 IMPRIMÍVEIS + CARTUCHO &ldquo;Danilo Kosky&rdquo;
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Agora você conta com a <strong className="text-amber-300">Face 1 (Cobre Inferior 1:1)</strong> e a <strong className="text-purple-300">Face 2 (Lado dos Componentes / Serigrafia 1:1)</strong> prontas para transferência térmica com ferro quente em ambos os lados da placa, ambas gravadas com o cartucho de engenharia <strong className="text-slate-100">&ldquo;Danilo Kosky&rdquo;</strong>.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 2: FACE 1 — 1:1 TONER TRANSFER COPPER MASK                        */}
-      {/* ===================================================================== */}
-      {activeTab === 'TONER_MASK_1TO1' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950 border border-amber-700/60 rounded-lg p-3.5">
-            <div className="space-y-0.5">
-              <div className="text-xs font-mono text-amber-400 font-bold">
-                FACE 1 — MÁSCARA DE COBRE 1:1 (LADO DA SOLDA) · CARTUCHO &ldquo;Danilo Kosky&rdquo; · DRC: 0 CRUZAMENTOS
-              </div>
-              <div className="text-xs text-slate-300">
-                Use o modo <strong className="text-amber-300">ESPELHADO (MIRRORED)</strong> para imprimir a laser e transferir com ferro quente no lado cobreado: ao transferir para o cobre, todas as trilhas e a inscrição{' '}
-                <strong className="text-slate-100">Danilo Kosky</strong> ficam na orientação de leitura correta!
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setMirroredToner((prev) => !prev)}
-                data-testid="toggle-mirror-mask"
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-bold rounded-lg bg-slate-800 text-amber-300 border border-amber-500/50 hover:bg-slate-700 transition-colors"
-              >
-                <FlipHorizontal className="w-3.5 h-3.5" />
-                <span>
-                  Face 1 (Cobre): {mirroredToner ? 'ESPELHADA (Pronta p/ Ferro Quente)' : 'NORMAL (Leitura Direta)'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleDownloadCopperSvg(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold rounded-lg bg-amber-500 text-slate-950 hover:bg-amber-400 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Baixar Face 1 Espelhada (SVG)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleDownloadCopperSvg(false)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-semibold rounded-lg bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Baixar Face 1 Normal (SVG)</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Pure Black & White 1:1 Preview */}
-          <div className="bg-white border-4 border-slate-700 rounded-lg p-6 flex flex-col items-center justify-center overflow-x-auto">
-            <div className="text-xs font-mono text-slate-900 font-bold mb-3">
-              FACE 1 (COBRE) 100.0 mm × 75.0 mm — {mirroredToner ? 'MODO ESPELHADO (TONER TRANSFER NO COBRE)' : 'MODO NORMAL'} · CARTUCHO DANILO KOSKY
-            </div>
-            <div
-              data-testid="copper-face-svg-preview"
-              className="flex items-center justify-center border border-slate-300 p-2 bg-white"
-              dangerouslySetInnerHTML={{
-                __html: generateTonerTransferSvg1to1(mirroredToner).replace(
-                  'width="100mm" height="75mm"',
-                  'width="660" height="495"'
-                ),
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 3: FACE 2 — 1:1 TOP COMPONENT SILKSCREEN MASK                     */}
-      {/* ===================================================================== */}
-      {activeTab === 'TOP_SILKSCREEN_1TO1' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950 border border-purple-700/60 rounded-lg p-3.5">
-            <div className="space-y-0.5">
-              <div className="text-xs font-mono text-purple-400 font-bold">
-                FACE 2 — SERIGRAFIA DO LADO DOS COMPONENTES 1:1 (TOPO ISOLANTE DA PLACA) · CARTUCHO &ldquo;Danilo Kosky&rdquo;
-              </div>
-              <div className="text-xs text-slate-300">
-                Esta face mostra a posição real 1:1 do <strong className="text-purple-300">DAC 32×17 mm</strong>, dos dois jacks <strong className="text-emerald-300">P2 na Face Norte</strong>, dos resistores, capacitores, docks fêmea e o cartucho{' '}
-                <strong className="text-amber-300">Danilo Kosky</strong>. Imprima no modo{' '}
-                <strong className="text-purple-300">ESPELHADO PARA FERRO QUENTE</strong> para transferir o toner diretamente sobre a face superior lisa (sem cobre) do fenolite/fibra de vidro após furar os 4 cantos guia!
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setMirroredSilk((prev) => !prev)}
-                data-testid="toggle-mirror-silkscreen"
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-bold rounded-lg bg-slate-800 text-purple-300 border border-purple-500/50 hover:bg-slate-700 transition-colors"
-              >
-                <FlipHorizontal className="w-3.5 h-3.5" />
-                <span>
-                  Face 2 (Componentes):{' '}
-                  {mirroredSilk ? 'ESPELHADA (Pronta p/ Ferro Quente no Topo)' : 'NORMAL (Mapa Visual de Montagem)'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleDownloadSilkscreenSvg(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold rounded-lg bg-purple-500 text-slate-950 hover:bg-purple-400 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Baixar Face 2 Espelhada p/ Ferro (SVG)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleDownloadSilkscreenSvg(false)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-semibold rounded-lg bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Baixar Face 2 Normal (SVG)</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Pure Black & White 1:1 Top Silkscreen Preview */}
-          <div className="bg-white border-4 border-purple-800 rounded-lg p-6 flex flex-col items-center justify-center overflow-x-auto">
-            <div className="text-xs font-mono text-slate-900 font-bold mb-3">
-              FACE 2 (LADO DOS COMPONENTES / SERIGRAFIA) 100.0 mm × 75.0 mm —{' '}
-              {mirroredSilk
-                ? 'ESPELHADA P/ TRANSFERÊNCIA A FERRO QUENTE NO TOPO DA PLACA'
-                : 'VISTA NORMAL DE MONTAGEM DOS COMPONENTES'}{' '}
-              · CARTUCHO DANILO KOSKY
-            </div>
-            <div
-              data-testid="silkscreen-face-svg-preview"
-              className="flex items-center justify-center border border-slate-300 p-2 bg-white"
-              dangerouslySetInnerHTML={{
-                __html: generateTopSilkscreenSvg1to1(mirroredSilk).replace(
-                  'width="100mm" height="75mm"',
-                  'width="660" height="495"'
-                ),
-              }}
-            />
-          </div>
-
-          {/* How to align Face 1 and Face 2 perfectly */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-mono">
-            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
-              <div className="text-purple-400 font-bold">1. FURE OS 4 CANTOS M3 APÓS A CORROSÃO</div>
-              <p className="text-slate-300 mt-1 font-sans">
-                Depois de transferir e corroer a <strong>Face 1 (Cobre)</strong>, fure os 4 furos de fixação M3 nos cantos da placa. Eles servem como gabarito ótico exato entre o lado do cobre e o lado dos componentes.
-              </p>
-            </div>
-            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
-              <div className="text-purple-400 font-bold">2. ALINHE A FACE 2 PELOS 4 FUROS CONTRA A LUZ</div>
-              <p className="text-slate-300 mt-1 font-sans">
-                Posicione a folha impressa da <strong>Face 2 (Espelhada)</strong> com o toner voltado para a face superior lisa (isolante) da placa, alinhando os 4 alvos dos cantos com os furos M3 contra uma lâmpada.
-              </p>
-            </div>
-            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
-              <div className="text-purple-400 font-bold">3. APLIQUE O FERRO QUENTE POR 2 MINUTOS</div>
-              <p className="text-slate-300 mt-1 font-sans">
-                Passe o ferro quente no lado superior e remova o papel em água morna: a placa ficará com serigrafia profissional mostrando cada componente, os dois jacks P2 na Face Norte e o cartucho <strong>Danilo Kosky</strong>!
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 4: UNIVERSAL PERFBOARD (PLACA DE CIRCUITO UNIVERSAL ILHADA 2.54mm)*/}
-      {/* ===================================================================== */}
-      {activeTab === 'UNIVERSAL_PERFBOARD' && (
-        <div className="space-y-4">
-          <div className="bg-slate-950 border border-cyan-800/60 rounded-lg p-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-              <div>
-                <div className="text-xs font-mono text-cyan-400 font-bold">
-                  PROJETO 02: PLACA DE CIRCUITO UNIVERSAL ILHADA PADRÃO 2.54 mm (10 × 7.5 cm — 38 COLUNAS × 28 LINHAS)
-                </div>
-                <p className="text-xs text-slate-300 mt-0.5">
-                  Usa exatamente a mesma disposição física 1:1: o dock vertical de 6 pinos do DAC vai em{' '}
-                  <code className="text-purple-300">B16..G16</code> (com o corpo 32×17 mm estendendo-se até a Coluna 4 e o P2 apontado para a Face Norte), e o dock P2 TRS MIDI vai em{' '}
-                  <code className="text-yellow-300">B31..B33</code> na mesma Face Norte!
-                </p>
-              </div>
-              <span className="text-xs font-mono px-2.5 py-1 rounded bg-cyan-950 text-cyan-300 border border-cyan-700 shrink-0">
-                100% Mesma Geometria Planar (0 Cruzamentos)
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80">
+              <span className="text-[10px] font-mono uppercase text-slate-400 mr-1">
+                Filtrar Domínio Eletrônico:
               </span>
-            </div>
-          </div>
-
-          {/* Interactive Universal Perfboard Matrix SVG (Columns 01..38 x Rows A..AB) */}
-          <div className="bg-[#1a1308] border-2 border-amber-700/70 rounded-lg p-3 overflow-x-auto">
-            <svg
-              viewBox="-6 -6 112 87"
-              className="w-full min-w-[900px] h-auto font-mono"
-              role="img"
-              aria-label="Mapa de Furos Coordenados A..AB por 01..38 para Placa de Circuito Universal Ilhada 2.54mm"
-            >
-              {/* Classic Phenolic Universal Perfboard Amber/Brown Base */}
-              <rect
-                x="0"
-                y="0"
-                width={JP8_PCB_SPEC.widthMm}
-                height={JP8_PCB_SPEC.heightMm}
-                rx="1.5"
-                fill="#291d0e"
-                stroke="#d97706"
-                strokeWidth="0.5"
-              />
-
-              {/* Column Number Headers (01..38) along Top & Bottom */}
-              {Array.from({ length: JP8_PCB_SPEC.cols }, (_, idx) => {
-                const col = idx + 1;
-                const { xMm } = gridToMm(col, 1);
-                return (
-                  <g key={`col-hdr-${col}`}>
-                    <text
-                      x={xMm}
-                      y="1.6"
-                      fill={col % 5 === 0 || col === 16 ? '#fde047' : '#a1a1aa'}
-                      fontSize="1.15"
-                      textAnchor="middle"
-                      fontWeight={col % 5 === 0 || col === 16 ? 'bold' : 'normal'}
-                    >
-                      {col < 10 ? `0${col}` : col}
-                    </text>
-                    <text
-                      x={xMm}
-                      y={JP8_PCB_SPEC.heightMm - 0.6}
-                      fill={col % 5 === 0 || col === 16 ? '#fde047' : '#a1a1aa'}
-                      fontSize="1.15"
-                      textAnchor="middle"
-                    >
-                      {col < 10 ? `0${col}` : col}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Row Letter Headers (A..AB) along Left & Right */}
-              {Array.from({ length: JP8_PCB_SPEC.rows }, (_, idx) => {
-                const row = idx + 1;
-                const { yMm } = gridToMm(1, row);
-                const letter = rowToPerfboardLetter(row);
-                return (
-                  <g key={`row-hdr-${row}`}>
-                    <text
-                      x="1.1"
-                      y={yMm + 0.4}
-                      fill={row === 2 || row === 11 || row === 17 || row === 26 ? '#fde047' : '#a1a1aa'}
-                      fontSize="1.2"
-                      textAnchor="middle"
-                      fontWeight="bold"
-                    >
-                      {letter}
-                    </text>
-                    <text
-                      x={JP8_PCB_SPEC.widthMm - 1.1}
-                      y={yMm + 0.4}
-                      fill={row === 2 || row === 11 || row === 17 || row === 26 ? '#fde047' : '#a1a1aa'}
-                      fontSize="1.2"
-                      textAnchor="middle"
-                      fontWeight="bold"
-                    >
-                      {letter}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* All 38 x 28 = 1,064 Copper Island Rings of the Universal Perfboard */}
-              {Array.from({ length: JP8_PCB_SPEC.rows }, (_, rIdx) =>
-                Array.from({ length: JP8_PCB_SPEC.cols }, (__, cIdx) => {
-                  const col = cIdx + 1;
-                  const row = rIdx + 1;
-                  const { xMm, yMm } = gridToMm(col, row);
-                  return (
-                    <g key={`hole-${col}-${row}`}>
-                      <circle cx={xMm} cy={yMm} r="0.72" fill="none" stroke="#92400e" strokeWidth="0.22" />
-                      <circle cx={xMm} cy={yMm} r="0.32" fill="#090603" />
-                    </g>
-                  );
-                })
-              )}
-
-              {/* 1:1 DAC Outline on Perfboard */}
-              <rect
-                x={dacTopLeft.xMm}
-                y={dacTopLeft.yMm}
-                width={Number((dacBotRight.xMm - dacTopLeft.xMm).toFixed(2))}
-                height={Number((dacBotRight.yMm - dacTopLeft.yMm).toFixed(2))}
-                rx="0.8"
-                fill="none"
-                stroke="#c084fc"
-                strokeWidth="0.45"
-                strokeDasharray="1.2,0.7"
-              />
-
-              {/* Cartouche Danilo Kosky on Perfboard */}
-              <rect
-                x={cartouche.xMm}
-                y={cartouche.yMm}
-                width={cartouche.widthMm}
-                height={cartouche.heightMm}
-                rx="0.7"
-                fill="#1c1308"
-                stroke="#fbbf24"
-                strokeWidth="0.4"
-              />
-              <text
-                x={cartouche.xMm + cartouche.widthMm / 2}
-                y={cartouche.yMm + 6.8}
-                fill="#fef08a"
-                fontSize="2.5"
-                textAnchor="middle"
-                fontWeight="bold"
+              <button
+                onClick={() => setActiveDomainFilter('ALL')}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold cursor-pointer border ${
+                  activeDomainFilter === 'ALL'
+                    ? 'bg-white text-slate-950 border-white'
+                    : 'bg-slate-950 text-slate-300 border-slate-800'
+                }`}
               >
-                {cartouche.authorName}
-              </text>
-
-              {/* Solder Bridges & Point-to-Point Perfboard Paths */}
-              {PCB_TRACES.map((tr) => {
-                const style = DOMAIN_COLORS[tr.domain];
-                const pointsAttr = tr.pointsGrid
-                  .map((pt) => {
-                    const { xMm, yMm } = gridToMm(pt.col, pt.row);
-                    return `${xMm},${yMm}`;
-                  })
-                  .join(' ');
-                return (
-                  <polyline
-                    key={`perf-tr-${tr.id}`}
-                    points={pointsAttr}
-                    fill="none"
-                    stroke={style.stroke}
-                    strokeWidth="0.95"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    opacity="0.9"
+                Todos ({PCB_TRACES.length} redes)
+              </button>
+              {(Object.keys(DOMAIN_COLORS) as SignalDomain[]).map((dom) => (
+                <button
+                  key={dom}
+                  onClick={() => setActiveDomainFilter(activeDomainFilter === dom ? 'ALL' : dom)}
+                  className={`px-2 py-1 rounded text-[10px] font-mono font-bold cursor-pointer border flex items-center gap-1.5 ${
+                    activeDomainFilter === dom
+                      ? 'bg-slate-800 text-white border-white'
+                      : 'bg-slate-950 text-slate-300 border-slate-800'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full inline-block"
+                    style={{ backgroundColor: DOMAIN_COLORS[dom].stroke }}
                   />
-                );
-              })}
+                  {dom}
+                </button>
+              ))}
+            </div>
+          )}
 
-              {/* Active Component Pins Highlighted */}
-              {pads.map((p) => {
-                const style = DOMAIN_COLORS[p.domain];
-                return (
-                  <g key={`perf-pad-${p.id}`}>
-                    <circle
-                      cx={p.xMm}
-                      cy={p.yMm}
-                      r="0.92"
-                      fill={style.stroke}
-                      stroke="#000000"
-                      strokeWidth="0.15"
-                    />
-                    <circle cx={p.xMm} cy={p.yMm} r="0.34" fill="#000000" />
-                    <text
-                      x={p.xMm + 0.25}
-                      y={p.yMm - 1.1}
-                      fill="#ffffff"
-                      fontSize="0.85"
-                      textAnchor="start"
-                      fontWeight="bold"
-                      transform={`rotate(-55, ${p.xMm + 0.25}, ${p.yMm - 1.1})`}
-                    >
-                      {p.pinLabel}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-
-          {/* Interactive 10 Guided Perfboard Solder Bridges Checklist */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-5 space-y-1.5">
-              <div className="text-xs font-mono text-cyan-400 font-bold mb-2">
-                ROTEIRO DE SOLDAGEM NA PLACA UNIVERSAL (10 LIGAÇÕES PLANARES):
-              </div>
-              {PERFBOARD_SOLDER_BRIDGES.map((bridge) => {
-                const isSelected = bridge.id === selectedBridge.id;
-                const domainStyle = DOMAIN_COLORS[bridge.domain];
-                return (
-                  <button
-                    key={bridge.id}
-                    type="button"
-                    onClick={() => setSelectedBridgeId(bridge.id)}
-                    className={`w-full text-left p-2.5 rounded-lg border text-xs font-mono transition-colors ${
-                      isSelected
-                        ? 'bg-slate-800 border-cyan-400 text-slate-100'
-                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+          {/* Quick Interactive Locator Bar for All 9 Resistors & 2 Capacitors */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-800/80">
+            <span className="text-[10px] font-mono uppercase text-amber-300 font-bold mr-1">
+              Localizar Resistor / Capacitor na Placa (Orientação Real + 2 Furos):
+            </span>
+            <button
+              onClick={() => setSelectedPassiveId(null)}
+              className={`px-2 py-1 rounded text-[10px] font-mono font-bold cursor-pointer border ${
+                selectedPassiveId === null
+                  ? 'bg-amber-400 text-slate-950 border-amber-300'
+                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+              }`}
+            >
+              Mostrar Todos ({PCB_PASSIVE_COMPONENTS.length})
+            </button>
+            {PCB_PASSIVE_COMPONENTS.map((pas) => {
+              const isSel = selectedPassiveId === pas.id;
+              const coordSummary =
+                pas.orientation === 'VERTICAL'
+                  ? `VERT C${pas.col1}:L${String(pas.row1).padStart(2, '0')}→L${String(pas.row2).padStart(2, '0')}`
+                  : `HORIZ L${String(pas.row1).padStart(2, '0')}:C${pas.col1}→C${pas.col2}`;
+              return (
+                <button
+                  key={pas.id}
+                  onClick={() => setSelectedPassiveId(isSel ? null : pas.id)}
+                  onMouseEnter={() => setSelectedPassiveId(pas.id)}
+                  data-testid={`locate-passive-${pas.id}`}
+                  className={`px-2 py-1 rounded text-[10px] font-mono font-bold cursor-pointer border flex items-center gap-1.5 transition-all ${
+                    isSel
+                      ? 'bg-amber-500/25 text-amber-200 border-amber-400 ring-1 ring-amber-400'
+                      : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-amber-500/50'
+                  }`}
+                >
+                  <span
+                    className={`px-1 py-0.2 rounded text-[9px] font-extrabold ${
+                      pas.orientation === 'VERTICAL'
+                        ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-sky-500/25 text-sky-300 border border-sky-500/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-amber-400">{bridge.id}</span>
-                      <span className={`px-1.5 py-0.5 text-[10px] rounded border ${domainStyle.badge}`}>
-                        {bridge.wireType.replace(/_/g, ' ')}
-                      </span>
-                    </div>
-                    <div className="font-sans font-semibold text-slate-100 mt-1">{bridge.netName}</div>
-                    <div className="text-[11px] text-cyan-300 mt-0.5">
-                      {bridge.fromCoord} ──► {bridge.toCoord}
-                    </div>
-                  </button>
-                );
-              })}
+                    {pas.orientation === 'VERTICAL' ? '↕ VERT' : '↔ HORIZ'}
+                  </span>
+                  <span className="text-white">{pas.designator}</span>
+                  <span className="text-amber-300">({pas.valueLabel})</span>
+                  <span className="text-slate-400 text-[9px] tabular-nums">[{coordSummary}]</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Main Interactive 57x74 Perfboard Canvas + Side Inspector / Real Photo Reference */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Interactive SVG Board Canvas (8 cols on XL) */}
+          <div className="xl:col-span-8 bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col items-center">
+            <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-800 text-xs font-mono">
+              <div className="flex items-center gap-2 text-emerald-300 font-bold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <span>
+                  PLACA VERDE 57 × 74 FUROS (150×200mm) · DRC:{' '}
+                  {drcReport.passed ? '0 CRUZAMENTOS / 0 COLISÕES (100% PLANAR)' : 'ALERTA DRC'}
+                </span>
+              </div>
+              <div className="text-slate-400 text-[11px]">
+                Passe o mouse sobre qualquer furo (`C01..C57`, `L001..L074`) ou fio rígido CAT6 para ver coordenadas e corte em mm
+              </div>
             </div>
 
-            <div className="lg:col-span-7 bg-slate-950 border border-slate-800 rounded-lg p-4 space-y-4">
-              <div className="border-b border-slate-800 pb-3">
-                <div className="text-xs font-mono text-amber-400 font-bold">
-                  DETALHE DA PONTE SELECIONADA · {selectedBridge.id}
-                </div>
-                <h4 className="text-base font-bold text-slate-100 mt-0.5">{selectedBridge.netName}</h4>
+            {/* Interactive SVG Viewport of the 150mm x 200mm (57x74 holes) Perfboard */}
+            <div className="w-full overflow-x-auto flex justify-center bg-slate-950 p-3 rounded-lg border border-slate-800">
+              <svg
+                viewBox="0 0 150 200"
+                className="w-full max-w-[660px] h-auto select-none rounded shadow-2xl"
+                data-testid="pcb-57x74-interactive-svg"
+              >
+                <defs>
+                  {/* Striped patterns for white/color CAT6 wires */}
+                  <pattern id="cat6-white-blue" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect width="1.3" height="2.4" fill="#f8fafc" />
+                    <rect x="1.3" width="1.1" height="2.4" fill="#2563eb" />
+                  </pattern>
+                  <pattern id="cat6-white-orange" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect width="1.3" height="2.4" fill="#fff7ed" />
+                    <rect x="1.3" width="1.1" height="2.4" fill="#ea580c" />
+                  </pattern>
+                  <pattern id="cat6-white-green" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect width="1.3" height="2.4" fill="#f0fdf4" />
+                    <rect x="1.3" width="1.1" height="2.4" fill="#16a34a" />
+                  </pattern>
+                  <pattern id="cat6-white-brown" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect width="1.3" height="2.4" fill="#fafaf9" />
+                    <rect x="1.3" width="1.1" height="2.4" fill="#92400e" />
+                  </pattern>
+                </defs>
+
+                {/* Board Substrate Background (Realistic Green FR4 Perfboard matching user's photo, or White in Toner mode) */}
+                <rect
+                  x="0"
+                  y="0"
+                  width="150"
+                  height="200"
+                  rx="2.5"
+                  fill={isMonochromeView ? '#ffffff' : isBottomSolderView ? '#0c3b23' : '#115e38'}
+                  stroke={isMonochromeView ? '#000000' : '#34d399'}
+                  strokeWidth="0.7"
+                />
+
+                {/* 4 Corner M3 Mounting Holes (matching user's 57x74 green PCB photo) */}
+                {[
+                  { x: 4.0, y: 4.0 },
+                  { x: 146.0, y: 4.0 },
+                  { x: 4.0, y: 196.0 },
+                  { x: 146.0, y: 196.0 },
+                ].map((mh, idx) => (
+                  <g key={idx}>
+                    <circle
+                      cx={mh.x}
+                      cy={mh.y}
+                      r="2.2"
+                      fill={isMonochromeView ? '#000000' : '#eab308'}
+                    />
+                    <circle cx={mh.x} cy={mh.y} r="1.3" fill="#09090b" />
+                  </g>
+                ))}
+
+                {/* Silkscreen 5x5 White Dashed Grid Lines (exact replica of the user's 57x74 board photo!) */}
+                {!isMonochromeView && (
+                  <g opacity="0.45">
+                    {Array.from({ length: 11 }, (_, i) => (i + 1) * 5).map((col5) => {
+                      const x = (gridToMm(col5, 1).xMm + gridToMm(col5 + 1, 1).xMm) / 2;
+                      return (
+                        <line
+                          key={`vline-${col5}`}
+                          x1={x}
+                          y1="5.8"
+                          x2={x}
+                          y2="194.2"
+                          stroke="#ecfdf5"
+                          strokeWidth="0.22"
+                          strokeDasharray="1.2,0.8"
+                        />
+                      );
+                    })}
+                    {Array.from({ length: 14 }, (_, i) => (i + 1) * 5).map((row5) => {
+                      const y = (gridToMm(1, row5).yMm + gridToMm(1, row5 + 1).yMm) / 2;
+                      return (
+                        <line
+                          key={`hline-${row5}`}
+                          x1="2.5"
+                          y1={y}
+                          x2="147.5"
+                          y2={y}
+                          stroke="#ecfdf5"
+                          strokeWidth="0.22"
+                          strokeDasharray="1.2,0.8"
+                        />
+                      );
+                    })}
+                  </g>
+                )}
+
+                {/* Top & Bottom Column Letters (A..Z, A..Z, A..E for Cols 1..57) + Right Edge Row Numbers (001..074) */}
+                {!isMonochromeView && (
+                  <g>
+                    {Array.from({ length: 57 }, (_, i) => i + 1).map((col) => {
+                      const { xMm } = gridToMm(col, 1);
+                      const letter = colToSilkscreenLetter(col);
+                      return (
+                        <g key={`col-lbl-${col}`}>
+                          <text
+                            x={xMm}
+                            y="5.3"
+                            textAnchor="middle"
+                            fontSize="1.35"
+                            fontFamily="monospace"
+                            fontWeight="bold"
+                            fill={col % 5 === 0 ? '#fde047' : '#d1fae5'}
+                          >
+                            {letter}
+                          </text>
+                          <text
+                            x={xMm}
+                            y="196.2"
+                            textAnchor="middle"
+                            fontSize="1.2"
+                            fontFamily="monospace"
+                            fill="#a7f3d0"
+                          >
+                            {String(col).padStart(2, '0')}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {Array.from({ length: 74 }, (_, i) => i + 1).map((row) => {
+                      const { yMm } = gridToMm(1, row);
+                      return (
+                        <text
+                          key={`row-lbl-${row}`}
+                          x="148.6"
+                          y={yMm + 0.45}
+                          textAnchor="end"
+                          fontSize="1.25"
+                          fontFamily="monospace"
+                          fontWeight="bold"
+                          fill={row % 5 === 0 ? '#fde047' : '#d1fae5'}
+                        >
+                          {rowToSilkscreenNumber(row)}
+                        </text>
+                      );
+                    })}
+                  </g>
+                )}
+
+                {/* Full 57 x 74 Perfboard Background Through-Holes (4,218 copper island pads!) */}
+                {!isMonochromeView && (
+                  <g opacity="0.42">
+                    {Array.from({ length: 74 }, (_, rIdx) => rIdx + 1).map((row) =>
+                      Array.from({ length: 57 }, (_, cIdx) => cIdx + 1).map((col) => {
+                        const x = Number((JP8_PCB_SPEC.originOffsetXMm + (col - 1) * 2.54).toFixed(2));
+                        const y = Number((JP8_PCB_SPEC.originOffsetYMm + (row - 1) * 2.54).toFixed(2));
+                        return (
+                          <g key={`hole-${col}-${row}`}>
+                            <circle
+                              cx={x}
+                              cy={y}
+                              r="0.78"
+                              fill="none"
+                              stroke={isBottomSolderView ? '#d97706' : '#94a3b8'}
+                              strokeWidth="0.24"
+                            />
+                            <circle cx={x} cy={y} r="0.38" fill="#051b11" />
+                          </g>
+                        );
+                      })
+                    )}
+                  </g>
+                )}
+
+                {/* Component Footprints & Physical Bodies (Top View & Bottom Ghost Outline) */}
+                {fabMode !== 'TONER_TRANSFER_COPPER' && (
+                  <g>
+                    {/* 1. GY-PCM5102A Purple DAC Module at Top Rear (Cols 8.4..21.0, Rows 1.5..8.2, 32.0x17.0mm 1:1) */}
+                    {(() => {
+                      const tl = gridToMm(8.4, 1.5);
+                      const br = gridToMm(21.0, 8.2);
+                      const p2 = gridToMm(10.5, 1.5);
+                      return (
+                        <g opacity={isBottomSolderView ? 0.35 : 0.95}>
+                          <rect
+                            x={tl.xMm}
+                            y={tl.yMm}
+                            width={br.xMm - tl.xMm}
+                            height={br.yMm - tl.yMm}
+                            rx="1.2"
+                            fill={isMonochromeView ? 'none' : '#4c1d95'}
+                            stroke={isMonochromeView ? '#000000' : '#c084fc'}
+                            strokeWidth="0.6"
+                          />
+                          {/* North-facing 3.5mm P2 Stereo Line-Out Jack */}
+                          <rect
+                            x={p2.xMm - 3.0}
+                            y={tl.yMm + 0.2}
+                            width="6.0"
+                            height="5.5"
+                            fill={isMonochromeView ? 'none' : '#18181b'}
+                            stroke={isMonochromeView ? '#000000' : '#e4e4e7'}
+                            strokeWidth="0.4"
+                          />
+                          <rect
+                            x={p2.xMm - 2.0}
+                            y="0.6"
+                            width="4.0"
+                            height={tl.yMm - 0.4}
+                            fill={isMonochromeView ? '#000000' : '#38bdf8'}
+                          />
+                          <text
+                            x={tl.xMm + (br.xMm - tl.xMm) / 2 - 1.5}
+                            y={tl.yMm + 7.5}
+                            textAnchor="middle"
+                            fontSize="2.1"
+                            fontFamily="monospace"
+                            fontWeight="bold"
+                            fill={isMonochromeView ? '#000000' : '#f3e8ff'}
+                          >
+                            DAC GY-PCM5102A
+                          </text>
+                          <text
+                            x={tl.xMm + (br.xMm - tl.xMm) / 2 - 1.5}
+                            y={tl.yMm + 9.8}
+                            textAnchor="middle"
+                            fontSize="1.35"
+                            fontFamily="monospace"
+                            fill={isMonochromeView ? '#000000' : '#fde047'}
+                          >
+                            ▲ P2 OUT (TRASEIRA)
+                          </text>
+                          <text
+                            x={tl.xMm + (br.xMm - tl.xMm) / 2 - 1.5}
+                            y={tl.yMm + 12.1}
+                            textAnchor="middle"
+                            fontSize="1.15"
+                            fontFamily="monospace"
+                            fill={isMonochromeView ? '#000000' : '#7dd3fc'}
+                          >
+                            SCK/FMT/FLT/DEMP=GND | XSMT=3.3V
+                          </text>
+                        </g>
+                      );
+                    })()}
+
+                    {/* 2. P2 TRS MIDI IN Jack at Top Rear (Cols 37.5..40.5, Rows 1.5..5.0) + 6N138 Optocoupler */}
+                    {(() => {
+                      const tl = gridToMm(37.5, 1.5);
+                      const br = gridToMm(40.5, 5.0);
+                      const p2 = gridToMm(39.0, 1.5);
+                      const optoTL = gridToMm(38.5, 8.5);
+                      const optoBR = gridToMm(42.5, 12.5);
+                      return (
+                        <g opacity={isBottomSolderView ? 0.35 : 0.95}>
+                          <rect
+                            x={tl.xMm}
+                            y={tl.yMm}
+                            width={br.xMm - tl.xMm}
+                            height={br.yMm - tl.yMm}
+                            rx="0.8"
+                            fill={isMonochromeView ? 'none' : '#1e293b'}
+                            stroke={isMonochromeView ? '#000000' : '#fbbf24'}
+                            strokeWidth="0.55"
+                          />
+                          <rect
+                            x={p2.xMm - 2.0}
+                            y="0.6"
+                            width="4.0"
+                            height={tl.yMm - 0.4}
+                            fill={isMonochromeView ? '#000000' : '#f59e0b'}
+                          />
+                          <text
+                            x={p2.xMm}
+                            y={tl.yMm + 4.5}
+                            textAnchor="middle"
+                            fontSize="1.45"
+                            fontFamily="monospace"
+                            fontWeight="bold"
+                            fill={isMonochromeView ? '#000000' : '#fde047'}
+                          >
+                            ▲ P2 TRS MIDI
+                          </text>
+
+                          {/* 6N138 DIP-8 Optocoupler */}
+                          <rect
+                            x={optoTL.xMm}
+                            y={optoTL.yMm}
+                            width={optoBR.xMm - optoTL.xMm}
+                            height={optoBR.yMm - optoTL.yMm}
+                            rx="0.6"
+                            fill={isMonochromeView ? 'none' : '#18181b'}
+                            stroke={isMonochromeView ? '#000000' : '#fbbf24'}
+                            strokeWidth="0.5"
+                          />
+                          <text
+                            x={(optoTL.xMm + optoBR.xMm) / 2}
+                            y={(optoTL.yMm + optoBR.yMm) / 2 + 0.6}
+                            textAnchor="middle"
+                            fontSize="1.65"
+                            fontFamily="monospace"
+                            fontWeight="bold"
+                            fill={isMonochromeView ? '#000000' : '#fde047'}
+                          >
+                            6N138
+                          </text>
+                        </g>
+                      );
+                    })()}
+
+                    {/* 3. Teensy 4.1 HORIZONTAL in Upper-Middle Zone (Cols 17..40, Rows 16..22, 61.0x17.8mm) */}
+                    {(() => {
+                      const tl = gridToMm(16.5, 15.4);
+                      const br = gridToMm(40.5, 22.6);
+                      return (
+                        <g opacity={isBottomSolderView ? 0.35 : 0.95}>
+                          <rect
+                            x={tl.xMm}
+                            y={tl.yMm}
+                            width={br.xMm - tl.xMm}
+                            height={br.yMm - tl.yMm}
+                            rx="1.2"
+                            fill={isMonochromeView ? 'none' : '#064e3b'}
+                            stroke={isMonochromeView ? '#000000' : '#34d399'}
+                            strokeWidth="0.65"
+                          />
+                          {/* Micro-USB Connector on Left Edge (Col 17) */}
+                          <rect
+                            x={tl.xMm - 1.4}
+                            y={tl.yMm + 5.0}
+                            width="3.6"
+                            height="8.0"
+                            rx="0.4"
+                            fill={isMonochromeView ? 'none' : '#94a3b8'}
+                            stroke="#e2e8f0"
+                            strokeWidth="0.35"
+                          />
+                          {/* i.MX RT1062 MCU Chip */}
+                          <rect
+                            x={(tl.xMm + br.xMm) / 2 - 5.5}
+                            y={(tl.yMm + br.yMm) / 2 - 4.2}
+                            width="11.0"
+                            height="8.4"
+                            rx="0.5"
+                            fill={isMonochromeView ? 'none' : '#09090b'}
+                            stroke="#475569"
+                            strokeWidth="0.4"
+                          />
+                          <text
+                            x={(tl.xMm + br.xMm) / 2}
+                            y={(tl.yMm + br.yMm) / 2 - 0.4}
+                            textAnchor="middle"
+                            fontSize="2.35"
+                            fontFamily="monospace"
+                            fontWeight="bold"
+                            fill={isMonochromeView ? '#000000' : '#ecfdf5'}
+                          >
+                            TEENSY 4.1 HORIZONTAL (C17..C40)
+                          </text>
+                          <text
+                            x={(tl.xMm + br.xMm) / 2}
+                            y={(tl.yMm + br.yMm) / 2 + 2.2}
+                            textAnchor="middle"
+                            fontSize="1.35"
+                            fontFamily="monospace"
+                            fill={isMonochromeView ? '#000000' : '#6ee7b7'}
+                          >
+                            LINHA 016 (TOPO I2S/GND) · LINHA 022 (BASE SPI TFT/MIDI RX1)
+                          </text>
+                        </g>
+                      );
+                    })()}
+
+                    {/* 4. 2.8" ILI9341 SPI TFT Display HORIZONTAL in Lower-Middle Zone (Cols 12.0..45.8, Rows 34.0..53.7, 86.0x50.0mm) */}
+                    {(() => {
+                      const tl = gridToMm(12.0, 34.0);
+                      const br = gridToMm(45.8, 53.7);
+                      const dockTL = gridToMm(24.5, 33.2);
+                      const dockBR = gridToMm(34.5, 34.8);
+                      const screenX = tl.xMm + 7.5;
+                      const screenY = tl.yMm + 4.2;
+                      const screenW = br.xMm - tl.xMm - 15.0;
+                      const screenH = br.yMm - tl.yMm - 7.0;
+                      return (
+                        <g opacity={isBottomSolderView ? 0.3 : 0.96}>
+                          {/* Red ILI9341 Module PCB Body (86.0mm x 50.0mm Horizontal) */}
+                          <rect
+                            x={tl.xMm}
+                            y={tl.yMm}
+                            width={br.xMm - tl.xMm}
+                            height={br.yMm - tl.yMm}
+                            rx="1.6"
+                            fill={isMonochromeView ? 'none' : '#7f1d1d'}
+                            stroke={isMonochromeView ? '#000000' : '#f87171'}
+                            strokeWidth="0.7"
+                          />
+                          {/* 4 Corner Mounting Holes of the 2.8" TFT Module */}
+                          {[
+                            { x: tl.xMm + 3.0, y: tl.yMm + 3.0 },
+                            { x: br.xMm - 3.0, y: tl.yMm + 3.0 },
+                            { x: tl.xMm + 3.0, y: br.yMm - 3.0 },
+                            { x: br.xMm - 3.0, y: br.yMm - 3.0 },
+                          ].map((c, idx) => (
+                            <circle
+                              key={idx}
+                              cx={c.x}
+                              cy={c.y}
+                              r="1.3"
+                              fill="#09090b"
+                              stroke="#fca5a5"
+                              strokeWidth="0.35"
+                            />
+                          ))}
+                          {/* Active 2.8" 320x240 Landscape TFT Glass Screen */}
+                          <rect
+                            x={screenX}
+                            y={screenY}
+                            width={screenW}
+                            height={screenH}
+                            rx="1.0"
+                            fill={isMonochromeView ? 'none' : '#090d16'}
+                            stroke={isMonochromeView ? '#000000' : '#38bdf8'}
+                            strokeWidth="0.55"
+                          />
+                          {!isMonochromeView && (
+                            <g>
+                              <rect
+                                x={screenX + 2}
+                                y={screenY + 2}
+                                width={screenW - 4}
+                                height="5.5"
+                                rx="0.6"
+                                fill="#1e293b"
+                              />
+                              <text
+                                x={screenX + screenW / 2}
+                                y={screenY + 5.7}
+                                textAnchor="middle"
+                                fontSize="2.2"
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                                fill="#38bdf8"
+                              >
+                                ROLAND JUPITER-8 · 320×240 TURBO 16 MHz (30-45 FPS)
+                              </text>
+                              <text
+                                x={screenX + screenW / 2}
+                                y={screenY + screenH / 2 - 1}
+                                textAnchor="middle"
+                                fontSize="2.7"
+                                fontFamily="sans-serif"
+                                fontWeight="bold"
+                                fill="#f8fafc"
+                              >
+                                TELA TFT 2.8&quot; ILI9341 NA HORIZONTAL (86×50mm)
+                              </text>
+                              <text
+                                x={screenX + screenW / 2}
+                                y={screenY + screenH / 2 + 3.2}
+                                textAnchor="middle"
+                                fontSize="1.65"
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                                fill="#34d399"
+                              >
+                                PLUGADA DIRETO NA PLACA (LINHA 034 · C25..C34) · SEM CHICOTES!
+                              </text>
+                              <text
+                                x={screenX + screenW / 2}
+                                y={screenY + screenH / 2 + 6.8}
+                                textAnchor="middle"
+                                fontSize="1.4"
+                                fontFamily="monospace"
+                                fill="#fcd34d"
+                              >
+                                SCK c/ 47Ω · MOSI c/ 33Ω · SDO(MISO)=NC ISOLADO · STAR GND_TFT
+                              </text>
+                            </g>
+                          )}
+                          {/* Direct On-Board 10-Pin Female Socket Bar at Row 034 (Cols 25..34) */}
+                          <rect
+                            x={dockTL.xMm}
+                            y={dockTL.yMm}
+                            width={dockBR.xMm - dockTL.xMm}
+                            height={dockBR.yMm - dockTL.yMm}
+                            fill={isMonochromeView ? 'none' : '#09090b'}
+                            stroke="#a78bfa"
+                            strokeWidth="0.55"
+                          />
+                        </g>
+                      );
+                    })()}
+                  </g>
+                )}
+
+                {/* Molded Rigid CAT6 24 AWG Solid-Core Wires / Copper Traces */}
+                {fabMode !== 'TONER_TRANSFER_TOP_SILK' && (
+                  <g>
+                    {PCB_TRACES.map((tr) => {
+                      const matchesDomain =
+                        activeDomainFilter === 'ALL' || tr.domain === activeDomainFilter;
+                      const matchesCat6 =
+                        activeCat6Filter === 'ALL' || tr.cat6ColorId === activeCat6Filter;
+                      const isVisible = matchesDomain && matchesCat6;
+                      const isHovered = hoveredTraceId === tr.id;
+
+                      const pts = tr.pointsGrid
+                        .map((pt) => {
+                          const { xMm, yMm } = gridToMm(pt.col, pt.row);
+                          return `${xMm},${yMm}`;
+                        })
+                        .join(' ');
+
+                      const cat6Spec = tr.cat6ColorId ? CAT6_WIRE_PALETTE[tr.cat6ColorId] : undefined;
+                      let strokeColor = DOMAIN_COLORS[tr.domain].stroke;
+
+                      if (isMonochromeView) {
+                        strokeColor = '#000000';
+                      } else if (colorMode === 'CAT6_JACKET' && cat6Spec) {
+                        if (cat6Spec.colorId === 'CAT6_WHITE_BLUE') strokeColor = 'url(#cat6-white-blue)';
+                        else if (cat6Spec.colorId === 'CAT6_WHITE_ORANGE') strokeColor = 'url(#cat6-white-orange)';
+                        else if (cat6Spec.colorId === 'CAT6_WHITE_GREEN') strokeColor = 'url(#cat6-white-green)';
+                        else if (cat6Spec.colorId === 'CAT6_WHITE_BROWN') strokeColor = 'url(#cat6-white-brown)';
+                        else strokeColor = cat6Spec.jacketHex;
+                      }
+
+                      return (
+                        <g
+                          key={tr.id}
+                          opacity={isVisible ? 1 : 0.12}
+                          onMouseEnter={() => setHoveredTraceId(tr.id)}
+                          onMouseLeave={() => setHoveredTraceId(null)}
+                          className="cursor-pointer"
+                        >
+                          {/* Outer casing shadow for realistic 24 AWG CAT6 insulated solid wire */}
+                          {!isMonochromeView && (
+                            <polyline
+                              points={pts}
+                              fill="none"
+                              stroke="#020617"
+                              strokeWidth={isHovered ? tr.widthMm + 0.9 : tr.widthMm + 0.45}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          )}
+                          <polyline
+                            points={pts}
+                            fill="none"
+                            stroke={strokeColor}
+                            strokeWidth={isHovered ? tr.widthMm + 0.4 : tr.widthMm}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          {/* 90-degree Pliers Bend Markers on Intermediate Vertices */}
+                          {!isMonochromeView &&
+                            tr.pointsGrid.slice(1, -1).map((bendPt, bIdx) => {
+                              const { xMm, yMm } = gridToMm(bendPt.col, bendPt.row);
+                              return (
+                                <circle
+                                  key={`${tr.id}-bend-${bIdx}`}
+                                  cx={xMm}
+                                  cy={yMm}
+                                  r={isHovered ? 0.85 : 0.52}
+                                  fill="#09090b"
+                                  stroke="#38bdf8"
+                                  strokeWidth="0.28"
+                                />
+                              );
+                            })}
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
+
+                {/* Active Component Pads (88 THT Solder Islands) */}
+                <g>
+                  {pads.map((p) => {
+                    const isHovered = hoveredPad?.id === p.id;
+                    const padColor = isMonochromeView ? '#000000' : DOMAIN_COLORS[p.domain].stroke;
+                    const rOuter = p.outerDiameterMm / 2;
+                    return (
+                      <g
+                        key={p.id}
+                        onMouseEnter={() => setHoveredPad(p)}
+                        onMouseLeave={() => setHoveredPad(null)}
+                        className="cursor-pointer"
+                      >
+                        {p.isSquare ? (
+                          <rect
+                            x={p.xMm - rOuter}
+                            y={p.yMm - rOuter}
+                            width={p.outerDiameterMm}
+                            height={p.outerDiameterMm}
+                            fill={padColor}
+                            stroke={isHovered ? '#ffffff' : '#09090b'}
+                            strokeWidth={isHovered ? 0.45 : 0.2}
+                          />
+                        ) : (
+                          <circle
+                            cx={p.xMm}
+                            cy={p.yMm}
+                            r={isHovered ? rOuter + 0.35 : rOuter}
+                            fill={padColor}
+                            stroke={isHovered ? '#ffffff' : '#09090b'}
+                            strokeWidth={isHovered ? 0.45 : 0.2}
+                          />
+                        )}
+                        <circle
+                          cx={p.xMm}
+                          cy={p.yMm}
+                          r={p.drillMm / 2}
+                          fill={isMonochromeView ? '#ffffff' : '#09090b'}
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+
+                {/* Official Engineering Cartouche: Danilo Kosky */}
+                {(() => {
+                  const c = JP8_PCB_SPEC.authorCartouche;
+                  return (
+                    <g>
+                      <rect
+                        x={c.xMm}
+                        y={c.yMm}
+                        width={c.widthMm}
+                        height={c.heightMm}
+                        rx="0.8"
+                        fill={isMonochromeView ? '#ffffff' : '#090d16'}
+                        stroke={isMonochromeView ? '#000000' : '#f59e0b'}
+                        strokeWidth="0.55"
+                      />
+                      <text
+                        x={c.xMm + c.widthMm / 2}
+                        y={c.yMm + 3.4}
+                        textAnchor="middle"
+                        fontSize="1.35"
+                        fontFamily="monospace"
+                        fontWeight="bold"
+                        fill={isMonochromeView ? '#000000' : '#fcd34d'}
+                      >
+                        {c.projectTitle}
+                      </text>
+                      <text
+                        x={c.xMm + c.widthMm / 2}
+                        y={c.yMm + 9.2}
+                        textAnchor="middle"
+                        fontSize="3.5"
+                        fontFamily="sans-serif"
+                        fontWeight="900"
+                        fill={isMonochromeView ? '#000000' : '#ffffff'}
+                      >
+                        {c.authorName}
+                      </text>
+                      <text
+                        x={c.xMm + c.widthMm / 2}
+                        y={c.yMm + 13.2}
+                        textAnchor="middle"
+                        fontSize="1.25"
+                        fontFamily="monospace"
+                        fontWeight="bold"
+                        fill={isMonochromeView ? '#000000' : '#34d399'}
+                      >
+                        {c.revision}
+                      </text>
+                    </g>
+                  );
+                })()}
+
+                {/* Top Silkscreen / Component Title Overlay Badges, Pin Micro-Labels & True-Axis Resistors */}
+                {fabMode !== 'TONER_TRANSFER_COPPER' && (
+                  <g>
+                    {!isMonochromeView && !isBottomSolderView && (
+                      <g pointerEvents="none">
+                        {/* DAC Title Badge & Pin Micro-Labels */}
+                        {(() => {
+                          const tl = gridToMm(8.4, 1.5);
+                          const br = gridToMm(21.0, 8.2);
+                          const cx = tl.xMm + (br.xMm - tl.xMm) / 2 - 2.2;
+                          return (
+                            <g>
+                              <rect
+                                x={cx - 11.4}
+                                y={tl.yMm + 5.0}
+                                width="22.8"
+                                height="5.8"
+                                rx="0.7"
+                                fill="#1e1035"
+                                fillOpacity="0.93"
+                                stroke="#c084fc"
+                                strokeWidth="0.3"
+                              />
+                              <text
+                                x={cx}
+                                y={tl.yMm + 7.5}
+                                textAnchor="middle"
+                                fontSize="1.95"
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                                fill="#f3e8ff"
+                              >
+                                DAC GY-PCM5102A
+                              </text>
+                              <text
+                                x={cx}
+                                y={tl.yMm + 9.7}
+                                textAnchor="middle"
+                                fontSize="1.2"
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                                fill="#fde047"
+                              >
+                                ▲ P2 LINE OUT (TRASEIRA)
+                              </text>
+                              {/* DAC Vertical 6-Pin Dock Micro-Labels at Col 21 (L002..L007) */}
+                              {[
+                                { row: 2, lbl: 'VIN', color: '#fda4af' },
+                                { row: 3, lbl: 'GND', color: '#7dd3fc' },
+                                { row: 4, lbl: 'LCK', color: '#86efac' },
+                                { row: 5, lbl: 'DIN', color: '#fdba74' },
+                                { row: 6, lbl: 'BCK', color: '#93c5fd' },
+                                { row: 7, lbl: 'SCK=0V', color: '#7dd3fc' },
+                              ].map((pin) => {
+                                const pt = gridToMm(21, pin.row);
+                                return (
+                                  <text
+                                    key={`dac-pin-${pin.row}`}
+                                    x={pt.xMm - 1.35}
+                                    y={pt.yMm + 0.35}
+                                    textAnchor="end"
+                                    fontSize="0.95"
+                                    fontFamily="monospace"
+                                    fontWeight="bold"
+                                    fill={pin.color}
+                                  >
+                                    {pin.lbl}
+                                  </text>
+                                );
+                              })}
+                              {/* DAC Bottom Auxiliary 6-Pin Bar Micro-Labels at Row 008 (Cols 11..16) */}
+                              {[
+                                { col: 11, lbl: 'FLT' },
+                                { col: 12, lbl: 'DEMP' },
+                                { col: 13, lbl: 'XSMT' },
+                                { col: 14, lbl: 'FMT' },
+                                { col: 15, lbl: '3V3' },
+                                { col: 16, lbl: 'AGND' },
+                              ].map((aux) => {
+                                const pt = gridToMm(aux.col, 8);
+                                return (
+                                  <text
+                                    key={`dac-aux-${aux.col}`}
+                                    x={pt.xMm}
+                                    y={pt.yMm - 1.25}
+                                    textAnchor="middle"
+                                    fontSize="0.82"
+                                    fontFamily="monospace"
+                                    fontWeight="bold"
+                                    fill={aux.col === 13 || aux.col === 15 ? '#fda4af' : '#7dd3fc'}
+                                  >
+                                    {aux.lbl}
+                                  </text>
+                                );
+                              })}
+                            </g>
+                          );
+                        })()}
+
+                        {/* Teensy 4.1 Horizontal Title Badge & Active Pin Micro-Labels */}
+                        {(() => {
+                          const tl = gridToMm(16.5, 15.4);
+                          const br = gridToMm(40.5, 22.6);
+                          const cx = (tl.xMm + br.xMm) / 2 + 2.5;
+                          const cy = (tl.yMm + br.yMm) / 2;
+                          return (
+                            <g>
+                              <rect
+                                x={cx - 19.5}
+                                y={cy - 2.7}
+                                width="39.0"
+                                height="5.4"
+                                rx="0.7"
+                                fill="#022c22"
+                                fillOpacity="0.94"
+                                stroke="#34d399"
+                                strokeWidth="0.32"
+                              />
+                              <text
+                                x={cx}
+                                y={cy - 0.35}
+                                textAnchor="middle"
+                                fontSize="2.0"
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                                fill="#ecfdf5"
+                              >
+                                TEENSY 4.1 HORIZONTAL (C17..C40)
+                              </text>
+                              <text
+                                x={cx}
+                                y={cy + 1.75}
+                                textAnchor="middle"
+                                fontSize="1.15"
+                                fontFamily="monospace"
+                                fill="#6ee7b7"
+                              >
+                                L016 (TOPO I2S/GND) · L022 (BASE SPI TFT/P0 RX1)
+                              </text>
+
+                              {/* Teensy Top Row (L016) Active Pin Micro-Labels */}
+                              {[
+                                { col: 17, lbl: 'VIN' },
+                                { col: 18, lbl: 'GND' },
+                                { col: 19, lbl: '3V3' },
+                                { col: 21, lbl: 'P22' },
+                                { col: 22, lbl: '21:BCK' },
+                                { col: 23, lbl: '20:LCK' },
+                                { col: 24, lbl: '19:SCL' },
+                                { col: 25, lbl: '18:SDA' },
+                                { col: 29, lbl: '14:A0' },
+                                { col: 30, lbl: '13:SCK' },
+                                { col: 31, lbl: 'GND' },
+                              ].map((tp) => {
+                                const pt = gridToMm(tp.col, 16);
+                                return (
+                                  <text
+                                    key={`t41-top-lbl-${tp.col}`}
+                                    x={pt.xMm}
+                                    y={pt.yMm + 1.75}
+                                    textAnchor="middle"
+                                    fontSize="0.82"
+                                    fontFamily="monospace"
+                                    fontWeight="bold"
+                                    fill="#a7f3d0"
+                                  >
+                                    {tp.lbl}
+                                  </text>
+                                );
+                              })}
+
+                              {/* Teensy Bottom Row (L022) Active Pin Micro-Labels */}
+                              {[
+                                { col: 17, lbl: 'GND' },
+                                { col: 18, lbl: '0:RX1' },
+                                { col: 20, lbl: '2:S0' },
+                                { col: 21, lbl: '3:S1' },
+                                { col: 22, lbl: '4:S2' },
+                                { col: 23, lbl: '5:S3' },
+                                { col: 25, lbl: '7:DIN' },
+                                { col: 26, lbl: '8:RST' },
+                                { col: 27, lbl: '9:DC' },
+                                { col: 28, lbl: '10:CS' },
+                                { col: 29, lbl: '11:MOSI' },
+                                { col: 30, lbl: '12:NC' },
+                                { col: 31, lbl: '3V3' },
+                              ].map((bp) => {
+                                const pt = gridToMm(bp.col, 22);
+                                return (
+                                  <text
+                                    key={`t41-bot-lbl-${bp.col}`}
+                                    x={pt.xMm}
+                                    y={pt.yMm - 1.25}
+                                    textAnchor="middle"
+                                    fontSize="0.82"
+                                    fontFamily="monospace"
+                                    fontWeight="bold"
+                                    fill="#fde047"
+                                  >
+                                    {bp.lbl}
+                                  </text>
+                                );
+                              })}
+                            </g>
+                          );
+                        })()}
+
+                        {/* Direct TFT Socket (Linha 034, Cols 25..34) Pin Micro-Labels */}
+                        {[
+                          { col: 25, lbl: '1:NC' },
+                          { col: 26, lbl: '2:RST' },
+                          { col: 27, lbl: '3:DC' },
+                          { col: 28, lbl: '4:CS' },
+                          { col: 29, lbl: '5:GND' },
+                          { col: 30, lbl: '6:SDI' },
+                          { col: 31, lbl: '7:GND' },
+                          { col: 32, lbl: '8:SCK' },
+                          { col: 33, lbl: '9:GND' },
+                          { col: 34, lbl: '10:3V3' },
+                        ].map((tp) => {
+                          const pt = gridToMm(tp.col, 34);
+                          return (
+                            <text
+                              key={`tft-pin-lbl-${tp.col}`}
+                              x={pt.xMm}
+                              y={pt.yMm + 2.25}
+                              textAnchor="middle"
+                              fontSize="0.85"
+                              fontFamily="monospace"
+                              fontWeight="bold"
+                              fill="#e2e8f0"
+                            >
+                              {tp.lbl}
+                            </text>
+                          );
+                        })}
+                      </g>
+                    )}
+
+                    {/* True-Orientation Axial THT Resistors (Vertical vs Horizontal Cylinders + Color Bands + Exact Hole Leads) */}
+                    {PCB_PASSIVE_COMPONENTS.map((pas) => {
+                      const p1 = gridToMm(pas.col1, pas.row1);
+                      const p2 = gridToMm(pas.col2, pas.row2);
+                      const mx = (p1.xMm + p2.xMm) / 2;
+                      const my = (p1.yMm + p2.yMm) / 2;
+                      const isVert = pas.orientation === 'VERTICAL';
+                      const isSelected = selectedPassiveId === pas.id;
+                      const isDimmed = selectedPassiveId !== null && !isSelected;
+
+                      // Realistic 1/4W Axial Resistor Body Dimensions oriented along the actual lead axis
+                      const bodyW = isVert ? 1.85 : pas.kind === 'CAPACITOR_DECOUPLING' ? 2.3 : 4.5;
+                      const bodyH = isVert ? 4.5 : pas.kind === 'CAPACITOR_DECOUPLING' ? 1.7 : 1.85;
+
+                      const calloutX = mx + pas.calloutOffsetMm.dx;
+                      const calloutY = my + pas.calloutOffsetMm.dy;
+                      const coordShort = isVert
+                        ? `C${pas.col1}:L${String(pas.row1).padStart(2, '0')}→L${String(pas.row2).padStart(2, '0')}`
+                        : `L${String(pas.row1).padStart(2, '0')}:C${pas.col1}→C${pas.col2}`;
+
+                      return (
+                        <g
+                          key={pas.id}
+                          opacity={isDimmed ? 0.28 : 1}
+                          onClick={() => setSelectedPassiveId(isSelected ? null : pas.id)}
+                          onMouseEnter={() => setSelectedPassiveId(pas.id)}
+                          className="cursor-pointer"
+                        >
+                          {/* Pulsing Highlight Rings on Exact Pin 1 and Pin 2 Holes when Selected */}
+                          {isSelected && !isMonochromeView && (
+                            <g>
+                              <circle
+                                cx={p1.xMm}
+                                cy={p1.yMm}
+                                r="1.9"
+                                fill="none"
+                                stroke="#fde047"
+                                strokeWidth="0.5"
+                                strokeDasharray="0.8,0.4"
+                              />
+                              <circle
+                                cx={p2.xMm}
+                                cy={p2.yMm}
+                                r="1.9"
+                                fill="none"
+                                stroke="#fde047"
+                                strokeWidth="0.5"
+                                strokeDasharray="0.8,0.4"
+                              />
+                            </g>
+                          )}
+
+                          {/* Metallic Tinned Lead Wire from Hole 1 (col1, row1) through Body to Hole 2 (col2, row2) */}
+                          <line
+                            x1={p1.xMm}
+                            y1={p1.yMm}
+                            x2={p2.xMm}
+                            y2={p2.yMm}
+                            stroke={isMonochromeView ? '#000000' : '#020617'}
+                            strokeWidth={isSelected ? '1.35' : '1.05'}
+                            strokeLinecap="round"
+                          />
+                          <line
+                            x1={p1.xMm}
+                            y1={p1.yMm}
+                            x2={p2.xMm}
+                            y2={p2.yMm}
+                            stroke={isMonochromeView ? '#000000' : isSelected ? '#fde047' : '#e2e8f0'}
+                            strokeWidth={isSelected ? '0.8' : '0.6'}
+                            strokeLinecap="round"
+                          />
+
+                          {/* Lead Entry Collar Rings on the Two Target Perfboard Holes */}
+                          <circle
+                            cx={p1.xMm}
+                            cy={p1.yMm}
+                            r={isSelected ? '1.25' : '1.05'}
+                            fill="none"
+                            stroke={isMonochromeView ? '#000000' : isSelected ? '#fde047' : '#fbbf24'}
+                            strokeWidth={isSelected ? '0.42' : '0.3'}
+                          />
+                          <circle
+                            cx={p2.xMm}
+                            cy={p2.yMm}
+                            r={isSelected ? '1.25' : '1.05'}
+                            fill="none"
+                            stroke={isMonochromeView ? '#000000' : isSelected ? '#fde047' : '#fbbf24'}
+                            strokeWidth={isSelected ? '0.42' : '0.3'}
+                          />
+
+                          {/* Axial Cylindrical Resistor Body (Vertical capsule when VERTICAL, Horizontal capsule when HORIZONTAL) */}
+                          <rect
+                            x={mx - bodyW / 2}
+                            y={my - bodyH / 2}
+                            width={bodyW}
+                            height={bodyH}
+                            rx="0.65"
+                            fill={
+                              isMonochromeView
+                                ? '#ffffff'
+                                : pas.kind === 'CAPACITOR_DECOUPLING'
+                                ? '#0284c7'
+                                : '#d6b88c'
+                            }
+                            stroke={isMonochromeView ? '#000000' : isSelected ? '#fde047' : '#09090b'}
+                            strokeWidth={isSelected ? '0.48' : '0.35'}
+                          />
+
+                          {/* 4 EIA Color Code Bands Oriented Across the Resistor Cylinder */}
+                          {!isMonochromeView &&
+                            pas.kind === 'RESISTOR_1_4W' &&
+                            pas.colorBandsHex.map((bandColor, bIdx) => {
+                              const offsetFrac = -0.33 + bIdx * 0.22;
+                              if (isVert) {
+                                const bandY = my + offsetFrac * bodyH - 0.19;
+                                return (
+                                  <rect
+                                    key={`${pas.id}-band-${bIdx}`}
+                                    x={mx - bodyW / 2 + 0.12}
+                                    y={bandY}
+                                    width={bodyW - 0.24}
+                                    height="0.38"
+                                    fill={bandColor}
+                                  />
+                                );
+                              }
+                              const bandX = mx + offsetFrac * bodyW - 0.19;
+                              return (
+                                <rect
+                                  key={`${pas.id}-band-${bIdx}`}
+                                  x={bandX}
+                                  y={my - bodyH / 2 + 0.12}
+                                  width="0.38"
+                                  height={bodyH - 0.24}
+                                  fill={bandColor}
+                                />
+                              );
+                            })}
+
+                          {/* Dashed Callout Leader Line + Crisp Two-Line Callout Badge (Designator/Value + Exact Hole Pair) */}
+                          {!isBottomSolderView && (
+                            <g>
+                              <line
+                                x1={mx}
+                                y1={my}
+                                x2={calloutX}
+                                y2={calloutY}
+                                stroke={isMonochromeView ? '#000000' : isSelected ? '#fde047' : '#fbbf24'}
+                                strokeWidth={isSelected ? '0.38' : '0.26'}
+                                strokeDasharray="0.6,0.4"
+                              />
+                              <rect
+                                x={calloutX - 4.1}
+                                y={calloutY - 1.45}
+                                width="8.2"
+                                height="2.9"
+                                rx="0.5"
+                                fill={isMonochromeView ? '#ffffff' : isSelected ? '#422006' : '#0f172a'}
+                                fillOpacity="0.95"
+                                stroke={isMonochromeView ? '#000000' : isSelected ? '#fde047' : '#fbbf24'}
+                                strokeWidth={isSelected ? '0.45' : '0.3'}
+                              />
+                              <text
+                                x={calloutX}
+                                y={calloutY - 0.18}
+                                textAnchor="middle"
+                                fontSize="1.05"
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                                fill={isMonochromeView ? '#000000' : '#fef08a'}
+                              >
+                                {pas.designator} {pas.valueLabel}
+                              </text>
+                              <text
+                                x={calloutX}
+                                y={calloutY + 1.0}
+                                textAnchor="middle"
+                                fontSize="0.82"
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                                fill={isMonochromeView ? '#000000' : isVert ? '#6ee7b7' : '#7dd3fc'}
+                              >
+                                {coordShort}
+                              </text>
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
+              </svg>
+            </div>
+          </div>
+
+          {/* Right Column (4 cols on XL): Live Coordinate Inspector + Real User Photo 57x74 + Zoning Guide */}
+          <div className="xl:col-span-4 space-y-4">
+            {/* Live Pad / Resistor / CAT6 Trace Inspector */}
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-blue-400 flex items-center gap-1.5">
+                  <Ruler className="w-4 h-4" />
+                  Inspetor de Furos (57×74), Resistores &amp; Dobras CAT6
+                </h4>
+                <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                  Passo 2.54 mm
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
-                <div className="bg-slate-900 border border-slate-800 rounded p-2.5">
-                  <div className="text-slate-400">FURO DE ORIGEM:</div>
-                  <div className="text-cyan-300 font-bold text-sm mt-0.5">{selectedBridge.fromCoord}</div>
+              {selectedPassiveId ? (
+                (() => {
+                  const pas: PcbPassiveComponentSpec | undefined = PCB_PASSIVE_COMPONENTS.find(
+                    (p) => p.id === selectedPassiveId
+                  );
+                  if (!pas) return null;
+                  return (
+                    <div className="bg-slate-950 border border-amber-400/60 rounded-lg p-3 space-y-2 text-xs font-mono">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-amber-300">{pas.fullTitle}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            pas.orientation === 'VERTICAL'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                              : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                          }`}
+                        >
+                          {pas.orientation === 'VERTICAL'
+                            ? `↕ VERTICAL (${pas.holeSpanCount} furos)`
+                            : `↔ HORIZONTAL (${pas.holeSpanCount} furos)`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5 bg-slate-900/90 p-2.5 rounded border border-slate-800 text-[11px]">
+                        <div>
+                          <span className="text-emerald-300 font-bold">
+                            Furo 1 ({formatGridCoord(pas.col1, pas.row1)} · Letra{' '}
+                            {colToSilkscreenLetter(pas.col1)}):
+                          </span>{' '}
+                          <span className="text-slate-200 font-sans">{pas.pin1Role}</span>
+                        </div>
+                        <div>
+                          <span className="text-sky-300 font-bold">
+                            Furo 2 ({formatGridCoord(pas.col2, pas.row2)} · Letra{' '}
+                            {colToSilkscreenLetter(pas.col2)}):
+                          </span>{' '}
+                          <span className="text-slate-200 font-sans">{pas.pin2Role}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-amber-200">
+                        <span>Anéis de Cor:</span>
+                        <span className="flex items-center gap-1">
+                          {pas.colorBandsHex.map((hex, i) => (
+                            <span
+                              key={i}
+                              className="w-3 h-3 rounded-sm inline-block border border-white/40"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </span>
+                        <span className="font-sans text-slate-300">{pas.colorBandsPt}</span>
+                      </div>
+                      <div className="text-slate-300 font-sans text-[11px] pt-1 border-t border-slate-800 leading-relaxed">
+                        {pas.purpose}
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : hoveredPad ? (
+                <div className="bg-slate-950 border border-blue-500/40 rounded-lg p-3 space-y-1.5 text-xs font-mono">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">{hoveredPad.pinLabel}</span>
+                    <span className="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 font-bold tabular-nums">
+                      {formatGridCoord(hoveredPad.col, hoveredPad.row)} (Letra{' '}
+                      {colToSilkscreenLetter(hoveredPad.col)} · Linha{' '}
+                      {rowToSilkscreenNumber(hoveredPad.row)})
+                    </span>
+                  </div>
+                  <div className="text-slate-400">
+                    Rede: <span className="text-emerald-300">{hoveredPad.netId}</span> · Posição:{' '}
+                    <span className="text-white tabular-nums">
+                      X={hoveredPad.xMm}mm, Y={hoveredPad.yMm}mm
+                    </span>
+                  </div>
+                  {hoveredPad.notes && (
+                    <div className="text-amber-300 font-sans text-[11px] pt-1 border-t border-slate-800">
+                      {hoveredPad.notes}
+                    </div>
+                  )}
                 </div>
-                <div className="bg-slate-900 border border-slate-800 rounded p-2.5">
-                  <div className="text-slate-400">FURO DE DESTINO:</div>
-                  <div className="text-emerald-300 font-bold text-sm mt-0.5">{selectedBridge.toCoord}</div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="text-xs font-mono text-slate-400">
-                  SEQUÊNCIA EXATA DE FUROS NA GRADE (LINHA A..AB × COLUNA 01..38):
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {selectedBridge.pathCoords.map((coord, i) => (
-                    <React.Fragment key={coord}>
-                      <span className="px-2 py-1 text-xs font-mono font-bold rounded bg-slate-900 text-amber-300 border border-slate-700">
-                        {coord}
-                      </span>
-                      {i < selectedBridge.pathCoords.length - 1 && (
-                        <span className="text-slate-500 font-mono">→</span>
+              ) : hoveredTraceId ? (
+                (() => {
+                  const tr = PCB_TRACES.find((t) => t.id === hoveredTraceId);
+                  if (!tr) return null;
+                  const cat6 = tr.cat6ColorId ? CAT6_WIRE_PALETTE[tr.cat6ColorId] : null;
+                  const cutMm = calculateCat6WireCutLengthMm(tr.pointsGrid);
+                  return (
+                    <div className="bg-slate-950 border border-emerald-500/40 rounded-lg p-3 space-y-1.5 text-xs font-mono">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-emerald-300">{tr.id}</span>
+                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold tabular-nums">
+                          Cortar: {cutMm} mm
+                        </span>
+                      </div>
+                      <div className="text-white font-bold text-[11px]">{tr.netName}</div>
+                      {cat6 && (
+                        <div className="text-blue-300 text-[11px]">
+                          Fio CAT6: <strong>{cat6.labelPt}</strong>
+                        </div>
                       )}
-                    </React.Fragment>
-                  ))}
+                      <div className="text-slate-300 font-sans text-[11px] leading-relaxed">
+                        {tr.description}
+                      </div>
+                      <div className="text-[10px] text-slate-400 pt-1 border-t border-slate-800 tabular-nums">
+                        Dobras 90°:{' '}
+                        {tr.pointsGrid
+                          .map((pt) => `C${Math.round(pt.col)}-L${String(Math.round(pt.row)).padStart(3, '0')}`)
+                          .join(' → ')}
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="bg-slate-950/80 border border-slate-800 rounded-lg p-3 text-xs text-slate-400 leading-relaxed">
+                  Passe o cursor sobre qualquer <strong>resistor</strong>, ilha ou trilha no mapa 57×74 ao lado (ou clique nos botões de localização acima) para ver exatamente em quais <strong>2 furos (`Coluna-Linha`)</strong> cada perna do componente é soldada.
+                </div>
+              )}
+            </div>
+
+            {/* Real User Photo of the 57 x 74 Holes Green Perfboard */}
+            {showPhotoReference && (
+              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-300">
+                    Sua Placa Real Anexada (57 × 74 Furos · FR4 Verde)
+                  </h4>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                    ESCALA 1:1 CALIBRADA
+                  </span>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-lg p-2">
+                  <img
+                    src={JP8_PCB_SPEC.boardPhotoPath}
+                    alt="Placa PCB Universal Verde 57 x 74 Furos"
+                    className="w-full h-56 object-contain rounded"
+                  />
+                </div>
+                <div className="text-[11px] text-slate-300 space-y-1 leading-relaxed">
+                  <p>
+                    <strong>Leitura de Coordenadas na Sua Placa:</strong>
+                  </p>
+                  <ul className="list-disc list-inside text-slate-400 space-y-0.5">
+                    <li>
+                      <strong>Topo/Base (`Colunas 01..57`):</strong> Letras <code className="text-emerald-300">A..Z</code>{' '}
+                      (Col 01..26), segundo ciclo <code className="text-emerald-300">A..Z</code> (Col 27..52) e{' '}
+                      <code className="text-emerald-300">A..E</code> (Col 53..57).
+                    </li>
+                    <li>
+                      <strong>Borda Direita (`Linhas 001..074`):</strong> Números serigrafados de{' '}
+                      <code className="text-amber-300">001</code> (Topo Traseiro onde ficam o DAC e o P2 MIDI) até{' '}
+                      <code className="text-amber-300">074</code> (Base Frontal).
+                    </li>
+                  </ul>
                 </div>
               </div>
+            )}
 
-              <div className="bg-slate-900/90 border border-cyan-900/60 rounded-lg p-3.5 text-xs text-slate-200 leading-relaxed">
-                <div className="font-mono text-cyan-400 font-bold mb-1">
-                  INSTRUÇÃO DE BANCADA PASSO A PASSO:
+            {/* Quick Checklist of Critical Electronic Revisions on the 57x74 Board */}
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-amber-300">
+                Resumo das Últimas Revisões Eletrônicas Aplicadas na 57×74
+              </h4>
+              <div className="space-y-2 text-[11px] text-slate-300">
+                <div className="p-2.5 rounded bg-slate-950 border border-sky-500/30">
+                  <strong className="text-sky-300 font-mono block">
+                    1. Aterramentos Completos do DAC Roxo + Unmute XSMT:
+                  </strong>
+                  Pino <code className="text-white">SCK (C21-L007)</code> aterrado direto no{' '}
+                  <code className="text-white">GND_AUDIO (C21-L003)</code>; furos inferiores{' '}
+                  <code className="text-white">1(FLT), 2(DEMP), 4(FMT) e 6(AGND)</code> na Linha 008 aterrados (elimina
+                  ruído de rádio/estática); e furo <code className="text-rose-300">3(XSMT)</code> ligado em{' '}
+                  <code className="text-rose-300">+3.3V (C15-L008 A3V3)</code>.
                 </div>
-                {selectedBridge.instructions}
-              </div>
-
-              {/* Quick Component Coordinates Summary Table on the Universal Board */}
-              <div className="space-y-2 pt-2">
-                <div className="text-xs font-mono text-slate-300 font-bold">
-                  POSIÇÃO DOS DOCKS FÊMEA NA PLACA UNIVERSAL (38×28 FUROS):
+                <div className="p-2.5 rounded bg-slate-950 border border-amber-500/30">
+                  <strong className="text-amber-300 font-mono block">
+                    2. Conexão P2 TRS MIDI na Teensy (`Pino 0 RX1`):
+                  </strong>
+                  Jack P2 TRS no topo traseiro (<code className="text-white">C38..40-L002</code>) →{' '}
+                  <code className="text-white">R_220Ω</code> → <code className="text-white">6N138</code> (c/{' '}
+                  <code className="text-white">R_4.7kΩ</code> no Pino 7 e pull-up <code className="text-white">470Ω</code>{' '}
+                  para +3.3V no Pino 6) → fio rígido CAT6 Marrom Sólido direto ao{' '}
+                  <code className="text-emerald-300">Pino 0 (RX1 em C18-L022)</code>.
                 </div>
-                <div className="overflow-x-auto border border-slate-800 rounded">
-                  <table className="w-full text-left border-collapse text-xs font-mono">
-                    <thead>
-                      <tr className="bg-slate-900 text-slate-400 border-b border-slate-800">
-                        <th className="py-1.5 px-2.5">Componente / Dock</th>
-                        <th className="py-1.5 px-2.5">Coordenadas dos Pinos</th>
-                        <th className="py-1.5 px-2.5">Formato / Dimensão Real</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/70 text-slate-300">
-                      {PCB_COMPONENTS.map((comp) => (
-                        <tr key={comp.id}>
-                          <td className="py-1.5 px-2.5 font-bold text-slate-100">{comp.title}</td>
-                          <td className="py-1.5 px-2.5 text-amber-300">
-                            {formatGridCoord(comp.colStart, comp.rowStart)} até{' '}
-                            {formatGridCoord(comp.colEnd, comp.rowEnd)}
-                          </td>
-                          <td className="py-1.5 px-2.5 text-cyan-300">{comp.packageType}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="p-2.5 rounded bg-slate-950 border border-emerald-500/30">
+                  <strong className="text-emerald-300 font-mono block">
+                    3. Tela TFT 2.8&quot; Horizontal Sem Chicotes (16 MHz Turbo):
+                  </strong>
+                  Encaixada direto na Linha 034 (<code className="text-white">C25..C34</code>) logo abaixo da Teensy
+                  horizontal, com <code className="text-white">R_SCK 47Ω</code>, <code className="text-white">R_MOSI 33Ω</code>,
+                  pino <code className="text-white">SDO/MISO isolado (NC)</code> e estrela{' '}
+                  <code className="text-white">GND_TFT</code> dedicada.
                 </div>
               </div>
             </div>
           </div>
         </div>
-      )}
 
-      {/* ===================================================================== */}
-      {/* TAB 5: ANTI-INTERFERENCE DOCK PINOUT GUIDE (TFT EDGE & DAC DIRECT)    */}
-      {/* ===================================================================== */}
-      {activeTab === 'DOCK_PINOUT_GUIDE' && (
-        <div className="space-y-5">
-          {/* Top 2 Cards: Direct Vertical DAC Dock vs Edge TFT Dock */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-slate-950 border border-purple-800/70 rounded-lg p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono text-purple-400 font-bold">
-                  DOCK 1: DAC GY-PCM5102A (32×17mm · DOCK VERTICAL B16..G16 + P2 NA FACE NORTE)
-                </span>
-                <Cpu className="w-4 h-4 text-purple-400" />
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Com o módulo roxo <strong className="text-purple-300">GY-PCM5102A (32.0 mm × 17.0 mm)</strong> montado com os componentes voltados para cima e o conector <strong className="text-emerald-300">P2 3.5mm LINE OUT apontado para a Face Norte</strong>, o header de 6 pinos fica verticalmente na borda direita (<code className="text-purple-300">Coluna 16, Linhas B16 a G16</code>):
+        {/* Dedicated Table of All 9 Resistors & 2 Capacitors (Exact Orientation, Color Bands & Hole Coordinates) */}
+        <div className="bg-slate-900 border border-amber-500/40 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-amber-300">
+                Guia de Montagem Exata dos 9 Resistores e 2 Capacitores na Placa 57×74 (Orientação Real Vertical vs Horizontal + 2 Furos de Solda)
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                Clique em qualquer linha da tabela abaixo para iluminar na placa exatamente os <strong>2 furos (`Perna 1` e `Perna 2`)</strong> onde o resistor ou capacitor entra:
               </p>
-              <div className="overflow-x-auto border border-slate-800 rounded">
-                <table className="w-full text-left border-collapse text-xs font-mono">
-                  <thead>
-                    <tr className="bg-slate-900 text-slate-400 border-b border-slate-800">
-                      <th className="py-1.5 px-2.5">Furo no Dock</th>
-                      <th className="py-1.5 px-2.5">Pino GY-PCM5102A</th>
-                      <th className="py-1.5 px-2.5">Ligação Planar na Placa (Zero Cabos)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70 text-slate-200">
-                    <tr>
-                      <td className="py-1.5 px-2.5 text-amber-300 font-bold">B16 (Topo)</td>
-                      <td className="py-1.5 px-2.5 text-rose-300 font-bold">VIN (+3.3V)</td>
-                      <td className="py-1.5 px-2.5">Trilha direta do Pino 3.3V Superior (K06) + C_DAC (10µF // 100nF)</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 text-amber-300 font-bold">C16 (Pino 2)</td>
-                      <td className="py-1.5 px-2.5 text-cyan-300 font-bold">GND (AGND)</td>
-                      <td className="py-1.5 px-2.5">Trilha exclusiva do GND Superior-Esquerdo da Teensy (K05)</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 text-amber-300 font-bold">D16 (Pino 3)</td>
-                      <td className="py-1.5 px-2.5 text-purple-300 font-bold">LCK (LRCLK1)</td>
-                      <td className="py-1.5 px-2.5">Sobe de F10 via Resistor Amortecedor R_LCK (47 Ω) do Pino 20 (K10)</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 text-amber-300 font-bold">E16 (Pino 4)</td>
-                      <td className="py-1.5 px-2.5 text-purple-300 font-bold">DIN (OUT1A)</td>
-                      <td className="py-1.5 px-2.5">Entra de E17 via Resistor Amortecedor R_DIN (33 Ω) do Pino 7 (Q12)</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 text-amber-300 font-bold">F16 (Pino 5)</td>
-                      <td className="py-1.5 px-2.5 text-purple-300 font-bold">BCK (BCLK1)</td>
-                      <td className="py-1.5 px-2.5">Vem de F09 via Resistor Amortecedor R_BCK (47 Ω) do Pino 21 (K09)</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 text-amber-300 font-bold">G16 (Base)</td>
-                      <td className="py-1.5 px-2.5 text-cyan-300 font-bold">SCK (System Clk)</td>
-                      <td className="py-1.5 px-2.5">Aterrado a C16 pela Coluna 18.0 (ativa PLL interno de baixo jitter!)</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
             </div>
-
-            <div className="bg-slate-950 border border-amber-800/70 rounded-lg p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono text-amber-400 font-bold">
-                  DOCK 2: TELA TFT 2.8&quot; ILI9341 (SAÍDA POR DOCK FÊMEA DE BORDA Z12..Z21)
-                </span>
-                <Wrench className="w-4 h-4 text-amber-400" />
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                O dock fêmea de 10 pinos na borda inferior (<code className="text-amber-300">Z12..Z21</code>) intercala{' '}
-                <strong className="text-emerald-300">3 pinos GND_TFT dedicados (Z16, Z18 e Z20)</strong> entre os sinais de alta frequência (<code className="text-amber-300">CS</code>, <code className="text-amber-300">MOSI 33Ω</code> e <code className="text-amber-300">SCK 47Ω</code>), permitindo trançar cada fio de vídeo com seu próprio retorno de terra até o painel frontal:
-              </p>
-              <div className="bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
-                <div className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-amber-300">Par Trançado 1 (Clock SPI):</strong> Trance o fio do{' '}
-                    <code className="text-amber-300">Pino 8 (Z19: SCK_47Ω)</code> com o fio do{' '}
-                    <code className="text-emerald-300">Pino 9 (Z20: GND_TFT)</code>.
-                  </span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-amber-300">Par Trançado 2 (Dados MOSI):</strong> Trance o fio do{' '}
-                    <code className="text-amber-300">Pino 6 (Z17: MOSI_33Ω)</code> com o fio do{' '}
-                    <code className="text-emerald-300">Pino 7 (Z18: GND_SHIELD2)</code>.
-                  </span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-amber-300">Par Trançado 3 (Comandos CS/DC/RST):</strong> Agrupe os fios dos{' '}
-                    <code className="text-amber-300">Pinos 2, 3 e 4 (Z13..Z15)</code> junto ao fio guarda do{' '}
-                    <code className="text-emerald-300">Pino 5 (Z16: GND_SHIELD1)</code>.
-                  </span>
-                </div>
-              </div>
-            </div>
+            <span className="px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono text-xs font-bold">
+              5 Resistores Verticais (↕) · 4 Resistores Horizontais (↔) · 2 Capacitores
+            </span>
           </div>
 
-          {/* Complete 10-Pin Edge Dock Table for TFT 2.8" Cable */}
-          <div className="bg-slate-950 border border-slate-800 rounded-lg p-4 space-y-3">
-            <div className="text-xs font-mono text-amber-400 font-bold">
-              TABELA COMPLETA DO DOCK FÊMEA DE BORDA DA TELA TFT (J_TFT_EDGE · LINHA Z, COLUNAS 12 A 21):
-            </div>
-            <div className="overflow-x-auto border border-slate-800 rounded">
-              <table className="w-full text-left border-collapse text-xs font-mono">
-                <thead>
-                  <tr className="bg-slate-900 text-slate-400 border-b border-slate-800">
-                    <th className="py-2 px-2.5">Pino Dock</th>
-                    <th className="py-2 px-2.5">Furo Grade</th>
-                    <th className="py-2 px-2.5">Sinal na Placa</th>
-                    <th className="py-2 px-2.5">Pino na Tela TFT 2.8&quot;</th>
-                    <th className="py-2 px-2.5">Filtro / Blindagem</th>
-                    <th className="py-2 px-2.5">Regra do Cabo</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70 text-slate-200">
-                  {TFT_EDGE_DOCK_CABLE_MAP.map((row) => (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-950/90 text-slate-400 font-mono text-[10px] uppercase border-b border-slate-800">
+                  <th className="py-2 px-3">Componente</th>
+                  <th className="py-2 px-3">Orientação Física</th>
+                  <th className="py-2 px-3">Furo Perna 1 (`Coluna-Linha`)</th>
+                  <th className="py-2 px-3">Furo Perna 2 (`Coluna-Linha`)</th>
+                  <th className="py-2 px-3">Código de Cores (1/4W)</th>
+                  <th className="py-2 px-3">Função no Circuito</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70 font-mono">
+                {PCB_PASSIVE_COMPONENTS.map((pas) => {
+                  const isSel = selectedPassiveId === pas.id;
+                  return (
                     <tr
-                      key={row.dockPinNumber}
-                      className={row.signalName.includes('GND') ? 'bg-emerald-950/25' : undefined}
+                      key={pas.id}
+                      onClick={() => setSelectedPassiveId(isSel ? null : pas.id)}
+                      onMouseEnter={() => setSelectedPassiveId(pas.id)}
+                      className={`cursor-pointer transition-colors ${
+                        isSel ? 'bg-amber-500/15' : 'hover:bg-slate-800/50'
+                      }`}
                     >
-                      <td className="py-1.5 px-2.5 font-bold text-amber-300">Pino {row.dockPinNumber}</td>
-                      <td className="py-1.5 px-2.5 text-cyan-300 font-bold">{row.dockCoord}</td>
-                      <td className="py-1.5 px-2.5 font-bold text-slate-100">{row.signalName}</td>
-                      <td className="py-1.5 px-2.5 text-purple-300">{row.tftPinName}</td>
-                      <td className="py-1.5 px-2.5 text-emerald-300">{row.cableGrouping}</td>
-                      <td className="py-1.5 px-2.5 font-sans text-slate-300">{row.antiInterferenceRole}</td>
+                      <td className="py-2 px-3 font-bold text-white whitespace-nowrap">
+                        {pas.designator}{' '}
+                        <span className="text-amber-300">({pas.valueLabel})</span>
+                      </td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            pas.orientation === 'VERTICAL'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                              : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                          }`}
+                        >
+                          {pas.orientation === 'VERTICAL'
+                            ? `↕ VERTICAL (Coluna ${pas.col1} · ${pas.holeSpanCount} furos)`
+                            : `↔ HORIZONTAL (Linha ${String(pas.row1).padStart(3, '0')} · ${pas.holeSpanCount} furos)`}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-emerald-300 font-bold tabular-nums">
+                        {formatGridCoord(pas.col1, pas.row1)} (Letra {colToSilkscreenLetter(pas.col1)})
+                        <div className="text-[10px] text-slate-400 font-sans font-normal">
+                          {pas.pin1Role}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-sky-300 font-bold tabular-nums">
+                        {formatGridCoord(pas.col2, pas.row2)} (Letra {colToSilkscreenLetter(pas.col2)})
+                        <div className="text-[10px] text-slate-400 font-sans font-normal">
+                          {pas.pin2Role}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="flex items-center gap-0.5">
+                            {pas.colorBandsHex.map((hex, i) => (
+                              <span
+                                key={i}
+                                className="w-2.5 h-3.5 rounded-xs inline-block border border-white/30"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </span>
+                          <span className="text-slate-300 font-sans text-[11px]">{pas.colorBandsPt}</span>
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-slate-300 font-sans text-[11px] leading-relaxed">
+                        {pas.purpose}
+                      </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
-      )}
+
+        {/* Step-by-Step CAT6 Solid-Core 24 AWG Wire Bending & Cutting Schedule */}
+        <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-blue-300 flex items-center gap-2">
+                <Scissors className="w-4 h-4 text-blue-400" />
+                Tabela de Corte e Dobra a 90° — Cabos Rígidos Dobráveis CAT6 Azul (24 AWG · Simulação de Placa Impressa Sem Chicotes)
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                Cada linha abaixo representa um condutor sólido extraído do cabo de rede CAT6 Azul, moldado com alicate de bico rente aos furos da placa 57×74:
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono text-xs font-bold tabular-nums">
+              Total de Fio CAT6 Necessário: {totalCat6WireLengthMm} mm (~{(totalCat6WireLengthMm / 10).toFixed(1)} cm)
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-950/90 text-slate-400 font-mono text-[10px] uppercase border-b border-slate-800">
+                  <th className="py-2.5 px-3">ID</th>
+                  <th className="py-2.5 px-3">Cor do Fio Rígido CAT6 (24 AWG)</th>
+                  <th className="py-2.5 px-3">Sinal / Rede na Placa 57×74</th>
+                  <th className="py-2.5 px-3">Coordenadas de Dobra 90° (`Coluna-Linha`)</th>
+                  <th className="py-2.5 px-3">Corte (mm)</th>
+                  <th className="py-2.5 px-3">Instruções de Moldagem &amp; Soldagem</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70 font-mono">
+                {PERFBOARD_SOLDER_BRIDGES.map((bridge) => {
+                  const cat6 = bridge.cat6ColorId ? CAT6_WIRE_PALETTE[bridge.cat6ColorId] : null;
+                  return (
+                    <tr key={bridge.id} className="hover:bg-slate-800/40">
+                      <td className="py-2.5 px-3 font-bold text-blue-300 whitespace-nowrap">{bridge.id}</td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        {cat6 ? (
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full inline-block border border-white/40 shrink-0"
+                              style={{
+                                background: cat6.stripeHex
+                                  ? `repeating-linear-gradient(45deg, ${cat6.jacketHex}, ${cat6.jacketHex} 3px, ${cat6.stripeHex} 3px, ${cat6.stripeHex} 6px)`
+                                  : cat6.jacketHex,
+                              }}
+                            />
+                            <span className="text-white font-bold text-[11px]">
+                              {cat6.labelPt.replace(' (24 AWG Rígido)', '')}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-amber-300">Cobre Rígido 24 AWG</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-emerald-300 font-bold">{bridge.netName}</td>
+                      <td className="py-2.5 px-3 text-slate-300 text-[11px] tabular-nums">
+                        {bridge.pathCoords.join(' → ')}
+                      </td>
+                      <td className="py-2.5 px-3 text-amber-300 font-bold whitespace-nowrap tabular-nums">
+                        {bridge.cutLengthMm ? `${bridge.cutLengthMm} mm` : '35.0 mm'}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-300 font-sans text-[11px] leading-relaxed">
+                        {bridge.instructions}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Direct On-Board TFT Horizontal Socket Pinout Table (Row 034, Cols 25..34) */}
+        <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-300">
+                Pinagem do Soquete Direto On-Board da Tela TFT 2.8&quot; Horizontal (`Linha 034 · Colunas 25 a 34` — Sem Chicotes)
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                Alinhado paralelamente logo abaixo da fileira inferior da Teensy 4.1 (`Linha 022`) para descida reta via cabos rígidos CAT6:
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-950/90 text-slate-400 font-mono text-[10px] uppercase border-b border-slate-800">
+                  <th className="py-2 px-3">Pino Soquete</th>
+                  <th className="py-2 px-3">Furo na Placa 57×74</th>
+                  <th className="py-2 px-3">Sinal da Teensy 4.1</th>
+                  <th className="py-2 px-3">Pino na Tela TFT 2.8&quot; Horizontal</th>
+                  <th className="py-2 px-3">Condutor Rígido CAT6 24 AWG</th>
+                  <th className="py-2 px-3">Papel na Estabilidade 16 MHz (30-45 FPS)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70 font-mono">
+                {TFT_EDGE_DOCK_CABLE_MAP.map((row) => (
+                  <tr key={row.dockPinNumber} className="hover:bg-slate-800/40">
+                    <td className="py-2 px-3 font-bold text-violet-300 tabular-nums">#{row.dockPinNumber}</td>
+                    <td className="py-2 px-3 font-bold text-white tabular-nums">{row.dockCoord}</td>
+                    <td className="py-2 px-3 text-emerald-300 font-bold">{row.signalName}</td>
+                    <td className="py-2 px-3 text-amber-300">{row.tftPinName}</td>
+                    <td className="py-2 px-3 text-blue-300">{row.cableGrouping}</td>
+                    <td className="py-2 px-3 text-slate-300 font-sans text-[11px]">{row.antiInterferenceRole}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
