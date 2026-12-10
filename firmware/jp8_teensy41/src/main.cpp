@@ -652,9 +652,10 @@ constexpr uint8_t TUNE_BTN_PIN = 6; // Botão físico COMPU-TUNE / Troca de Pág
 constexpr uint8_t DAC_FMT_GND_PIN     = 16; // Saída LOW (0V) p/ FMT / FLT / DEMP
 constexpr uint8_t DAC_XSMT_UNMUTE_PIN = 17; // Saída HIGH (3.3V) p/ XSMT (Tira o PCM5102A do Mute!)
 
-// --- 5. Driver Hardware I2C (Wire / LPI2C1 Pinos 18=SDA0, 19=SCL0, INT=22) para MCP23017 (0x20..0x27) ---
-// Opera em 25 kHz (alta imunidade a capacitância de cabos longos), valida ruído vs chip real (0x10..0x17 vs 0x20..0x27),
-// mede oscilação em repouso nos Pinos 18/19 e informa códigos reais de transação Wire (W=endTransmission, R=requestFrom).
+// --- 5. Driver Software I2C Open-Drain Real @ 20 kHz (Pinos 18/19 + auto-detecção de inversão SDA/SCL) ---
+// Elimina o bug de falsos ACKs do LPI2C1 (Wire 100 kHz) na Teensy 4.1 sob interrupções de áudio DMA,
+// testa automaticamente (SDA=18,SCL=19) e invertido (SDA=19,SCL=18), executa recuperação de 9 pulsos de clock,
+// verifica registrador GPPUA (0xA5/0xFF) e executa ohmímetro interno via INPUT_PULLDOWN (100k) nos Pinos 18 e 19.
 class Mcp23017PanelDriver {
 public:
   static constexpr uint8_t kDefaultAddr = 0x20;
@@ -666,6 +667,7 @@ public:
   static constexpr uint8_t kGppuB  = 0x0D;
   static constexpr uint8_t kGpioA  = 0x12;
   static constexpr uint8_t kGpioB  = 0x13;
+  static constexpr uint16_t kHalfBitUs = 25; // 50 us/bit = 20 kHz reais (100% imune a ruído e DMA de áudio)
 
   bool begin() {
 #if !JP8_ENABLE_MCP23017_PANEL
@@ -674,19 +676,14 @@ public:
     return false;
 #else
     pinMode(22, INPUT_PULLUP); // Pino 22 = INTA do MCP23017
-    if (!wireInitialized_) {
-      // Diagnóstico elétrico sem pull-up interno antes de inicializar Wire:
-      // detecta se P18/P19 estão firmes em 3.3V ('H'), presos em 0V ('L') ou oscilando com ruído/clock ('T')!
-      pin18IdleState_ = samplePinIdleState(18);
-      pin19IdleState_ = samplePinIdleState(19);
-
-      Wire.setSDA(18);
-      Wire.setSCL(19);
-      Wire.begin();
-      Wire.setClock(25000); // 25 kHz para máxima margem de subida em placa universal
-      applyTeensyI2cPadPullups();
-      wireInitialized_ = true;
+    if (!bootScanDone_) {
+      scanPullupPinsOnce();
+      bootScanDone_ = true;
     }
+    pin18State_ = testPinContinuity(18);
+    pin19State_ = testPinContinuity(19);
+    applyTeensyI2cPadPullups();
+    initialized_ = true;
     return scanAndConfigureBus();
 #endif
   }
@@ -694,68 +691,43 @@ public:
   bool isPresent() const { return present_; }
   bool isRegReadOk() const { return regReadOk_; }
   uint8_t activeAddress() const { return addr_; }
-  uint8_t sdaPin() const { return 18; }
-  uint8_t sclPin() const { return 19; }
-  char pin18IdleState() const { return pin18IdleState_; }
-  char pin19IdleState() const { return pin19IdleState_; }
+  uint8_t sdaPin() const { return sdaPin_; }
+  uint8_t sclPin() const { return sclPin_; }
+  bool isSwapped() const { return swapped_; }
+  char pin18State() const { return pin18State_; }
+  char pin19State() const { return pin19State_; }
   uint8_t noiseAckCount() const { return noiseAckCount_; }
-  uint8_t mcpAckMask() const { return mcpAckMask_; }
-  uint8_t lastWriteErr() const { return lastWriteErr_; }
-  uint8_t lastReqBytes() const { return lastReqBytes_; }
+  uint8_t normalAckMask() const { return normalAckMask_; }
+  uint8_t swapAckMask() const { return swapAckMask_; }
+  const char* pullupPinsStr() const { return pullupPinsStr_; }
 
   bool readPorts(uint8_t& portA, uint8_t& portB) {
 #if !JP8_ENABLE_MCP23017_PANEL
     return false;
 #else
-    if (!wireInitialized_) {
+    if (!initialized_) {
       if (!begin()) return false;
     }
 
-    // 1. Se a última leitura foi válida, tenta ler diretamente no endereço ativo (0x20..0x27)
-    if (regReadOk_ && probeAndRead(addr_, portA, portB)) {
+    // 1. Se já travou no MCP23017 real, faz leitura rápida direta de GPIOA e GPIOB
+    if (regReadOk_ && readGpioPair(addr_, portA, portB)) {
       present_ = true;
       regReadOk_ = true;
       failCount_ = 0;
-      if ((++refreshPullupCounter_ & 0x0Fu) == 0u || (portA == 0x00 && portB == 0x00)) {
+      if ((++refreshPullupCounter_ & 0x1Fu) == 0u || (portA == 0x00 && portB == 0x00)) {
         configureChipAt(addr_);
       }
       return true;
     }
 
-    // 2. Executa diagnóstico completo do barramento (ruído 0x10..0x17 + máscara real 0x20..0x27)
-    noiseAckCount_ = countNoiseAcks();
-    mcpAckMask_ = 0;
-    bool anyPingAck = false;
-    uint8_t firstPingAddr = addr_;
-    for (uint8_t c = 0x20; c <= 0x27; ++c) {
-      if (pingAddress(c)) {
-        mcpAckMask_ |= static_cast<uint8_t>(1u << (c - 0x20u));
-        if (!anyPingAck) {
-          firstPingAddr = c;
-          anyPingAck = true;
-        }
-        configureChipAt(c);
-        if (probeAndRead(c, portA, portB)) {
-          addr_ = c;
-          present_ = true;
-          regReadOk_ = true;
-          failCount_ = 0;
-          return true;
-        }
-      }
-    }
-
-    if (anyPingAck) {
-      addr_ = firstPingAddr;
-      present_ = true;
-      regReadOk_ = false;
-      failCount_ = 0;
+    // 2. Se perdeu comunicação ou ainda não encontrou, reavalia continuidade 18/19 e reescaneia normal + invertido
+    if (regReadOk_ && ++failCount_ < 3) {
       return false;
     }
-
-    if (++failCount_ >= 4) {
-      present_ = false;
-      regReadOk_ = false;
+    pin18State_ = testPinContinuity(18);
+    pin19State_ = testPinContinuity(19);
+    if (scanAndConfigureBus() && readGpioPair(addr_, portA, portB)) {
+      return true;
     }
     return false;
 #endif
@@ -767,53 +739,211 @@ public:
   }
 
 private:
-  bool wireInitialized_ = false;
+  bool initialized_ = false;
+  bool bootScanDone_ = false;
   bool present_ = false;
   bool regReadOk_ = false;
+  bool swapped_ = false;
+  uint8_t sdaPin_ = 18;
+  uint8_t sclPin_ = 19;
   uint8_t addr_ = kDefaultAddr;
   uint8_t failCount_ = 0;
   uint8_t refreshPullupCounter_ = 0;
-  char pin18IdleState_ = '?';
-  char pin19IdleState_ = '?';
+  char pin18State_ = '?';
+  char pin19State_ = '?';
   uint8_t noiseAckCount_ = 0;
-  uint8_t mcpAckMask_ = 0;
-  uint8_t lastWriteErr_ = 9;
-  uint8_t lastReqBytes_ = 0;
+  uint8_t normalAckMask_ = 0;
+  uint8_t swapAckMask_ = 0;
+  char pullupPinsStr_[18] = "NONE";
 
-  static char samplePinIdleState(uint8_t pin) {
-    pinMode(pin, INPUT);
-    delayMicroseconds(50);
-    uint16_t highs = 0;
-    uint16_t lows = 0;
-    for (int i = 0; i < 1000; ++i) {
-      if (digitalRead(pin) != LOW) {
-        ++highs;
-      } else {
-        ++lows;
-      }
+  // Ohmímetro interno via INPUT_PULLDOWN (100k p/ GND) vs INPUT_PULLUP (22k p/ 3.3V):
+  //   'P' = Resistor pull-up externo (~4.7k) CONFIRMADO (lê HIGH mesmo contra pull-down 100k -> ~3.15V!)
+  //   'O' = ABERTO / FLUTUANDO (lê LOW com pull-down 100k e HIGH com pull-up 22k -> sem 4.7k chegando no pino!)
+  //   'G' = CURTO AO GND (lê LOW mesmo com pull-up interno 22k!)
+  //   'T' = OSCILANDO / CLOCK EXTERNO interferindo no pino
+  static char testPinContinuity(uint8_t pin) {
+    pinMode(pin, INPUT_PULLDOWN);
+    delayMicroseconds(80);
+    uint16_t pdHigh = 0, pdLow = 0;
+    for (int i = 0; i < 200; ++i) {
+      if (digitalRead(pin) != LOW) ++pdHigh;
+      else ++pdLow;
       delayMicroseconds(2);
     }
-    if (lows == 0) return 'H';  // Firme em 3.3V (pull-up OK, sem ruído)
-    if (highs == 0) return 'L'; // Preso em 0V (curto GND ou sem pull-up)
-    return 'T';                 // Oscilando (clock/sinal externo interferindo no pino!)
+
+    pinMode(pin, INPUT_PULLUP);
+    delayMicroseconds(80);
+    uint16_t puHigh = 0, puLow = 0;
+    for (int i = 0; i < 200; ++i) {
+      if (digitalRead(pin) != LOW) ++puHigh;
+      else ++puLow;
+      delayMicroseconds(2);
+    }
+
+    pinMode(pin, INPUT_PULLUP);
+    if ((pdHigh > 0 && pdLow > 0) || (puHigh > 0 && puLow > 0)) return 'T';
+    if (pdLow == 0 && puLow == 0) return 'P';  // Pull-up externo 4.7k confirmado!
+    if (pdHigh == 0 && puLow == 0) return 'O'; // Pino aberto/flutuando (sem 4.7k conectado!)
+    return 'G';                                // Curto para GND (0V)
+  }
+
+  // Varre uma única vez no boot quais pinos livres/I2C possuem pull-up externo real conectado
+  void scanPullupPinsOnce() {
+    static constexpr uint8_t kProbePins[7] = {14, 15, 16, 17, 18, 19, 22};
+    char buf[18];
+    size_t pos = 0;
+    buf[0] = '\0';
+    for (size_t i = 0; i < 7; ++i) {
+      const uint8_t p = kProbePins[i];
+      const char st = testPinContinuity(p);
+      pinMode(p, INPUT); // Restaura estado neutro antes de setup() configurar DAC/anti-estática
+      if (st == 'P') {
+        const int written = std::snprintf(buf + pos, sizeof(buf) - pos, "%s%u",
+                                          (pos > 0) ? "," : "",
+                                          static_cast<unsigned>(p));
+        if (written > 0 && pos + static_cast<size_t>(written) < sizeof(buf)) {
+          pos += static_cast<size_t>(written);
+        }
+      }
+    }
+    if (pos == 0) {
+      std::snprintf(pullupPinsStr_, sizeof(pullupPinsStr_), "NONE");
+    } else {
+      std::snprintf(pullupPinsStr_, sizeof(pullupPinsStr_), "%s", buf);
+    }
   }
 
   static void applyTeensyI2cPadPullups() {
 #if defined(__IMXRT1062__)
-    // Mantém SION + Open-Drain (ODE) configurados por Wire.begin() e ativa Pull-Up 22k + Histerese
+    // Ativa histerese Schmitt (HYS) e pull-up 22k open-drain nos Pinos 18 e 19
     const uint32_t i2cPadFlags =
         IOMUXC_PAD_ODE | IOMUXC_PAD_PKE | IOMUXC_PAD_PUE | IOMUXC_PAD_PUS(3) | IOMUXC_PAD_HYS | IOMUXC_PAD_DSE(6);
-    IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_01 = i2cPadFlags; // Pino 18 (SDA0)
-    IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_00 = i2cPadFlags; // Pino 19 (SCL0)
+    IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_01 = i2cPadFlags; // Pino 18
+    IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_00 = i2cPadFlags; // Pino 19
 #endif
   }
 
-  bool pingAddress(uint8_t targetAddr) {
-    Wire.beginTransmission(targetAddr);
-    return (Wire.endTransmission(true) == 0);
+  inline void sdaHigh() const {
+    pinMode(sdaPin_, INPUT_PULLUP);
   }
 
-  uint8_t countNoiseAcks() {
+  inline void sdaLow() const {
+    digitalWrite(sdaPin_, LOW);
+    pinMode(sdaPin_, OUTPUT);
+    digitalWrite(sdaPin_, LOW);
+  }
+
+  inline void sclHigh() const {
+    pinMode(sclPin_, INPUT_PULLUP);
+  }
+
+  inline void sclLow() const {
+    digitalWrite(sclPin_, LOW);
+    pinMode(sclPin_, OUTPUT);
+    digitalWrite(sclPin_, LOW);
+  }
+
+  inline void sclHighWait() const {
+    sclHigh();
+    uint16_t guard = 0;
+    while (digitalRead(sclPin_) == LOW && ++guard < 250) {
+      delayMicroseconds(2);
+    }
+    delayMicroseconds(kHalfBitUs);
+  }
+
+  inline bool sampleSdaMajorityHigh() const {
+    uint8_t highs = 0;
+    for (uint8_t s = 0; s < 3; ++s) {
+      if (digitalRead(sdaPin_) != LOW) ++highs;
+      delayMicroseconds(2);
+    }
+    return (highs >= 2);
+  }
+
+  void recoverBus() const {
+    sdaHigh();
+    sclHigh();
+    delayMicroseconds(kHalfBitUs);
+    for (uint8_t i = 0; i < 9; ++i) {
+      sclLow();
+      delayMicroseconds(kHalfBitUs);
+      sclHighWait();
+    }
+    // STOP limpo para liberar qualquer escravo travado no meio de um byte
+    sdaLow();
+    delayMicroseconds(kHalfBitUs);
+    sclHighWait();
+    sdaHigh();
+    delayMicroseconds(kHalfBitUs);
+  }
+
+  void i2cStart() const {
+    sdaHigh();
+    sclHighWait();
+    sdaLow();
+    delayMicroseconds(kHalfBitUs);
+    sclLow();
+    delayMicroseconds(kHalfBitUs / 2);
+  }
+
+  void i2cStop() const {
+    sdaLow();
+    delayMicroseconds(kHalfBitUs / 2);
+    sclHighWait();
+    sdaHigh();
+    delayMicroseconds(kHalfBitUs);
+  }
+
+  bool i2cWriteByte(uint8_t data) const {
+    for (int bit = 7; bit >= 0; --bit) {
+      if ((data & static_cast<uint8_t>(1u << bit)) != 0u) sdaHigh();
+      else sdaLow();
+      delayMicroseconds(kHalfBitUs / 2);
+      sclHighWait();
+      sclLow();
+      delayMicroseconds(kHalfBitUs / 2);
+    }
+    // 9o pulso de clock: lê ACK (LOW) do escravo com filtro majoritário 3x
+    sdaHigh();
+    delayMicroseconds(kHalfBitUs / 2);
+    sclHighWait();
+    const bool ack = !sampleSdaMajorityHigh();
+    sclLow();
+    delayMicroseconds(kHalfBitUs / 2);
+    return ack;
+  }
+
+  uint8_t i2cReadByte(bool sendAck) const {
+    sdaHigh();
+    uint8_t val = 0;
+    for (int bit = 7; bit >= 0; --bit) {
+      delayMicroseconds(kHalfBitUs / 2);
+      sclHighWait();
+      if (sampleSdaMajorityHigh()) {
+        val |= static_cast<uint8_t>(1u << bit);
+      }
+      sclLow();
+      delayMicroseconds(kHalfBitUs / 2);
+    }
+    if (sendAck) sdaLow();
+    else sdaHigh();
+    delayMicroseconds(kHalfBitUs / 2);
+    sclHighWait();
+    sclLow();
+    sdaHigh();
+    delayMicroseconds(kHalfBitUs / 2);
+    return val;
+  }
+
+  bool pingAddress(uint8_t targetAddr) const {
+    i2cStart();
+    const bool ack = i2cWriteByte(static_cast<uint8_t>(targetAddr << 1));
+    i2cStop();
+    return ack;
+  }
+
+  uint8_t countNoiseAcks() const {
     uint8_t count = 0;
     for (uint8_t a = 0x10; a <= 0x17; ++a) {
       if (pingAddress(a)) ++count;
@@ -821,90 +951,117 @@ private:
     return count;
   }
 
-  bool writeRegAt(uint8_t targetAddr, uint8_t reg, uint8_t val) {
-    Wire.beginTransmission(targetAddr);
-    Wire.write(reg);
-    Wire.write(val);
-    return (Wire.endTransmission(true) == 0);
+  bool writeRegAt(uint8_t targetAddr, uint8_t reg, uint8_t val) const {
+    i2cStart();
+    bool ok = i2cWriteByte(static_cast<uint8_t>(targetAddr << 1));
+    if (ok) ok = i2cWriteByte(reg);
+    if (ok) ok = i2cWriteByte(val);
+    i2cStop();
+    return ok;
   }
 
-  bool readRegOneByte(uint8_t targetAddr, uint8_t reg, uint8_t& outVal) {
-    // 1. Tenta com STOP completo (endTransmission(true)) antes de requestFrom(1)
-    Wire.beginTransmission(targetAddr);
-    Wire.write(reg);
-    lastWriteErr_ = Wire.endTransmission(true);
-    if (lastWriteErr_ == 0) {
-      lastReqBytes_ = Wire.requestFrom(targetAddr, static_cast<uint8_t>(1));
-      if (lastReqBytes_ == 1 && Wire.available() >= 1) {
-        outVal = static_cast<uint8_t>(Wire.read());
-        return true;
-      }
-    } else {
-      lastReqBytes_ = 0;
+  bool readRegAt(uint8_t targetAddr, uint8_t reg, uint8_t& outVal) const {
+    i2cStart();
+    bool ok = i2cWriteByte(static_cast<uint8_t>(targetAddr << 1));
+    if (ok) ok = i2cWriteByte(reg);
+    if (!ok) {
+      i2cStop();
+      return false;
     }
-    // 2. Fallback com Repeated START (endTransmission(false))
-    Wire.beginTransmission(targetAddr);
-    Wire.write(reg);
-    const uint8_t rsErr = Wire.endTransmission(false);
-    if (rsErr == 0) {
-      lastWriteErr_ = 0;
-      lastReqBytes_ = Wire.requestFrom(targetAddr, static_cast<uint8_t>(1));
-      if (lastReqBytes_ == 1 && Wire.available() >= 1) {
-        outVal = static_cast<uint8_t>(Wire.read());
-        return true;
-      }
+    // Repeated START para leitura de 1 byte
+    i2cStart();
+    ok = i2cWriteByte(static_cast<uint8_t>((targetAddr << 1) | 0x01u));
+    if (!ok) {
+      i2cStop();
+      return false;
     }
-    return false;
+    outVal = i2cReadByte(false); // NACK no último byte
+    i2cStop();
+    return true;
   }
 
-  void configureChipAt(uint8_t targetAddr) {
-    writeRegAt(targetAddr, kIoconBank1, 0x00); // Garante saída de BANK=1 caso tenha sido alterado
+  void configureChipAt(uint8_t targetAddr) const {
+    writeRegAt(targetAddr, kIoconBank1, 0x00); // Sai de BANK=1 se necessário
     writeRegAt(targetAddr, kIocon,      0x00); // BANK=0 sequencial padrão
-    writeRegAt(targetAddr, kIodirA,     0xFF); // GPA0..GPA7 (Pinos 21 a 28) 100% entradas
-    writeRegAt(targetAddr, kGppuA,      0xFF); // Pull-up interno 100k ativado em GPA0..GPA7
-    writeRegAt(targetAddr, kIodirB,     0xFF); // GPB0..GPB7 (Pinos 1 a 8) 100% entradas para os 8 botões!
-    writeRegAt(targetAddr, kGppuB,      0xFF); // Pull-up interno 100k ativado nos 8 botões (GPB0..GPB7)!
+    writeRegAt(targetAddr, kIodirA,     0xFF); // GPA0..GPA7 (Pinos 21 a 28) entradas
+    writeRegAt(targetAddr, kGppuA,      0xFF); // Pull-up interno 100k em GPA0..GPA7
+    writeRegAt(targetAddr, kIodirB,     0xFF); // GPB0..GPB7 (Pinos 1 a 8) entradas dos 8 botões
+    writeRegAt(targetAddr, kGppuB,      0xFF); // Pull-up interno 100k nos 8 botões
   }
 
-  bool probeAndRead(uint8_t targetAddr, uint8_t& outA, uint8_t& outB) {
+  // Prova definitiva de silício MCP23017 real: grava 0xA5 em GPPUA, lê de volta 0xA5, e restaura 0xFF!
+  bool verifyAndConfigureChipAt(uint8_t targetAddr) const {
+    configureChipAt(targetAddr);
+    if (!writeRegAt(targetAddr, kGppuA, 0xA5)) return false;
+    uint8_t rd1 = 0x00;
+    if (!readRegAt(targetAddr, kGppuA, rd1) || rd1 != 0xA5) {
+      writeRegAt(targetAddr, kGppuA, 0xFF);
+      return false;
+    }
+    if (!writeRegAt(targetAddr, kGppuA, 0xFF)) return false;
+    uint8_t rd2 = 0x00;
+    if (!readRegAt(targetAddr, kGppuA, rd2) || rd2 != 0xFF) return false;
+    return true;
+  }
+
+  bool readGpioPair(uint8_t targetAddr, uint8_t& outA, uint8_t& outB) const {
     uint8_t a = 0xFF, b = 0xFF;
-    const bool okB = readRegOneByte(targetAddr, kGpioB, b);
-    const bool okA = readRegOneByte(targetAddr, kGpioA, a);
-    if (okB || okA) {
-      outA = okA ? a : 0xFF;
-      outB = okB ? b : 0xFF;
+    const bool okB = readRegAt(targetAddr, kGpioB, b);
+    const bool okA = readRegAt(targetAddr, kGpioA, a);
+    if (okB && okA) {
+      outA = a;
+      outB = b;
       return true;
     }
     return false;
   }
 
-  bool scanAndConfigureBus() {
-    applyTeensyI2cPadPullups();
-    noiseAckCount_ = countNoiseAcks();
-    mcpAckMask_ = 0;
-    bool foundAny = false;
-    bool readAny = false;
-    for (uint8_t candidate = 0x20; candidate <= 0x27; ++candidate) {
-      if (pingAddress(candidate)) {
-        mcpAckMask_ |= static_cast<uint8_t>(1u << (candidate - 0x20u));
-        configureChipAt(candidate);
-        if (!foundAny) {
-          addr_ = candidate;
-          foundAny = true;
-        }
-        uint8_t testA = 0xFF, testB = 0xFF;
-        if (probeAndRead(candidate, testA, testB)) {
-          if (!readAny) {
-            addr_ = candidate;
-            readAny = true;
-          }
+  bool tryBusOrientation(uint8_t sda, uint8_t scl, bool isSwap, uint8_t& outAckMask) {
+    sdaPin_ = sda;
+    sclPin_ = scl;
+    recoverBus();
+    outAckMask = 0;
+    for (uint8_t c = 0x20; c <= 0x27; ++c) {
+      if (pingAddress(c)) {
+        outAckMask |= static_cast<uint8_t>(1u << (c - 0x20u));
+        if (verifyAndConfigureChipAt(c)) {
+          addr_ = c;
+          swapped_ = isSwap;
+          present_ = true;
+          regReadOk_ = true;
+          failCount_ = 0;
+          return true;
         }
       }
     }
-    present_ = foundAny;
-    regReadOk_ = readAny;
-    failCount_ = 0;
-    return foundAny;
+    return false;
+  }
+
+  bool scanAndConfigureBus() {
+    normalAckMask_ = 0;
+    swapAckMask_ = 0;
+
+    // 1. Tenta orientação padrão (SDA = Pino 18, SCL = Pino 19)
+    sdaPin_ = 18;
+    sclPin_ = 19;
+    recoverBus();
+    noiseAckCount_ = countNoiseAcks();
+    if (tryBusOrientation(18, 19, false, normalAckMask_)) {
+      return true;
+    }
+
+    // 2. Tenta automaticamente orientação invertida (SDA = Pino 19, SCL = Pino 18)
+    if (tryBusOrientation(19, 18, true, swapAckMask_)) {
+      return true;
+    }
+
+    // Restaura referência padrão 18/19 em repouso
+    sdaPin_ = 18;
+    sclPin_ = 19;
+    swapped_ = false;
+    present_ = (normalAckMask_ != 0 || swapAckMask_ != 0);
+    regReadOk_ = false;
+    return false;
   }
 };
 
@@ -2087,17 +2244,13 @@ void drawJupiterDashboard(bool forceFull = false) {
                static_cast<unsigned>(panelI2c.activeAddress()),
                static_cast<unsigned>(lastPortA),
                static_cast<unsigned>(lastPortB));
-  } else if (panelI2c.isPresent()) {
-    tft.printf("MCP:%02X W%u R%u N%u",
-               static_cast<unsigned>(panelI2c.activeAddress()),
-               static_cast<unsigned>(panelI2c.lastWriteErr()),
-               static_cast<unsigned>(panelI2c.lastReqBytes()),
-               static_cast<unsigned>(panelI2c.noiseAckCount()));
   } else {
-    tft.printf("MCP:OFF 18:%c 19:%c N%u",
-               panelI2c.pin18IdleState(),
-               panelI2c.pin19IdleState(),
-               static_cast<unsigned>(panelI2c.noiseAckCount()));
+    char diagCard[28];
+    std::snprintf(diagCard, sizeof(diagCard), "OFF 18:%c 19:%c PU:%s",
+                  panelI2c.pin18State(),
+                  panelI2c.pin19State(),
+                  panelI2c.pullupPinsStr());
+    tft.printf("%-23.23s", diagCard);
   }
 
   // Card Direito: RACK VISUAL AO VIVO DOS 8 SLIDERS CONTÍNUOS (K1..K8) DA PÁGINA ATIVA
@@ -2141,13 +2294,13 @@ void pollModularI2cPanel() {
   static uint8_t lastSeenAddr = 0x00;
   uint8_t rawA = 0xFF, rawB = 0xFF;
   if (!panelI2c.readPorts(rawA, rawB)) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u M:%02X W:%u R:%u",
-                  panelI2c.pin18IdleState(),
-                  panelI2c.pin19IdleState(),
+    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u A:%02X S:%02X PU:%s",
+                  panelI2c.pin18State(),
+                  panelI2c.pin19State(),
                   static_cast<unsigned>(panelI2c.noiseAckCount()),
-                  static_cast<unsigned>(panelI2c.mcpAckMask()),
-                  static_cast<unsigned>(panelI2c.lastWriteErr()),
-                  static_cast<unsigned>(panelI2c.lastReqBytes()));
+                  static_cast<unsigned>(panelI2c.normalAckMask()),
+                  static_cast<unsigned>(panelI2c.swapAckMask()),
+                  panelI2c.pullupPinsStr());
     lastSeenAddr = panelI2c.activeAddress();
     uiDirty = true;
     return;
@@ -2163,8 +2316,9 @@ void pollModularI2cPanel() {
   if (portB != lastPortB || portA != lastPortA || panelI2c.activeAddress() != lastSeenAddr) {
     if (panelI2c.activeAddress() != lastSeenAddr) {
       lastSeenAddr = panelI2c.activeAddress();
-      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X) | BTN1+ BTN2-",
-                    static_cast<unsigned>(lastSeenAddr));
+      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1+ BTN2-",
+                    static_cast<unsigned>(lastSeenAddr),
+                    panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
     }
     uiDirty = true; // Atualiza o monitor hexadecimal ao vivo (MCP:xx A:xx B:xx) no card inferior esquerdo
   }
@@ -2270,11 +2424,8 @@ void setup() {
   digitalWrite(MUX_S2_PIN, LOW);
   digitalWrite(MUX_S3_PIN, LOW);
 
-  // Blindagem eletrostática: aterra todos os pinos livres da barra da Teensy 4.1 em 0V (LOW)
-  groundUnusedTeensyPinsAntiStatic();
-
-  // 3. Inicializa o Expansor I2C MCP23017 (0x20..0x27 nos Pinos 18=SDA0, 19=SCL0, 22=INTA, com auto-descoberta 16..22)
-  // mantendo o scanner de faders CD74HC4067 (Pino 14/A0) desativado até que o MUX analógico seja conectado:
+  // 3. Inicializa o Expansor I2C MCP23017 ANTES de aterrar pinos livres ou acionar XSMT/FMT,
+  // permitindo detectar exatamente quais pinos da Teensy têm pull-up externo de 4.7k conectado!
   if (panelI2c.begin()) {
     uint8_t initA = 0xFF, initB = 0xFF;
     if (panelI2c.readPorts(initA, initB)) {
@@ -2285,6 +2436,9 @@ void setup() {
     }
     mcpBannerAnnounced = true;
   }
+
+  // Blindagem eletrostática: aterra todos os pinos livres da barra da Teensy 4.1 em 0V (LOW)
+  groundUnusedTeensyPinsAntiStatic();
 
   // Ativa Pino 17 em HIGH (3.3V) para XSMT e Pino 16 em LOW (0V) para FMT apenas se não estiverem em uso pelo I2C
   if (panelI2c.sdaPin() != DAC_XSMT_UNMUTE_PIN && panelI2c.sclPin() != DAC_XSMT_UNMUTE_PIN) {
@@ -2336,16 +2490,17 @@ void setup() {
   // 6. Carrega Preset A1: Imperial Jupiter Brass e informa status do MCP23017 no banner da tela
   loadPatchFromSdOrFactory(0);
   if (panelI2c.isRegReadOk()) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X) | BTN1+ BTN2-",
-                  static_cast<unsigned>(panelI2c.activeAddress()));
+    std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1+ BTN2-",
+                  static_cast<unsigned>(panelI2c.activeAddress()),
+                  panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
   } else {
-    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u M:%02X W:%u R:%u",
-                  panelI2c.pin18IdleState(),
-                  panelI2c.pin19IdleState(),
+    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u A:%02X S:%02X PU:%s",
+                  panelI2c.pin18State(),
+                  panelI2c.pin19State(),
                   static_cast<unsigned>(panelI2c.noiseAckCount()),
-                  static_cast<unsigned>(panelI2c.mcpAckMask()),
-                  static_cast<unsigned>(panelI2c.lastWriteErr()),
-                  static_cast<unsigned>(panelI2c.lastReqBytes()));
+                  static_cast<unsigned>(panelI2c.normalAckMask()),
+                  static_cast<unsigned>(panelI2c.swapAckMask()),
+                  panelI2c.pullupPinsStr());
   }
   drawJupiterDashboard(true);
 }
@@ -2372,40 +2527,37 @@ void loop() {
     Serial1.write(0xFE);
   }
 
-  // Prioridade #3: Painel Modular I2C MCP23017 (5 ms quando operacional; 400 ms em modo diagnóstico legível)
+  // Prioridade #3: Painel Modular I2C MCP23017 (10 ms operacional @ 20 kHz; 500 ms em modo diagnóstico estável)
   if (panelI2c.isRegReadOk()) {
-    if (panelPollTimer >= 5) {
+    if (panelPollTimer >= 10) {
       panelPollTimer = 0;
       pollModularI2cPanel();
     }
-  } else if (mcpRetryTimer >= 400) {
+  } else if (mcpRetryTimer >= 500) {
     mcpRetryTimer = 0;
-    if (panelI2c.isPresent()) {
-      pollModularI2cPanel();
-    } else {
-      panelI2c.begin();
-      if (panelI2c.isRegReadOk()) {
-        uint8_t initA = 0xFF, initB = 0xFF;
-        if (panelI2c.readPorts(initA, initB)) {
-          lastPortA = initA;
-          lastPortB = initB;
-          prevRawPortA = initA;
-          prevRawPortB = initB;
-        }
-        mcpBannerAnnounced = true;
-        std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X) | BTN1+ BTN2-",
-                      static_cast<unsigned>(panelI2c.activeAddress()));
-      } else {
-        std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u M:%02X W:%u R:%u",
-                      panelI2c.pin18IdleState(),
-                      panelI2c.pin19IdleState(),
-                      static_cast<unsigned>(panelI2c.noiseAckCount()),
-                      static_cast<unsigned>(panelI2c.mcpAckMask()),
-                      static_cast<unsigned>(panelI2c.lastWriteErr()),
-                      static_cast<unsigned>(panelI2c.lastReqBytes()));
+    panelI2c.begin();
+    if (panelI2c.isRegReadOk()) {
+      uint8_t initA = 0xFF, initB = 0xFF;
+      if (panelI2c.readPorts(initA, initB)) {
+        lastPortA = initA;
+        lastPortB = initB;
+        prevRawPortA = initA;
+        prevRawPortB = initB;
       }
-      uiDirty = true;
+      mcpBannerAnnounced = true;
+      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1+ BTN2-",
+                    static_cast<unsigned>(panelI2c.activeAddress()),
+                    panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
+    } else {
+      std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u A:%02X S:%02X PU:%s",
+                    panelI2c.pin18State(),
+                    panelI2c.pin19State(),
+                    static_cast<unsigned>(panelI2c.noiseAckCount()),
+                    static_cast<unsigned>(panelI2c.normalAckMask()),
+                    static_cast<unsigned>(panelI2c.swapAckMask()),
+                    panelI2c.pullupPinsStr());
     }
+    uiDirty = true;
   }
 
   // Prioridade #4: Banco de 8 Faders B10K via CD74HC4067 (Etapa 2)
