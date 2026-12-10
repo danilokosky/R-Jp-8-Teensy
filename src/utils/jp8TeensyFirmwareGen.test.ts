@@ -111,6 +111,9 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
     assert.ok(controlSurfaceH.includes('BTN_PAGE_MINUS = 1'));
     assert.ok(controlSurfaceH.includes('stepPage(1)'));
     assert.ok(controlSurfaceH.includes('stepPage(-1)'));
+    assert.ok(mainCpp.includes('#define JP8_ENABLE_MCP23017_PANEL 1'));
+    assert.ok(!mainCpp.includes('14, 15, 16, 18, 19, 22'));
+    assert.ok(mainCpp.includes('IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_01'));
     assert.ok(mainCpp.includes('BTN1 [PAGE +] -> TELA %u/7 [%s]'));
     assert.ok(mainCpp.includes('BTN2 [PAGE -] -> TELA %u/7 [%s]'));
     assert.ok(mainCpp.includes('lastBtnDebounceMs'));
