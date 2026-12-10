@@ -1962,8 +1962,8 @@ void drawJupiterDashboard(bool forceFull = false) {
   tft.setTextSize(1);
   tft.setCursor(8, 226);
   if (panelI2c.isPresent()) {
-    tft.printf("RX1:%lu MCP:A%02X B%02X",
-               static_cast<unsigned long>(trsMidiPacketCount % 10000),
+    tft.printf("MCP:%02X A:%02X B:%02X",
+               static_cast<unsigned>(panelI2c.activeAddress()),
                static_cast<unsigned>(lastPortA),
                static_cast<unsigned>(lastPortB));
   } else {
@@ -2009,8 +2009,13 @@ void drawJupiterDashboard(bool forceFull = false) {
 
 // --- Leitura de Hardware dos 8 Faders (CD74HC4067) e Painel I2C (MCP23017) ---
 void pollModularI2cPanel() {
+  static uint8_t lastSeenAddr = 0x00;
   uint8_t rawA = 0xFF, rawB = 0xFF;
+  const bool wasPresent = panelI2c.isPresent();
   if (!panelI2c.readPorts(rawA, rawB)) {
+    if (wasPresent != panelI2c.isPresent()) {
+      uiDirty = true;
+    }
     return;
   }
 
@@ -2021,8 +2026,9 @@ void pollModularI2cPanel() {
   prevRawPortA = rawA;
   prevRawPortB = rawB;
 
-  if (portB != lastPortB || portA != lastPortA) {
-    uiDirty = true; // Atualiza o monitor hexadecimal ao vivo (MCP:Axx Bxx) no card inferior esquerdo
+  if (portB != lastPortB || portA != lastPortA || panelI2c.activeAddress() != lastSeenAddr) {
+    lastSeenAddr = panelI2c.activeAddress();
+    uiDirty = true; // Atualiza o monitor hexadecimal ao vivo (MCP:xx A:xx B:xx) no card inferior esquerdo
   }
 
   static uint32_t lastBtnDebounceMs[8] = {0, 0, 0, 0, 0, 0, 0, 0};

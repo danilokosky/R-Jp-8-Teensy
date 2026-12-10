@@ -92,7 +92,7 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
       'pinMode(0, INPUT_PULLUP) must be called BEFORE trsMidi.begin() so LPUART6_RX (ALT2) mux is not overwritten to GPIO (ALT5)'
     );
     assert.ok(mainCpp.includes('IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B0_03'));
-    assert.ok(mainCpp.includes('RX1:%lu MCP:A%02X B%02X'));
+    assert.ok(mainCpp.includes('MCP:%02X A:%02X B:%02X'));
     assert.ok(mainCpp.includes('Serial1.write(0xFE);'));
     assert.ok(mainCpp.includes('cancelAutoShowcaseIfActive()'));
     assert.ok(mainCpp.includes('telemetryDirty'));
