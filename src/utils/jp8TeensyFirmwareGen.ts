@@ -4975,6 +4975,8 @@ public:
   uint8_t noiseAckCount() const { return noiseAckCount_; }
   uint8_t normalAckMask() const { return normalAckMask_; }
   uint8_t swapAckMask() const { return swapAckMask_; }
+  bool isShort1819() const { return short1819_; }
+  uint8_t anyAddrFound() const { return anyAddrFound_; }
   const char* pullupPinsStr() const { return pullupPinsStr_; }
 
   bool readPorts(uint8_t& portA, uint8_t& portB) {
@@ -5030,6 +5032,8 @@ private:
   uint8_t noiseAckCount_ = 0;
   uint8_t normalAckMask_ = 0;
   uint8_t swapAckMask_ = 0;
+  bool short1819_ = false;
+  uint8_t anyAddrFound_ = 0x00;
   char pullupPinsStr_[18] = "NONE";
 
   // Ohmímetro interno via INPUT_PULLDOWN (100k p/ GND) vs INPUT_PULLUP (22k p/ 3.3V):
@@ -5313,9 +5317,48 @@ private:
     return false;
   }
 
+  bool checkShort1819() const {
+    pinMode(19, INPUT_PULLUP);
+    digitalWrite(18, LOW);
+    pinMode(18, OUTPUT);
+    digitalWrite(18, LOW);
+    delayMicroseconds(50);
+    const bool p19Drops = (digitalRead(19) == LOW);
+    pinMode(18, INPUT_PULLUP);
+    delayMicroseconds(50);
+
+    pinMode(18, INPUT_PULLUP);
+    digitalWrite(19, LOW);
+    pinMode(19, OUTPUT);
+    digitalWrite(19, LOW);
+    delayMicroseconds(50);
+    const bool p18Drops = (digitalRead(18) == LOW);
+    pinMode(19, INPUT_PULLUP);
+    delayMicroseconds(50);
+
+    return (p19Drops || p18Drops);
+  }
+
+  uint8_t scanAnyAddress7Bit() const {
+    for (uint8_t a = 0x08; a <= 0x77; ++a) {
+      if (pingAddress(a)) return a;
+    }
+    return 0x00;
+  }
+
   bool scanAndConfigureBus() {
     normalAckMask_ = 0;
     swapAckMask_ = 0;
+    anyAddrFound_ = 0x00;
+    short1819_ = checkShort1819();
+    if (short1819_) {
+      sdaPin_ = 18;
+      sclPin_ = 19;
+      swapped_ = false;
+      present_ = false;
+      regReadOk_ = false;
+      return false;
+    }
 
     // 1. Tenta orientação padrão (SDA = Pino 18, SCL = Pino 19)
     sdaPin_ = 18;
@@ -5325,10 +5368,14 @@ private:
     if (tryBusOrientation(18, 19, false, normalAckMask_)) {
       return true;
     }
+    anyAddrFound_ = scanAnyAddress7Bit();
 
     // 2. Tenta automaticamente orientação invertida (SDA = Pino 19, SCL = Pino 18)
     if (tryBusOrientation(19, 18, true, swapAckMask_)) {
       return true;
+    }
+    if (anyAddrFound_ == 0x00) {
+      anyAddrFound_ = scanAnyAddress7Bit();
     }
 
     // Restaura referência padrão 18/19 em repouso
@@ -5368,8 +5415,37 @@ static uint8_t prevRawPortB = 0xFF;
 static bool mcpBannerAnnounced = false;
 static char pin27ProbeText[26] = "P27: ABERTO (FLUTUA)";
 
-// --- Voltímetro + Detector de Continuidade embutido no Pino 27 (A13) — APENAS 3.3V MÁX! ---
+// --- Voltímetro + Rastreador Ativo de Pinos 18/19 embutido no Pino 27 (A13) — APENAS 3.3V MÁX! ---
 static bool updatePin27Voltmeter() {
+  // 1. Rastreador ativo: pulsa Pino 18 e Pino 19 LOW por 50 us para confirmar se a perna tocada por P27
+  //    está fisicamente ligada ao Pino 18 (SDA), ao Pino 19 (SCL), em curto 18+19, ou sem ligação!
+  pinMode(27, INPUT_PULLUP);
+  pinMode(18, INPUT_PULLUP);
+  pinMode(19, INPUT_PULLUP);
+  delayMicroseconds(40);
+  const bool baseHigh = (digitalRead(27) != LOW);
+
+  bool linkedTo18 = false;
+  bool linkedTo19 = false;
+  if (baseHigh) {
+    digitalWrite(18, LOW);
+    pinMode(18, OUTPUT);
+    digitalWrite(18, LOW);
+    delayMicroseconds(50);
+    linkedTo18 = (digitalRead(27) == LOW);
+    pinMode(18, INPUT_PULLUP);
+    delayMicroseconds(50);
+
+    digitalWrite(19, LOW);
+    pinMode(19, OUTPUT);
+    digitalWrite(19, LOW);
+    delayMicroseconds(50);
+    linkedTo19 = (digitalRead(27) == LOW);
+    pinMode(19, INPUT_PULLUP);
+    delayMicroseconds(50);
+  }
+
+  // 2. Testa circuito aberto / GND / 3.3V e mede tensão analógica 12-bit (0.00V..3.30V)
   pinMode(27, INPUT_PULLDOWN);
   delayMicroseconds(60);
   const bool pdHigh = (digitalRead(27) != LOW);
@@ -5391,7 +5467,13 @@ static bool updatePin27Voltmeter() {
   const float volts = (static_cast<float>(sum) / (16.0f * 4095.0f)) * 3.30f;
 
   char nextBuf[26];
-  if (!pdHigh && puHigh) {
+  if (linkedTo18 && linkedTo19) {
+    std::snprintf(nextBuf, sizeof(nextBuf), "P27: CURTO P18+P19!");
+  } else if (linkedTo18) {
+    std::snprintf(nextBuf, sizeof(nextBuf), "P27: = PINO 18 (SDA)");
+  } else if (linkedTo19) {
+    std::snprintf(nextBuf, sizeof(nextBuf), "P27: = PINO 19 (SCL)");
+  } else if (!pdHigh && puHigh) {
     std::snprintf(nextBuf, sizeof(nextBuf), "P27: ABERTO (FLUTUA)");
   } else if (!pdHigh && !puHigh) {
     std::snprintf(nextBuf, sizeof(nextBuf), "P27: %.2fV [GND OK]", static_cast<double>(volts));
@@ -6606,13 +6688,13 @@ void pollModularI2cPanel() {
   static uint8_t lastSeenAddr = 0x00;
   uint8_t rawA = 0xFF, rawB = 0xFF;
   if (!panelI2c.readPorts(rawA, rawB)) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u A:%02X S:%02X PU:%s",
+    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X X:%02X",
                   panelI2c.pin18State(),
                   panelI2c.pin19State(),
-                  static_cast<unsigned>(panelI2c.noiseAckCount()),
+                  panelI2c.isShort1819() ? "CURTO" : "OK",
                   static_cast<unsigned>(panelI2c.normalAckMask()),
                   static_cast<unsigned>(panelI2c.swapAckMask()),
-                  panelI2c.pullupPinsStr());
+                  static_cast<unsigned>(panelI2c.anyAddrFound()));
     lastSeenAddr = panelI2c.activeAddress();
     uiDirty = true;
     return;
@@ -6806,13 +6888,13 @@ void setup() {
                   static_cast<unsigned>(panelI2c.activeAddress()),
                   panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
   } else {
-    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u A:%02X S:%02X PU:%s",
+    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X X:%02X",
                   panelI2c.pin18State(),
                   panelI2c.pin19State(),
-                  static_cast<unsigned>(panelI2c.noiseAckCount()),
+                  panelI2c.isShort1819() ? "CURTO" : "OK",
                   static_cast<unsigned>(panelI2c.normalAckMask()),
                   static_cast<unsigned>(panelI2c.swapAckMask()),
-                  panelI2c.pullupPinsStr());
+                  static_cast<unsigned>(panelI2c.anyAddrFound()));
   }
   drawJupiterDashboard(true);
 }
@@ -6869,13 +6951,13 @@ void loop() {
                       static_cast<unsigned>(panelI2c.activeAddress()),
                       panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
       } else {
-        std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u A:%02X S:%02X PU:%s",
+        std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X X:%02X",
                       panelI2c.pin18State(),
                       panelI2c.pin19State(),
-                      static_cast<unsigned>(panelI2c.noiseAckCount()),
+                      panelI2c.isShort1819() ? "CURTO" : "OK",
                       static_cast<unsigned>(panelI2c.normalAckMask()),
                       static_cast<unsigned>(panelI2c.swapAckMask()),
-                      panelI2c.pullupPinsStr());
+                      static_cast<unsigned>(panelI2c.anyAddrFound()));
       }
       uiDirty = true;
     }
