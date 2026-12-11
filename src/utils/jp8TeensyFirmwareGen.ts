@@ -4313,6 +4313,10 @@ private:
 #define JP8_AUTO_DEMO_ON_BOOT 0
 #endif
 
+#ifndef JP8_BOOT_DAC_TEST_CHORD
+#define JP8_BOOT_DAC_TEST_CHORD 1
+#endif
+
 // --- 1. Subsistema de Áudio Híbrido: I2S 32-Bit (PCM5102A) + Interface de Áudio USB (DAW / Android) ---
 // Nota Técnica Teensy Audio Library: AudioOutputI2S atua como Clock Master DMA de 44.1 kHz
 // enquanto AudioOutputUSB transmite o mesmo barramento estéreo digital 16-bit PCM via USB
@@ -5536,7 +5540,18 @@ bool loadPatchFromSdOrFactory(uint8_t slot) {
   return fromSd;
 }
 
+static uint8_t bootChordState = 0; // 0=aguardando 350ms DAC unmute, 1=tocando acorde Cmaj9, 2=concluído
+static elapsedMillis bootChordTimer;
+
 inline void cancelAutoShowcaseIfActive() {
+  if (bootChordState == 1) {
+    bootChordState = 2;
+    jp8Synth.allNotesOff();
+    uiDirty = true;
+    telemetryDirty = true;
+  } else if (bootChordState == 0) {
+    bootChordState = 2;
+  }
   if (autoTestNoteGate || autoSweepPhase > 0.0f) {
     autoTestNoteGate = false;
     autoSweepPhase = 0.0f;
@@ -6896,6 +6911,8 @@ void setup() {
                   static_cast<unsigned>(panelI2c.swapAckMask()),
                   static_cast<unsigned>(panelI2c.anyAddrFound()));
   }
+  bootChordState = 0;
+  bootChordTimer = 0;
   drawJupiterDashboard(true);
 }
 
@@ -6978,6 +6995,27 @@ void loop() {
     uiDirty = true;
   }
   lastTuneBtnState = tuneBtn;
+
+  // Teste Automático de Áudio do DAC Roxo (PCM5102A) ao ligar:
+  // Aguarda 350 ms para o XSMT estabilizar sem estalo, toca um acorde estéreo JP-8 Cmaj9 (C3-E3-G3-B3-D4)
+  // por 2,2 segundos e solta suavemente para o decaimento natural do envelope!
+  if (JP8_BOOT_DAC_TEST_CHORD && trsMidiPacketCount == 0 && bootChordState < 2) {
+    static constexpr uint8_t kBootChordNotes[5] = {48, 52, 55, 59, 62};
+    if (bootChordState == 0 && bootChordTimer >= 350) {
+      bootChordState = 1;
+      for (uint8_t i = 0; i < 5; ++i) {
+        jp8Synth.noteOn(kBootChordNotes[i], 104);
+      }
+      lastMidiNote = 60;
+      uiDirty = true;
+    } else if (bootChordState == 1 && bootChordTimer >= 2550) {
+      bootChordState = 2;
+      for (uint8_t i = 0; i < 5; ++i) {
+        jp8Synth.noteOff(kBootChordNotes[i]);
+      }
+      uiDirty = true;
+    }
+  }
 
   // Showcase Musical & Visual Opcional (DESATIVADO por padrão em hardware real p/ bootar limpo e afinado em A1):
   if (JP8_AUTO_DEMO_ON_BOOT && trsMidiPacketCount == 0) {
