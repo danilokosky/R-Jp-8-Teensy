@@ -4980,7 +4980,6 @@ public:
   uint8_t normalAckMask() const { return normalAckMask_; }
   uint8_t swapAckMask() const { return swapAckMask_; }
   bool isShort1819() const { return short1819_; }
-  uint8_t anyAddrFound() const { return anyAddrFound_; }
   const char* pullupPinsStr() const { return pullupPinsStr_; }
 
   bool readPorts(uint8_t& portA, uint8_t& portB) {
@@ -5037,7 +5036,6 @@ private:
   uint8_t normalAckMask_ = 0;
   uint8_t swapAckMask_ = 0;
   bool short1819_ = false;
-  uint8_t anyAddrFound_ = 0x00;
   char pullupPinsStr_[18] = "NONE";
 
   // Ohmímetro interno via INPUT_PULLDOWN (100k p/ GND) vs INPUT_PULLUP (22k p/ 3.3V):
@@ -5343,17 +5341,9 @@ private:
     return (p19Drops || p18Drops);
   }
 
-  uint8_t scanAnyAddress7Bit() const {
-    for (uint8_t a = 0x08; a <= 0x77; ++a) {
-      if (pingAddress(a)) return a;
-    }
-    return 0x00;
-  }
-
   bool scanAndConfigureBus() {
     normalAckMask_ = 0;
     swapAckMask_ = 0;
-    anyAddrFound_ = 0x00;
     short1819_ = checkShort1819();
     if (short1819_) {
       sdaPin_ = 18;
@@ -5364,22 +5354,17 @@ private:
       return false;
     }
 
-    // 1. Tenta orientação padrão (SDA = Pino 18, SCL = Pino 19)
+    // 1. Tenta orientação padrão (SDA = Pino 18, SCL = Pino 19) — rápido (~4 ms, zero engasgo na tela!)
     sdaPin_ = 18;
     sclPin_ = 19;
     recoverBus();
-    noiseAckCount_ = countNoiseAcks();
     if (tryBusOrientation(18, 19, false, normalAckMask_)) {
       return true;
     }
-    anyAddrFound_ = scanAnyAddress7Bit();
 
     // 2. Tenta automaticamente orientação invertida (SDA = Pino 19, SCL = Pino 18)
     if (tryBusOrientation(19, 18, true, swapAckMask_)) {
       return true;
-    }
-    if (anyAddrFound_ == 0x00) {
-      anyAddrFound_ = scanAnyAddress7Bit();
     }
 
     // Restaura referência padrão 18/19 em repouso
@@ -5419,34 +5404,44 @@ static uint8_t prevRawPortB = 0xFF;
 static bool mcpBannerAnnounced = false;
 static char pin27ProbeText[26] = "P27: ABERTO (FLUTUA)";
 
-// --- Voltímetro + Rastreador Ativo de Pinos 18/19 embutido no Pino 27 (A13) — APENAS 3.3V MÁX! ---
+// --- Voltímetro + Detector de Clock I2S + Rastreador 18/19 no Pino 27 (A13) — APENAS 3.3V MÁX! ---
 static bool updatePin27Voltmeter() {
-  // 1. Rastreador ativo: pulsa Pino 18 e Pino 19 LOW por 50 us para confirmar se a perna tocada por P27
-  //    está fisicamente ligada ao Pino 18 (SDA), ao Pino 19 (SCL), em curto 18+19, ou sem ligação!
-  pinMode(27, INPUT_PULLUP);
-  pinMode(18, INPUT_PULLUP);
-  pinMode(19, INPUT_PULLUP);
-  delayMicroseconds(40);
-  const bool baseHigh = (digitalRead(27) != LOW);
+  // 0. Detector rápido de Clock I2S ativo (BCK 2.82 MHz, LCK 44.1 kHz, DIN áudio, MCLK 11.29 MHz)
+  pinMode(27, INPUT);
+  delayMicroseconds(10);
+  uint16_t clkHigh = 0, clkLow = 0;
+  for (int i = 0; i < 120; ++i) {
+    if (digitalRead(27) != LOW) ++clkHigh;
+    else ++clkLow;
+    delayMicroseconds(1);
+  }
+  const bool i2sClockActive = (clkHigh > 2 && clkLow > 2);
 
+  // 1. Rastreador ativo: pulsa Pino 18 e Pino 19 LOW por 50 us para identificar ligação direta no I2C
   bool linkedTo18 = false;
   bool linkedTo19 = false;
-  if (baseHigh) {
-    digitalWrite(18, LOW);
-    pinMode(18, OUTPUT);
-    digitalWrite(18, LOW);
-    delayMicroseconds(50);
-    linkedTo18 = (digitalRead(27) == LOW);
+  if (!i2sClockActive) {
+    pinMode(27, INPUT_PULLUP);
     pinMode(18, INPUT_PULLUP);
-    delayMicroseconds(50);
-
-    digitalWrite(19, LOW);
-    pinMode(19, OUTPUT);
-    digitalWrite(19, LOW);
-    delayMicroseconds(50);
-    linkedTo19 = (digitalRead(27) == LOW);
     pinMode(19, INPUT_PULLUP);
-    delayMicroseconds(50);
+    delayMicroseconds(40);
+    if (digitalRead(27) != LOW) {
+      digitalWrite(18, LOW);
+      pinMode(18, OUTPUT);
+      digitalWrite(18, LOW);
+      delayMicroseconds(50);
+      linkedTo18 = (digitalRead(27) == LOW);
+      pinMode(18, INPUT_PULLUP);
+      delayMicroseconds(50);
+
+      digitalWrite(19, LOW);
+      pinMode(19, OUTPUT);
+      digitalWrite(19, LOW);
+      delayMicroseconds(50);
+      linkedTo19 = (digitalRead(27) == LOW);
+      pinMode(19, INPUT_PULLUP);
+      delayMicroseconds(50);
+    }
   }
 
   // 2. Testa circuito aberto / GND / 3.3V e mede tensão analógica 12-bit (0.00V..3.30V)
@@ -5471,7 +5466,9 @@ static bool updatePin27Voltmeter() {
   const float volts = (static_cast<float>(sum) / (16.0f * 4095.0f)) * 3.30f;
 
   char nextBuf[26];
-  if (linkedTo18 && linkedTo19) {
+  if (i2sClockActive) {
+    std::snprintf(nextBuf, sizeof(nextBuf), "P27: CLOCK I2S OK!");
+  } else if (linkedTo18 && linkedTo19) {
     std::snprintf(nextBuf, sizeof(nextBuf), "P27: CURTO P18+P19!");
   } else if (linkedTo18) {
     std::snprintf(nextBuf, sizeof(nextBuf), "P27: = PINO 18 (SDA)");
@@ -6703,13 +6700,12 @@ void pollModularI2cPanel() {
   static uint8_t lastSeenAddr = 0x00;
   uint8_t rawA = 0xFF, rawB = 0xFF;
   if (!panelI2c.readPorts(rawA, rawB)) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X X:%02X",
+    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X",
                   panelI2c.pin18State(),
                   panelI2c.pin19State(),
                   panelI2c.isShort1819() ? "CURTO" : "OK",
                   static_cast<unsigned>(panelI2c.normalAckMask()),
-                  static_cast<unsigned>(panelI2c.swapAckMask()),
-                  static_cast<unsigned>(panelI2c.anyAddrFound()));
+                  static_cast<unsigned>(panelI2c.swapAckMask()));
     lastSeenAddr = panelI2c.activeAddress();
     uiDirty = true;
     return;
@@ -6903,13 +6899,12 @@ void setup() {
                   static_cast<unsigned>(panelI2c.activeAddress()),
                   panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
   } else {
-    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X X:%02X",
+    std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X",
                   panelI2c.pin18State(),
                   panelI2c.pin19State(),
                   panelI2c.isShort1819() ? "CURTO" : "OK",
                   static_cast<unsigned>(panelI2c.normalAckMask()),
-                  static_cast<unsigned>(panelI2c.swapAckMask()),
-                  static_cast<unsigned>(panelI2c.anyAddrFound()));
+                  static_cast<unsigned>(panelI2c.swapAckMask()));
   }
   bootChordState = 0;
   bootChordTimer = 0;
@@ -6946,13 +6941,13 @@ void loop() {
       pollModularI2cPanel();
     }
   } else {
-    if (probe27Timer >= 120) {
+    if (probe27Timer >= 150) {
       probe27Timer = 0;
       if (updatePin27Voltmeter()) {
         uiDirty = true;
       }
     }
-    if (mcpRetryTimer >= 500) {
+    if (mcpRetryTimer >= 1500) {
       mcpRetryTimer = 0;
       panelI2c.begin();
       if (panelI2c.isRegReadOk()) {
@@ -6968,13 +6963,12 @@ void loop() {
                       static_cast<unsigned>(panelI2c.activeAddress()),
                       panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
       } else {
-        std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X X:%02X",
+        std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c SH:%s A:%02X S:%02X",
                       panelI2c.pin18State(),
                       panelI2c.pin19State(),
                       panelI2c.isShort1819() ? "CURTO" : "OK",
                       static_cast<unsigned>(panelI2c.normalAckMask()),
-                      static_cast<unsigned>(panelI2c.swapAckMask()),
-                      static_cast<unsigned>(panelI2c.anyAddrFound()));
+                      static_cast<unsigned>(panelI2c.swapAckMask()));
       }
       uiDirty = true;
     }
@@ -6998,7 +6992,7 @@ void loop() {
 
   // Teste Automático de Áudio do DAC Roxo (PCM5102A) ao ligar:
   // Aguarda 350 ms para o XSMT estabilizar sem estalo, toca um acorde estéreo JP-8 Cmaj9 (C3-E3-G3-B3-D4)
-  // por 2,2 segundos e solta suavemente para o decaimento natural do envelope!
+  // por 3,5 segundos e solta suavemente para o decaimento natural do envelope!
   if (JP8_BOOT_DAC_TEST_CHORD && trsMidiPacketCount == 0 && bootChordState < 2) {
     static constexpr uint8_t kBootChordNotes[5] = {48, 52, 55, 59, 62};
     if (bootChordState == 0 && bootChordTimer >= 350) {
@@ -7008,7 +7002,7 @@ void loop() {
       }
       lastMidiNote = 60;
       uiDirty = true;
-    } else if (bootChordState == 1 && bootChordTimer >= 2550) {
+    } else if (bootChordState == 1 && bootChordTimer >= 3850) {
       bootChordState = 2;
       for (uint8_t i = 0; i < 5; ++i) {
         jp8Synth.noteOff(kBootChordNotes[i]);
@@ -7064,10 +7058,8 @@ void loop() {
     }
   }
 
-  // Atualiza Framebuffer RAM -> ILI9341 com fatias SPI entrelaçadas com serviceAllMidiFast()
-  // (45 ms para mudanças imediatas de UI, 65 ms para animação do osciloscópio sem sobrecarregar o loop)
-  const uint32_t frameIntervalMs = uiDirty ? 45u : 65u;
-  if (displayTimer >= frameIntervalMs) {
+  // Atualiza Framebuffer RAM -> ILI9341 em 30 FPS reais (33 ms) com fatias SPI entrelaçadas com serviceAllMidiFast()
+  if (displayTimer >= 33u) {
     displayTimer = 0;
     if (uiDirty || jp8Synth.activeVoices() > 0) {
       scopePhaseOffset += 2;
