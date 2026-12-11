@@ -247,7 +247,7 @@ static inline void applyBreadboardSignalIntegrityPads() {}
 static inline void groundUnusedTeensyPinsAntiStatic() {
   static const uint8_t kUnusedProtoboardPins[] = {
     14, 15,
-    24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41
+    24, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41
   };
   for (size_t i = 0; i < sizeof(kUnusedProtoboardPins) / sizeof(kUnusedProtoboardPins[0]); ++i) {
     pinMode(kUnusedProtoboardPins[i], OUTPUT);
@@ -1090,6 +1090,47 @@ static uint8_t lastPortB = 0xFF;
 static uint8_t prevRawPortA = 0xFF;
 static uint8_t prevRawPortB = 0xFF;
 static bool mcpBannerAnnounced = false;
+static char pin27ProbeText[26] = "P27: ABERTO (FLUTUA)";
+
+// --- Voltímetro + Detector de Continuidade embutido no Pino 27 (A13) — APENAS 3.3V MÁX! ---
+static bool updatePin27Voltmeter() {
+  pinMode(27, INPUT_PULLDOWN);
+  delayMicroseconds(60);
+  const bool pdHigh = (digitalRead(27) != LOW);
+
+  pinMode(27, INPUT_PULLUP);
+  delayMicroseconds(60);
+  const bool puHigh = (digitalRead(27) != LOW);
+
+#if defined(INPUT_DISABLE)
+  pinMode(27, INPUT_DISABLE);
+#else
+  pinMode(27, INPUT);
+#endif
+  delayMicroseconds(40);
+  uint32_t sum = 0;
+  for (int i = 0; i < 16; ++i) {
+    sum += static_cast<uint32_t>(analogRead(27));
+  }
+  const float volts = (static_cast<float>(sum) / (16.0f * 4095.0f)) * 3.30f;
+
+  char nextBuf[26];
+  if (!pdHigh && puHigh) {
+    std::snprintf(nextBuf, sizeof(nextBuf), "P27: ABERTO (FLUTUA)");
+  } else if (!pdHigh && !puHigh) {
+    std::snprintf(nextBuf, sizeof(nextBuf), "P27: %.2fV [GND OK]", static_cast<double>(volts));
+  } else if (pdHigh && puHigh) {
+    std::snprintf(nextBuf, sizeof(nextBuf), "P27: %.2fV [3.3V OK]", static_cast<double>(volts));
+  } else {
+    std::snprintf(nextBuf, sizeof(nextBuf), "P27: %.2fV [SINAL]", static_cast<double>(volts));
+  }
+
+  if (std::strcmp(nextBuf, pin27ProbeText) != 0) {
+    std::snprintf(pin27ProbeText, sizeof(pin27ProbeText), "%s", nextBuf);
+    return true;
+  }
+  return false;
+}
 
 // --- Persistência de 64 Patches (A1..H8) no Slot MicroSD Nativo da Teensy 4.1 ---
 void getPatchFilePath(uint8_t slot, char* out, size_t len) {
@@ -2245,12 +2286,7 @@ void drawJupiterDashboard(bool forceFull = false) {
                static_cast<unsigned>(lastPortA),
                static_cast<unsigned>(lastPortB));
   } else {
-    char diagCard[28];
-    std::snprintf(diagCard, sizeof(diagCard), "OFF 18:%c 19:%c PU:%s",
-                  panelI2c.pin18State(),
-                  panelI2c.pin19State(),
-                  panelI2c.pullupPinsStr());
-    tft.printf("%-23.23s", diagCard);
+    tft.printf("%-23.23s", pin27ProbeText);
   }
 
   // Card Direito: RACK VISUAL AO VIVO DOS 8 SLIDERS CONTÍNUOS (K1..K8) DA PÁGINA ATIVA
@@ -2513,6 +2549,7 @@ elapsedMillis mcpRetryTimer;
 elapsedMillis faderScanTimer;
 elapsedMillis tuneDebounceTimer;
 elapsedMillis tx1LoopbackBeaconTimer;
+elapsedMillis probe27Timer;
 bool lastTuneBtnState = HIGH;
 uint8_t autoTestStep = 0;
 
@@ -2527,37 +2564,45 @@ void loop() {
     Serial1.write(0xFE);
   }
 
-  // Prioridade #3: Painel Modular I2C MCP23017 (10 ms operacional @ 20 kHz; 500 ms em modo diagnóstico estável)
+  // Prioridade #3: Painel Modular I2C MCP23017 (10 ms operacional @ 20 kHz; 500 ms em modo diagnóstico + Voltímetro P27)
   if (panelI2c.isRegReadOk()) {
     if (panelPollTimer >= 10) {
       panelPollTimer = 0;
       pollModularI2cPanel();
     }
-  } else if (mcpRetryTimer >= 500) {
-    mcpRetryTimer = 0;
-    panelI2c.begin();
-    if (panelI2c.isRegReadOk()) {
-      uint8_t initA = 0xFF, initB = 0xFF;
-      if (panelI2c.readPorts(initA, initB)) {
-        lastPortA = initA;
-        lastPortB = initB;
-        prevRawPortA = initA;
-        prevRawPortB = initB;
+  } else {
+    if (probe27Timer >= 120) {
+      probe27Timer = 0;
+      if (updatePin27Voltmeter()) {
+        uiDirty = true;
       }
-      mcpBannerAnnounced = true;
-      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1+ BTN2-",
-                    static_cast<unsigned>(panelI2c.activeAddress()),
-                    panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
-    } else {
-      std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u A:%02X S:%02X PU:%s",
-                    panelI2c.pin18State(),
-                    panelI2c.pin19State(),
-                    static_cast<unsigned>(panelI2c.noiseAckCount()),
-                    static_cast<unsigned>(panelI2c.normalAckMask()),
-                    static_cast<unsigned>(panelI2c.swapAckMask()),
-                    panelI2c.pullupPinsStr());
     }
-    uiDirty = true;
+    if (mcpRetryTimer >= 500) {
+      mcpRetryTimer = 0;
+      panelI2c.begin();
+      if (panelI2c.isRegReadOk()) {
+        uint8_t initA = 0xFF, initB = 0xFF;
+        if (panelI2c.readPorts(initA, initB)) {
+          lastPortA = initA;
+          lastPortB = initB;
+          prevRawPortA = initA;
+          prevRawPortB = initB;
+        }
+        mcpBannerAnnounced = true;
+        std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1+ BTN2-",
+                      static_cast<unsigned>(panelI2c.activeAddress()),
+                      panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
+      } else {
+        std::snprintf(statusBanner, sizeof(statusBanner), "I2C 18:%c 19:%c N:%u A:%02X S:%02X PU:%s",
+                      panelI2c.pin18State(),
+                      panelI2c.pin19State(),
+                      static_cast<unsigned>(panelI2c.noiseAckCount()),
+                      static_cast<unsigned>(panelI2c.normalAckMask()),
+                      static_cast<unsigned>(panelI2c.swapAckMask()),
+                      panelI2c.pullupPinsStr());
+      }
+      uiDirty = true;
+    }
   }
 
   // Prioridade #4: Banco de 8 Faders B10K via CD74HC4067 (Etapa 2)
