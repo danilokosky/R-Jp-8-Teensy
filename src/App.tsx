@@ -17,6 +17,7 @@ import { JP8SynthConsole } from './components/JP8SynthConsole';
 import { Teensy41PortingStudio } from './components/Teensy41PortingStudio';
 import { JP8AndroidUsbWorkstation } from './components/JP8AndroidUsbWorkstation';
 import { JP8TftReportAndDacDiagnostics } from './components/JP8TftReportAndDacDiagnostics';
+import { JP8CustomPcbDesigner } from './components/JP8CustomPcbDesigner';
 
 export default function App() {
   const [activePatch, setActivePatch] = useState<JP8Patch>(JP8_FACTORY_PATCHES[0]);
@@ -81,8 +82,14 @@ export default function App() {
           className="hidden xl:flex items-center gap-4 text-xs font-medium text-slate-400"
         >
           <a
-            href="#laudo-tft-dac"
+            href="#projeto-pci-2camadas"
             className="text-amber-400 hover:text-amber-300 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 font-semibold"
+          >
+            Projeto PCI (PCB)
+          </a>
+          <a
+            href="#laudo-tft-dac"
+            className="hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
             Laudo TFT &amp; DAC
           </a>
@@ -142,7 +149,10 @@ export default function App() {
 
       {/* Main Content Container */}
       <main id="top" className="flex-1 max-w-[1380px] w-full mx-auto px-6 py-8 space-y-12">
-        {/* NEW Section: Official Technical Report on TFT ILI9341 Stabilization & Pin-by-Pin GY-PCM5102A DAC + Android OTG Audio Audit */}
+        {/* Featured Section: Custom 2-Layer Factory PCB Design (160x100mm FR4) */}
+        <JP8CustomPcbDesigner />
+
+        {/* Section: Official Technical Report on TFT ILI9341 Stabilization & Pin-by-Pin GY-PCM5102A DAC + Android OTG Audio Audit */}
         <JP8TftReportAndDacDiagnostics />
 
         {/* Hero Technical Overview Banner */}
