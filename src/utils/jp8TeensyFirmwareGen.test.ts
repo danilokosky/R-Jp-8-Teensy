@@ -131,6 +131,28 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
         assert.equal(diskContent, df.content, `On-disk file ${diskPath} must stay in sync with generator`);
       }
     }
+
+    // Also compile & run the exact on-disk firmware/jp8_teensy41/test/test_jp8_dsp_native.cpp (Patch 0, matching CI)
+    const diskOutBin = path.join(tmpDir, 'test_jp8_dsp_disk');
+    execFileSync(
+      'g++',
+      [
+        '-std=c++17',
+        '-O2',
+        '-Wall',
+        '-Wextra',
+        '-Werror',
+        '-I',
+        path.join(process.cwd(), 'firmware/jp8_teensy41/include'),
+        path.join(process.cwd(), 'firmware/jp8_teensy41/test/test_jp8_dsp_native.cpp'),
+        '-lm',
+        '-o',
+        diskOutBin,
+      ],
+      { stdio: 'pipe' }
+    );
+    const diskRunOutput = execFileSync(diskOutBin, [], { encoding: 'utf8' });
+    assert.ok(diskRunOutput.includes('[OK] JP-8 C++17 DSP Engine'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -2182,7 +2182,7 @@ private:
     return 84.0f - (cal.refVoltageT - vQuant) * cal.invScaleWidthW + (cal.thermalDriftCents * 0.01f);
   }
 
-  // Atualização de pitch dos VCOs, Portamento e HPF (5.5125 kHz escalonada por voz)
+  // Atualização de pitch dos VCOs, Portamento e HPF (11.025 kHz escalonada por voz)
   void updateVoiceOscAndHpfCoeffs(VoiceState& v, const JP8Parameters& p, const LayerCvState& cv,
                                   float e1, float effectiveLfo) {
     constexpr float sr = kBaseSampleRate;
@@ -2202,9 +2202,9 @@ private:
       : 0.022f;
 
     if (v.env2.stage == EnvelopeState::RELEASE || v.env2.stage == EnvelopeState::IDLE) {
-      v.lfoDelayEnv *= 0.970f;
+      v.lfoDelayEnv *= 0.985f;
     } else if (p.lfoDelaySec > 0.002f && v.lfoDelayEnv < 1.0f) {
-      const float delayCoef = std::clamp(8.0f / (p.lfoDelaySec * sr), 0.00001f, 0.45f);
+      const float delayCoef = std::clamp(4.0f / (p.lfoDelaySec * sr), 0.00001f, 0.25f);
       v.lfoDelayEnv = std::min(1.0f, v.lfoDelayEnv + delayCoef * (1.05f - v.lfoDelayEnv));
     }
 
@@ -2263,8 +2263,8 @@ private:
     v.velSmooth += 0.018f * (v.velocity - v.velSmooth);
     const float effectiveLfo = lfoVal * std::max(v.lfoDelayEnv, modWheelNorm_);
 
-    const bool ctrlTick = ((v.ctrlDivider & 0x07u) == 0u);
-    if (ctrlTick) {
+    const bool vcfTick = ((v.ctrlDivider & 0x07u) == 0u);
+    if ((v.ctrlDivider & 0x03u) == 0u) {
       updateVoiceOscAndHpfCoeffs(v, p, cv, e1, effectiveLfo);
     }
     v.ctrlDivider++;
@@ -2336,7 +2336,7 @@ private:
 
     // 5. VCF Roland IR3109 (IC27A OPH-124) + OTA de Ressonância BA662 (IC25A):
     //    Coeficientes atualizados em 5.5125 kHz (escalonados entre as 8 vozes) e interpolados linearmente em 88.2 kHz!
-    if (ctrlTick) {
+    if (vcfTick) {
       computeTargetVcfCoeffs(v, p, cv, e1, e2, effectiveLfo,
                              v.targetVcfG, v.targetKRes, v.targetInvDenom, v.targetBassComp);
       v.stepVcfG     = (v.targetVcfG     - v.curVcfG)     * 0.125f;
