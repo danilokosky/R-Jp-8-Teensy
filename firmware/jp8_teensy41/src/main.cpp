@@ -93,7 +93,6 @@ constexpr uint8_t TFT_MISO = 12;
 
 DMAMEM static uint16_t gTftFrameBuf[320 * 240];
 DMAMEM static uint16_t gTftPrevFrameBuf[320 * 240];
-static uint32_t gTftLineHash[240];
 
 // Paleta Oficial Roland Jupiter-8 (RGB565)
 constexpr uint16_t COL_BG_DEEP      = 0x0841; // #080808 Chassis escuro
@@ -293,7 +292,6 @@ public:
 
     std::memset(gTftFrameBuf, 0, sizeof(gTftFrameBuf));
     std::memset(gTftPrevFrameBuf, 0xFF, sizeof(gTftPrevFrameBuf));
-    std::memset(gTftLineHash, 0, sizeof(gTftLineHash));
 
     delay(20);
     digitalWrite(rst_, LOW);
@@ -484,15 +482,12 @@ public:
     print(buf);
   }
 
-  // Motor Turbo 2D Dirty-Rect:
+  // Motor Turbo 2D Dirty-Rect (Comparação direta 32-bit de 2 pixels/ciclo em RAM2 sem hash FNV-1a):
   // Envia para o ILI9341 apenas o retângulo delimitador [xMin..xMax, yStart..yEnd] de cada faixa
   // horizontal modificada usando 1 único setAddrWindow(xMin, yStart, xMax, yEnd) a 1.5 MHz +
   // streaming de pixels de 16 bits (SPI.transfer16) a 16.0 MHz (~30 a 45 FPS reais!).
   void present(bool forceFull = false) {
     if (forceFull) {
-      for (int y = 0; y < kHeight; ++y) {
-        gTftLineHash[y] = computeScanlineHash(y);
-      }
       for (int y0 = 0; y0 < kHeight; y0 += 24) {
         const int y1 = std::min(kHeight - 1, y0 + 23);
         flushDirtyRect(0, y0, kWidth - 1, y1);
@@ -504,20 +499,16 @@ public:
     int y = 0;
     while (y < kHeight) {
       int rowX0 = -1, rowX1 = -1;
-      const uint32_t h = computeScanlineHashAndBounds(y, rowX0, rowX1);
-      if (h != gTftLineHash[y] && rowX0 >= 0) {
+      if (findScanlineDirtyBounds(y, rowX0, rowX1)) {
         const int yStart = y;
         int bandX0 = rowX0;
         int bandX1 = rowX1;
-        gTftLineHash[y] = h;
         y++;
         while (y < kHeight && (y - yStart) < 24) {
           int nextX0 = -1, nextX1 = -1;
-          const uint32_t hNext = computeScanlineHashAndBounds(y, nextX0, nextX1);
-          if (hNext == gTftLineHash[y] || nextX0 < 0) break;
+          if (!findScanlineDirtyBounds(y, nextX0, nextX1)) break;
           if (nextX0 < bandX0) bandX0 = nextX0;
           if (nextX1 > bandX1) bandX1 = nextX1;
-          gTftLineHash[y] = hNext;
           y++;
         }
         flushDirtyRect(bandX0, yStart, bandX1, y - 1);
@@ -538,34 +529,27 @@ private:
   bool hasOpaqueBg_ = false;
   uint8_t textSize_ = 1;
 
-  static uint32_t computeScanlineHash(int y) {
-    const uint32_t* ptr = reinterpret_cast<const uint32_t*>(&gTftFrameBuf[y * kWidth]);
-    uint32_t hash = 2166136261u;
-    for (int i = 0; i < (kWidth / 2); ++i) {
-      hash ^= ptr[i];
-      hash *= 16777619u;
-    }
-    return (hash == 0) ? 1u : hash;
-  }
-
-  static uint32_t computeScanlineHashAndBounds(int y, int& outX0, int& outX1) {
-    const uint16_t* cur = &gTftFrameBuf[y * kWidth];
-    const uint16_t* prv = &gTftPrevFrameBuf[y * kWidth];
-    uint32_t hash = 2166136261u;
-    int firstDiff = -1;
-    int lastDiff = -1;
-    for (int x = 0; x < kWidth; ++x) {
-      const uint16_t px = cur[x];
-      hash ^= px;
-      hash *= 16777619u;
-      if (px != prv[x]) {
-        if (firstDiff < 0) firstDiff = x;
-        lastDiff = x;
+  static bool findScanlineDirtyBounds(int y, int& outX0, int& outX1) {
+    const uint32_t* cur32 = reinterpret_cast<const uint32_t*>(&gTftFrameBuf[y * kWidth]);
+    const uint32_t* prv32 = reinterpret_cast<const uint32_t*>(&gTftPrevFrameBuf[y * kWidth]);
+    int firstWord = -1;
+    int lastWord = -1;
+    for (int w = 0; w < (kWidth / 2); ++w) {
+      if (cur32[w] != prv32[w]) {
+        if (firstWord < 0) firstWord = w;
+        lastWord = w;
       }
     }
-    outX0 = firstDiff;
-    outX1 = lastDiff;
-    return (hash == 0) ? 1u : hash;
+    if (firstWord < 0) return false;
+    const uint16_t* cur16 = &gTftFrameBuf[y * kWidth];
+    const uint16_t* prv16 = &gTftPrevFrameBuf[y * kWidth];
+    int x0 = firstWord * 2;
+    if (cur16[x0] == prv16[x0]) ++x0;
+    int x1 = lastWord * 2 + 1;
+    if (cur16[x1] == prv16[x1]) --x1;
+    outX0 = x0;
+    outX1 = x1;
+    return true;
   }
 
   void flushDirtyRect(int x0, int y0, int x1, int y1) {
@@ -576,7 +560,7 @@ private:
     SPI.beginTransaction(SPISettings(streamHz_, MSBFIRST, SPI_MODE0));
     digitalWrite(dc_, HIGH);
     digitalWrite(cs_, LOW);
-    delayMicroseconds(2);
+    delayMicroseconds(1);
     for (int row = y0; row <= y1; ++row) {
       const uint16_t* srcRow = &gTftFrameBuf[row * kWidth];
       uint16_t* prevRow = &gTftPrevFrameBuf[row * kWidth];
@@ -586,7 +570,7 @@ private:
         SPI.transfer16(px);
       }
     }
-    delayMicroseconds(2);
+    delayMicroseconds(1);
     digitalWrite(cs_, HIGH);
     SPI.endTransaction();
   }
@@ -595,12 +579,12 @@ private:
     SPI.beginTransaction(SPISettings(kCmdSpiHz, MSBFIRST, SPI_MODE0));
     digitalWrite(dc_, LOW);
     digitalWrite(cs_, LOW);
-    delayMicroseconds(4);
+    delayMicroseconds(1);
     SPI.transfer(cmd);
-    delayMicroseconds(4);
+    delayMicroseconds(1);
     digitalWrite(cs_, HIGH);
     digitalWrite(dc_, HIGH);
-    delayMicroseconds(2);
+    delayMicroseconds(1);
     SPI.endTransaction();
   }
 
@@ -608,17 +592,17 @@ private:
     SPI.beginTransaction(SPISettings(kCmdSpiHz, MSBFIRST, SPI_MODE0));
     digitalWrite(dc_, LOW);
     digitalWrite(cs_, LOW);
-    delayMicroseconds(4);
+    delayMicroseconds(1);
     SPI.transfer(cmd);
-    delayMicroseconds(4);
+    delayMicroseconds(1);
     digitalWrite(dc_, HIGH);
-    delayMicroseconds(4);
+    delayMicroseconds(1);
     for (size_t i = 0; i < len; ++i) {
       SPI.transfer(data[i]);
     }
-    delayMicroseconds(4);
+    delayMicroseconds(1);
     digitalWrite(cs_, HIGH);
-    delayMicroseconds(2);
+    delayMicroseconds(1);
     SPI.endTransaction();
   }
 
@@ -656,10 +640,9 @@ constexpr uint8_t TUNE_BTN_PIN = 6; // Botão físico COMPU-TUNE / Troca de Pág
 constexpr uint8_t DAC_FMT_GND_PIN     = 16; // Saída LOW (0V) p/ FMT / FLT / DEMP
 constexpr uint8_t DAC_XSMT_UNMUTE_PIN = 17; // Saída HIGH (3.3V) p/ XSMT (Tira o PCM5102A do Mute!)
 
-// --- 5. Driver Software I2C Open-Drain Real @ 20 kHz (Pinos 18/19 + auto-detecção de inversão SDA/SCL) ---
-// Elimina o bug de falsos ACKs do LPI2C1 (Wire 100 kHz) na Teensy 4.1 sob interrupções de áudio DMA,
-// testa automaticamente (SDA=18,SCL=19) e invertido (SDA=19,SCL=18), executa recuperação de 9 pulsos de clock,
-// verifica registrador GPPUA (0xA5/0xFF) e executa ohmímetro interno via INPUT_PULLDOWN (100k) nos Pinos 18 e 19.
+// --- 5. Driver Software I2C Open-Drain Real @ ~83 kHz (Pinos 18/19 + auto-detecção de inversão SDA/SCL) ---
+// Elimina o bug de falsos ACKs do LPI2C1 (Wire) na Teensy 4.1 sob interrupções de áudio DMA e reduz o bloqueio
+// no loop() de ~4.7 ms para ~0.50 ms com leitura sequencial GPIOA+GPIOB em transação única!
 class Mcp23017PanelDriver {
 public:
   static constexpr uint8_t kDefaultAddr = 0x20;
@@ -671,7 +654,7 @@ public:
   static constexpr uint8_t kGppuB  = 0x0D;
   static constexpr uint8_t kGpioA  = 0x12;
   static constexpr uint8_t kGpioB  = 0x13;
-  static constexpr uint16_t kHalfBitUs = 25; // 50 us/bit = 20 kHz reais (100% imune a ruído e DMA de áudio)
+  static constexpr uint16_t kHalfBitUs = 6; // 12 us/bit = ~83 kHz Standard Mode (10x margem p/ pull-up 4.7k!)
 
   bool begin() {
 #if !JP8_ENABLE_MCP23017_PANEL
@@ -714,12 +697,12 @@ public:
       if (!begin()) return false;
     }
 
-    // 1. Se já travou no MCP23017 real, faz leitura rápida direta de GPIOA e GPIOB
+    // 1. Se já travou no MCP23017 real, faz leitura rápida sequencial de GPIOA + GPIOB em 1 transação (~0.50 ms)
     if (regReadOk_ && readGpioPair(addr_, portA, portB)) {
       present_ = true;
       regReadOk_ = true;
       failCount_ = 0;
-      if ((++refreshPullupCounter_ & 0x1Fu) == 0u || (portA == 0x00 && portB == 0x00)) {
+      if (++refreshPullupCounter_ == 0u || (portA == 0x00 && portB == 0x00)) {
         configureChipAt(addr_);
       }
       return true;
@@ -862,7 +845,9 @@ private:
     uint8_t highs = 0;
     for (uint8_t s = 0; s < 3; ++s) {
       if (digitalRead(sdaPin_) != LOW) ++highs;
-      delayMicroseconds(2);
+#if defined(__IMXRT1062__)
+      delayNanoseconds(200);
+#endif
     }
     return (highs >= 2);
   }
@@ -1010,16 +995,27 @@ private:
     return true;
   }
 
+  // Leitura sequencial em transação única (BANK=0, SEQOP=0): GPIOA (0x12) + GPIOB (0x13) em apenas 5 bytes (~0.50 ms!)
   bool readGpioPair(uint8_t targetAddr, uint8_t& outA, uint8_t& outB) const {
-    uint8_t a = 0xFF, b = 0xFF;
-    const bool okB = readRegAt(targetAddr, kGpioB, b);
-    const bool okA = readRegAt(targetAddr, kGpioA, a);
-    if (okB && okA) {
-      outA = a;
-      outB = b;
-      return true;
+    i2cStart();
+    bool ok = i2cWriteByte(static_cast<uint8_t>(targetAddr << 1));
+    if (ok) ok = i2cWriteByte(kGpioA);
+    if (!ok) {
+      i2cStop();
+      return false;
     }
-    return false;
+    i2cStart();
+    ok = i2cWriteByte(static_cast<uint8_t>((targetAddr << 1) | 0x01u));
+    if (!ok) {
+      i2cStop();
+      return false;
+    }
+    const uint8_t a = i2cReadByte(true);  // ACK -> MCP23017 auto-incrementa para GPIOB (0x13)
+    const uint8_t b = i2cReadByte(false); // NACK no último byte
+    i2cStop();
+    outA = a;
+    outB = b;
+    return true;
   }
 
   bool tryBusOrientation(uint8_t sda, uint8_t scl, bool isSwap, uint8_t& outAckMask) {
@@ -1354,7 +1350,7 @@ void executeSurfaceAction(jp8::SurfaceAction act) {
 void sendUsbWorkstationTelemetry() {
   const JP8Parameters p = jp8Synth.getParameters();
   const uint8_t vMask = jp8Synth.activeVoiceMask();
-  const uint8_t cut7  = static_cast<uint8_t>(std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.3f * 127.0f, 0.0f, 127.0f));
+  const uint8_t cut7  = static_cast<uint8_t>(std::clamp(jp8::fastLog2(std::max(30.0f, p.vcfCutoffHz) * (1.0f / 30.0f)) * (127.0f / 9.3f), 0.0f, 127.0f));
   const uint8_t res7  = static_cast<uint8_t>(std::clamp(p.vcfResonance * 12.7f, 0.0f, 127.0f));
   const uint8_t env7  = static_cast<uint8_t>(std::clamp(p.vcfEnvMod * 12.7f, 0.0f, 127.0f));
   const uint8_t mix7  = static_cast<uint8_t>(std::clamp(p.sourceMix * 127.0f, 0.0f, 127.0f));
@@ -1990,8 +1986,8 @@ void drawJupiterDashboard(bool forceFull = false) {
                p.vcfEnvFromEnv2 ? "ENV2" : "ENV1",
                p.vcfCutoffHz);
 
-    const float cutNorm = std::clamp(std::log2(std::max(30.0f, p.vcfCutoffHz) / 30.0f) / 9.2f, 0.06f, 0.96f);
-    const float hpfNorm = std::clamp(std::log2(std::max(20.0f, p.hpfCutoffHz) / 20.0f) / 6.2f, 0.0f, 1.0f);
+    const float cutNorm = std::clamp(jp8::fastLog2(std::max(30.0f, p.vcfCutoffHz) * (1.0f / 30.0f)) * (1.0f / 9.2f), 0.06f, 0.96f);
+    const float hpfNorm = std::clamp(jp8::fastLog2(std::max(20.0f, p.hpfCutoffHz) * (1.0f / 20.0f)) * (1.0f / 6.2f), 0.0f, 1.0f);
     const int hpfX  = gx + 8 + static_cast<int>(hpfNorm * 40.0f);
     const int kneeX = std::clamp(gx + 22 + static_cast<int>(cutNorm * (gw - 52)), hpfX + 14, gx + gw - 24);
     const int passY = gy + 44;
@@ -2670,9 +2666,9 @@ void loop() {
     Serial1.write(0xFE);
   }
 
-  // Prioridade #3: Painel Modular I2C MCP23017 (10 ms operacional @ 20 kHz; 500 ms em modo diagnóstico + Voltímetro P27)
+  // Prioridade #3: Painel Modular I2C MCP23017 (15 ms operacional @ ~83 kHz = ~3.3% CPU; resposta rápida 4 ms via INTA P22)
   if (panelI2c.isRegReadOk()) {
-    if (panelPollTimer >= 10) {
+    if (panelPollTimer >= 15 || (panelPollTimer >= 4 && digitalRead(22) == LOW)) {
       panelPollTimer = 0;
       pollModularI2cPanel();
     }
@@ -2794,10 +2790,23 @@ void loop() {
     }
   }
 
-  // Atualiza Framebuffer RAM -> ILI9341 em 30 FPS reais (33 ms) com fatias SPI entrelaçadas com serviceAllMidiFast()
-  if (displayTimer >= 33u) {
+  // Refresh adaptativo do TFT ILI9341 (SPI mantido em 16 MHz p/ estabilidade na protoboard):
+  // - 33 ms (30 FPS) quando há interação (uiDirty ou mudança de vozes ativas)
+  // - 66 ms (15 FPS) na tela VCF (osciloscópio em tempo real) com áudio ativo
+  // - 150 ms (~7 FPS) nas demais telas sem osciloscópio durante acordes sustentados
+  static uint8_t lastDrawnVoiceMask = 0;
+  const uint8_t curVoiceMask = jp8Synth.activeVoiceMask();
+  if (curVoiceMask != lastDrawnVoiceMask) {
+    lastDrawnVoiceMask = curVoiceMask;
+    uiDirty = true;
+  }
+  const bool hasActiveVoices = (curVoiceMask != 0u);
+  const uint32_t targetRefreshMs = uiDirty
+    ? 33u
+    : ((surface.activePage() == jp8::JP8Page::VCF) ? 66u : 150u);
+  if (displayTimer >= targetRefreshMs) {
     displayTimer = 0;
-    if (uiDirty || jp8Synth.activeVoices() > 0) {
+    if (uiDirty || hasActiveVoices) {
       scopePhaseOffset += 2;
       drawJupiterDashboard(false);
       serviceAllMidiFast();

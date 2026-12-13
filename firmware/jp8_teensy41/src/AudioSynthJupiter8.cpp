@@ -82,7 +82,7 @@ float AudioSynthJupiter8::getScopeSample(uint8_t idx) const {
   return engine_.getScopeSample(idx);
 }
 
-void AudioSynthJupiter8::update(void) {
+JP8_FASTRUN void AudioSynthJupiter8::update(void) {
   if (!ready_) return;
   audio_block_t* blockL = allocate();
   audio_block_t* blockR = allocate();

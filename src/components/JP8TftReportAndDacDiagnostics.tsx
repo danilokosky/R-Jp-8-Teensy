@@ -21,7 +21,7 @@ interface Props {
 }
 
 export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord }) => {
-  const [activeTab, setActiveTab] = useState<'pcb_57x74_cat6' | 'trs_midi' | 'dac_audit' | 'tft_report' | 'android_audio'>('pcb_57x74_cat6');
+  const [activeTab, setActiveTab] = useState<'trs_midi' | 'dac_audit' | 'tft_report' | 'android_audio'>('trs_midi');
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({
     xsmt_high: true,
     gnd_star: true,
@@ -59,33 +59,21 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
           </div>
           <div>
             <div className="flex items-center flex-wrap gap-2">
-              <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold">
-                NOVO: PLACA UNIVERSAL 57 × 74 FUROS · CABO RÍGIDO CAT6 AZUL (ZERO CHICOTES!)
+              <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
+                REV 8.2 · PLACA MÃE 180×150MM + PLACA FILHA 8 BOTÕES (1 FACE B.Cu)
               </span>
               <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
-                TEENSY HORIZONTAL (ACIMA) + TELA TFT 2.8&quot; HORIZONTAL (ABAIXO) + DAC/P2 NO TOPO
+                DIAGNÓSTICO DE BANCADA · MIDI TRS + DAC PCM5102A + TFT ILI9341
               </span>
             </div>
             <h2 className="text-lg font-bold tracking-tight text-white mt-1">
-              Central Hardware 57×74 Furos: Cabo Rígido CAT6 Azul, DAC (Aterramentos Completos), P2 TRS MIDI &amp; Tela TFT Horizontal
+              Laudo Técnico &amp; Diagnóstico de Hardware: MIDI P2 TRS, DAC GY-PCM5102A, Tela TFT 2.8&quot; &amp; Áudio Android
             </h2>
           </div>
         </div>
 
         {/* Navigation Tabs */}
         <div className="flex flex-wrap items-center gap-1.5 bg-zinc-900/90 p-1 rounded-lg border border-zinc-800">
-          <button
-            onClick={() => setActiveTab('pcb_57x74_cat6')}
-            data-testid="tab-pcb-57x74-cat6"
-            className={`px-3 py-1.5 rounded text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'pcb_57x74_cat6'
-                ? 'bg-blue-500 text-zinc-950 shadow'
-                : 'text-zinc-300 hover:text-white hover:bg-zinc-800'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5" />
-            1. Placa 57×74 Furos · Cabo Rígido CAT6 Azul
-          </button>
           <button
             onClick={() => setActiveTab('trs_midi')}
             className={`px-3 py-1.5 rounded text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
@@ -95,7 +83,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
-            2. MIDI P2 TRS (6N138 → Pino 0)
+            1. MIDI P2 TRS (6N138 → Pino 0)
           </button>
           <button
             onClick={() => setActiveTab('dac_audit')}
@@ -106,7 +94,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             }`}
           >
             <Volume2 className="w-3.5 h-3.5" />
-            3. Aterramentos DAC Placa Roxa
+            2. Aterramentos DAC Placa Roxa
           </button>
           <button
             onClick={() => setActiveTab('tft_report')}
@@ -117,7 +105,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            4. Tela TFT 16 MHz Horizontal
+            3. Tela TFT 16 MHz Horizontal
           </button>
           <button
             onClick={() => setActiveTab('android_audio')}
@@ -128,133 +116,10 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" />
-            5. Som Nativo Android
+            4. Som Nativo Android
           </button>
         </div>
       </div>
-
-      {/* TAB 0: PROJETO MONOLÍTICO PLACA UNIVERSAL 57x74 FUROS + CABO RÍGIDO CAT6 AZUL (SEM CHICOTES) */}
-      {activeTab === 'pcb_57x74_cat6' && (
-        <div className="p-5 space-y-5">
-          <div className="bg-blue-950/30 border border-blue-500/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1.5 max-w-4xl">
-              <div className="text-[11px] font-mono font-bold text-blue-300 uppercase tracking-wider">
-                ARQUITETURA MONOLÍTICA 100% SEM CHICOTES — SIMULAÇÃO DE PLACA IMPRESSA VIA FIOS RÍGIDOS 24 AWG (CABO DE REDE CAT6 AZUL)
-              </div>
-              <h3 className="text-sm font-bold text-white">
-                Zoneamento Físico Exato na Sua Placa Verde de 57 Colunas (`A..Z, A..Z, A..E`) × 74 Linhas (`001..074`)
-              </h3>
-              <p className="text-xs text-zinc-300 leading-relaxed">
-                Atualizamos o motor CAD 1:1 para a geometria exata da sua placa universal verde de <strong>57 × 74 furos (150 × 200 mm)</strong>.
-                Com essa área, <strong>todos os módulos encaixam diretamente na placa sem nenhum chicote solto</strong>, interligados por
-                condutores sólidos de cobre <strong>24 AWG (0.51 mm)</strong> retirados de um <strong>cabo de rede CAT6 Azul</strong> e dobrados a 90° rente aos furos:
-              </p>
-            </div>
-            <a
-              href="#pcb-57x74-cat6-studio"
-              data-testid="jump-to-57x74-studio-btn"
-              className="px-4 py-2.5 rounded-lg bg-blue-500 hover:bg-blue-400 text-zinc-950 font-mono text-xs font-bold shadow-lg transition-all shrink-0"
-            >
-              Abrir Simulador CAD 57×74 &amp; Gabarito 1:1 ↓
-            </a>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-            {/* Photo preview of user's 57x74 green perfboard */}
-            <div className="bg-zinc-900 border border-emerald-500/40 rounded-xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                  SUA PLACA REAL 57 × 74
-                </span>
-                <span className="text-[11px] font-mono text-zinc-400 tabular-nums">Passo 2.54 mm</span>
-              </div>
-              <img
-                src="/assets/aistudio/20261207_200843_90e45f31.jpg"
-                alt="Placa PCB Universal Verde 57 x 74 Furos"
-                className="w-full h-36 object-cover rounded border border-zinc-800"
-              />
-              <p className="text-[11px] text-zinc-300 leading-relaxed">
-                <strong>57 colunas</strong> (<code className="text-emerald-300">C01..C57</code>) × <strong>74 linhas</strong> (
-                <code className="text-amber-300">L001..L074</code>), com serigrafia em blocos tracejados de 5×5 furos.
-              </p>
-            </div>
-
-            {/* Zone 1: Top Rear DAC + P2 TRS MIDI */}
-            <div className="bg-zinc-900 border border-purple-500/40 rounded-xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-purple-500/20 text-purple-300">
-                  ZONA 1: TOPO TRASEIRO (`L001..L012`)
-                </span>
-                <span className="text-[11px] font-mono text-purple-300 font-bold">Face Norte</span>
-              </div>
-              <h4 className="text-xs font-bold text-white">
-                DAC GY-PCM5102A (c/ Aterramentos) + Jack P2 TRS MIDI IN
-              </h4>
-              <ul className="text-[11px] text-zinc-300 space-y-1 font-mono">
-                <li>
-                  • <strong className="text-purple-300">DAC 6P (`C21-L002..007`):</strong> L002=VIN, L003=GND_AUDIO,
-                  L004=LCK(P20), L005=DIN(P7), L006=BCK(P21), <strong className="text-sky-300">L007=SCK→GND</strong>.
-                </li>
-                <li>
-                  • <strong className="text-sky-300">Barra Aterramento DAC (`L008`):</strong>{' '}
-                  <code className="text-white">C11(FLT), C12(DEMP), C14(FMT), C16(AGND) → GND_AUDIO</code> +{' '}
-                  <code className="text-rose-300">C13(XSMT) → C15(A3V3 +3.3V)</code>.
-                </li>
-                <li>
-                  • <strong className="text-amber-300">P2 TRS MIDI (`C38..40-L002`):</strong> RING→220Ω→6N138(P2),
-                  TIP→6N138(P3), Pino 6 VO (+470Ω) → <strong className="text-emerald-300">Teensy Pino 0 (RX1)</strong>.
-                </li>
-              </ul>
-            </div>
-
-            {/* Zone 2: Upper-Middle Horizontal Teensy 4.1 */}
-            <div className="bg-zinc-900 border border-emerald-500/40 rounded-xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                  ZONA 2: MEIO-SUPERIOR (`L016..L022`)
-                </span>
-                <span className="text-[11px] font-mono text-emerald-300 font-bold">Horizontal</span>
-              </div>
-              <h4 className="text-xs font-bold text-white">
-                Teensy 4.1 Disposta na Horizontal (`Colunas 17 a 40`)
-              </h4>
-              <ul className="text-[11px] text-zinc-300 space-y-1 font-mono">
-                <li>
-                  • <strong className="text-emerald-300">Fileira Superior (`Linha 016`):</strong> C17=VIN,
-                  C18=GND_AUDIO, C19=3.3V, C22=P21(BCK), C23=P20(LCK), C30=P13(SCK), C31=GND_TFT.
-                </li>
-                <li>
-                  • <strong className="text-cyan-300">Fileira Inferior (`Linha 022`):</strong> C17=GND_DIG,
-                  C18=P0(RX1 MIDI), C25=P7(DIN I2S), C26=P8(RST), C27=P9(DC), C28=P10(CS), C29=P11(MOSI), C31=3.3V_TFT.
-                </li>
-              </ul>
-            </div>
-
-            {/* Zone 3: Lower-Middle Horizontal 2.8" TFT Display (Zero Harnesses) */}
-            <div className="bg-zinc-900 border border-blue-500/40 rounded-xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-blue-500/20 text-blue-300">
-                  ZONA 3: ABAIXO DA TEENSY (`L034..L054`)
-                </span>
-                <span className="text-[11px] font-mono text-blue-300 font-bold">Horizontal · 0 Chicotes</span>
-              </div>
-              <h4 className="text-xs font-bold text-white">
-                Tela TFT 2.8&quot; ILI9341 na Horizontal (`Colunas 12 a 46`)
-              </h4>
-              <ul className="text-[11px] text-zinc-300 space-y-1 font-mono">
-                <li>
-                  • <strong className="text-blue-300">Soquete Direto (`Linha 034 · C25..C34`):</strong> A tela encaixa
-                  na horizontal diretamente na placa logo abaixo da Teensy.
-                </li>
-                <li>
-                  • <strong className="text-emerald-300">Descida Reta CAT6:</strong> C26=RST(P8), C27=DC(P9),
-                  C28=CS(P10), C30=MOSI(P11 c/ 33Ω), C32=SCK(P13 c/ 47Ω), C33=GND_TFT, C34=+3.3V_TFT, C25=SDO(NC).
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* TAB 1: REVISÃO PINO A PINO DO DAC GY-PCM5102A (PLACA ROXA) */}
       {activeTab === 'dac_audit' && (

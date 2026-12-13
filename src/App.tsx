@@ -115,7 +115,7 @@ export default function App() {
             href="#teensy-porting"
             className="hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Teensy &amp; PCI
+            Firmware Teensy
           </a>
           <a
             href="/assets/aistudio/RolandJupiter8-ServiceNotes_c_pia_c414149a.pdf"
@@ -149,7 +149,7 @@ export default function App() {
 
       {/* Main Content Container */}
       <main id="top" className="flex-1 max-w-[1380px] w-full mx-auto px-6 py-8 space-y-12">
-        {/* Featured Section: Custom 2-Layer Factory PCB Design (160x100mm FR4) */}
+        {/* Featured Section: Rev 8.2 Single-Sided Toner-Transfer PCB (Mainboard 180x150mm + Raised Button Daughterboard 76x38mm) */}
         <JP8CustomPcbDesigner />
 
         {/* Section: Official Technical Report on TFT ILI9341 Stabilization & Pin-by-Pin GY-PCM5102A DAC + Android OTG Audio Audit */}

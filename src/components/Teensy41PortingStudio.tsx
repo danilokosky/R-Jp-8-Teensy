@@ -26,7 +26,6 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { HardwareAssemblySchematic } from './HardwareAssemblySchematic';
-import { JP8PcbFabricationStudio } from './JP8PcbFabricationStudio';
 
 interface Teensy41PortingStudioProps {
   patch: JP8Patch;
@@ -297,7 +296,7 @@ export const Teensy41PortingStudio: React.FC<Teensy41PortingStudioProps> = ({
             MCP23017: 2 Encoders EC11 + 8 Botões
           </h3>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Conecta <strong className="text-teal-300">ENC1 (PARAM/SLOT)</strong>, <strong className="text-teal-300">ENC2 (VALUE/FINE)</strong>, 6 botões diretos de seção (<code className="text-slate-100">VCO..SYS</code>), <code className="text-slate-100">COMPARE</code>, <code className="text-slate-100">ENV 1/2</code> e 2 LEDs por apenas 2 fios I2C (driver nativo <code className="text-teal-200">&lt;Wire.h&gt;</code>, zero lib externa!).
+            Conecta <strong className="text-teal-300">PÁG- (Pino 1)</strong>, <strong className="text-teal-300">PÁG+ (Pino 4)</strong> e <strong className="text-teal-300">6 switches contextuais R1..R6</strong> por página (<code className="text-slate-100">VCO..FX</code>) por apenas 2 fios I2C (driver nativo, zero lib externa!).
           </p>
           <div className="pt-1 text-xs font-mono text-teal-300">
             SDA=18 · SCL=19 · INT=22 · Addr 0x20
@@ -321,9 +320,6 @@ export const Teensy41PortingStudio: React.FC<Teensy41PortingStudioProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Complete 1:1 Fenolite/FR4 Homemade PCB Mask + Universal Perfboard Layout Studio */}
-      <JP8PcbFabricationStudio />
 
       {/* Complete Interactive Wiring Schematic & Point-to-Point Netlist */}
       <HardwareAssemblySchematic />
