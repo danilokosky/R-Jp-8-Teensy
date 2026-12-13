@@ -645,7 +645,7 @@ public:
     }
   }
 
-  JP8_FASTRUN void processSampleStereo(float& outLeft, float& outRight) {
+  void processSampleStereo(float& outLeft, float& outRight) {
     // 1. Placa Controladora de Módulos OPH-123 (Service Notes Pág. 12-13) + Integrador CV IC23B OPH-124 (Pág. 16):
     //    Os multiplexadores analógicos TC4051BP (IC15..IC22) carregam os capacitores Sample & Hold de 0.01 uF
     //    através de resistores de 100 kOhm seguidos do capacitor integrador C102 no somador uPC4558C (IC23B).
@@ -1147,7 +1147,7 @@ private:
     return s0 + dFrac * (s1 - s0);
   }
 
-  JP8_FASTRUN void processMasterEffectsStereo(float& ioL, float& ioR) {
+  void processMasterEffectsStereo(float& ioL, float& ioR) {
     fxSubTick_ ^= 1u;
     if (!params_.delayEnabled && !params_.reverbEnabled &&
         delayGateSmooth_ < 0.00001f && reverbGateSmooth_ < 0.00001f) {
@@ -1627,7 +1627,7 @@ private:
   }
 
   // Renderiza o Cartão de Voz OPH-124 Completo seguindo a topologia exata do Service Manual da Roland (Fev. 1982)
-  JP8_FASTRUN void renderVoiceChannel(VoiceState& v, const JP8Parameters& p, const LayerCvState& cv,
+  void renderVoiceChannel(VoiceState& v, const JP8Parameters& p, const LayerCvState& cv,
                                       float lfoVal, float& chL, float& chR) {
     // 1. Envelopes Exponenciais Roland IR3R01 (IC38A ENV-1, IC36A ENV-2)
     const float e1 = v.env1.processFast(p.env1Sustain);
