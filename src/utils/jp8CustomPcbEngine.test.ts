@@ -365,13 +365,13 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.2 — Modular Dual-
     // 4. All 8 Tactile Buttons match C++ firmware enum PanelButton (GPB0..GPB7) 1-to-1
     const expectedButtons: Record<string, { label: string; netId: string }> = {
       SW1: { label: 'PÁG-', netId: 'BTN_GPB0' },
-      SW5: { label: 'ENV', netId: 'BTN_GPB1' },
-      SW2: { label: 'MOD', netId: 'BTN_GPB2' },
+      SW5: { label: 'R1', netId: 'BTN_GPB1' },
+      SW2: { label: 'R2', netId: 'BTN_GPB2' },
       SW6: { label: 'PÁG+', netId: 'BTN_GPB3' },
-      SW3: { label: 'PATCH', netId: 'BTN_GPB4' },
-      SW7: { label: 'SYS', netId: 'BTN_GPB5' },
-      SW4: { label: 'CMP', netId: 'BTN_GPB6' },
-      SW8: { label: 'E1/2', netId: 'BTN_GPB7' },
+      SW3: { label: 'R3', netId: 'BTN_GPB4' },
+      SW7: { label: 'R4', netId: 'BTN_GPB5' },
+      SW4: { label: 'R5', netId: 'BTN_GPB6' },
+      SW8: { label: 'R6', netId: 'BTN_GPB7' },
     };
     for (const [refDes, exp] of Object.entries(expectedButtons)) {
       const sw = TACTILE_BUTTON_SPECS.find((b) => b.refDes === refDes);

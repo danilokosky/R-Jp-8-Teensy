@@ -1384,6 +1384,38 @@ void sendUsbWorkstationTelemetry() {
   usbMIDI.sendSysEx(sizeof(sysex), sysex, true);
 }
 
+// Aciona um dos 6 Switches Contextuais (R1..R6) da página ativa — compartilhado entre MCP23017 (Pinos 2,3,5,6,7,8) e Launchkey MK4!
+void triggerContextualSwitch(uint8_t rightIdx1To6) {
+  if (rightIdx1To6 < 1 || rightIdx1To6 > 6) return;
+  bool paramsChanged = false;
+  const jp8::SurfaceAction act = surface.applyContextualRightPad(rightIdx1To6, paramsChanged, statusBanner, sizeof(statusBanner));
+  if (surface.activePage() == jp8::JP8Page::SYS) {
+    if (rightIdx1To6 == 3) {
+      jp8Synth.allNotesOff();
+    } else if (rightIdx1To6 == 5) {
+      if (jp8Synth.activeVoices() > 0) {
+        jp8Synth.allNotesOff();
+        std::snprintf(statusBanner, sizeof(statusBanner), "SW R5 (P7) -> CHORD STOP");
+      } else {
+        jp8Synth.noteOn(48, 120);
+        jp8Synth.noteOn(55, 118);
+        jp8Synth.noteOn(60, 122);
+        jp8Synth.noteOn(64, 116);
+        lastMidiNote = 60;
+        std::snprintf(statusBanner, sizeof(statusBanner), "SW R5 (P7) -> CHORD PLAY");
+      }
+    }
+  }
+  if (paramsChanged) {
+    jp8Synth.setParameters(surface.parameters());
+    syncDualLowerPatch(surface.parameters().dualLowerSlot);
+  }
+  if (act != jp8::SurfaceAction::NONE) {
+    executeSurfaceAction(act);
+  }
+  uiDirty = true;
+}
+
 void handleLaunchkeyPadMatrix(uint8_t code36To51) {
   switch (code36To51) {
     // --- 7 Pads da Esquerda (4 Topo + 3 Base): Seleção das 7 Telas ---
@@ -1445,32 +1477,7 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
       else if (code36To51 == 42) rightIdx = 5; // Pad 15
       else if (code36To51 == 41) rightIdx = 6; // Pad 14
 
-      bool paramsChanged = false;
-      const jp8::SurfaceAction act = surface.applyContextualRightPad(rightIdx, paramsChanged, statusBanner, sizeof(statusBanner));
-      if (surface.activePage() == jp8::JP8Page::SYS) {
-        if (rightIdx == 3) {
-          jp8Synth.allNotesOff();
-        } else if (rightIdx == 5) {
-          if (jp8Synth.activeVoices() > 0) {
-            jp8Synth.allNotesOff();
-            std::snprintf(statusBanner, sizeof(statusBanner), "SW R5 (PAD15) -> CHORD STOP");
-          } else {
-            jp8Synth.noteOn(48, 120);
-            jp8Synth.noteOn(55, 118);
-            jp8Synth.noteOn(60, 122);
-            jp8Synth.noteOn(64, 116);
-            lastMidiNote = 60;
-            std::snprintf(statusBanner, sizeof(statusBanner), "SW R5 (PAD15) -> CHORD PLAY");
-          }
-        }
-      }
-      if (paramsChanged) {
-        jp8Synth.setParameters(surface.parameters());
-        syncDualLowerPatch(surface.parameters().dualLowerSlot);
-      }
-      if (act != jp8::SurfaceAction::NONE) {
-        executeSurfaceAction(act);
-      }
+      triggerContextualSwitch(rightIdx);
       break;
     }
     default:
@@ -2458,27 +2465,32 @@ void pollModularI2cPanel() {
   static constexpr const char* kPgNames[7] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS", "FX"};
 
   // 1. Port B (GPB0..GPB7 — Pinos 1 a 8 do MCP23017):
-  //    GPB0 (Pino 1) = Botão 1 [PAGE -] | GPB1 (Pino 2) = [ENV] | GPB2 (Pino 3) = [MOD] | GPB3 (Pino 4) = Botão 4 [PAGE +]
+  //    Pino 1 (GPB0) = [PAGE -] | Pino 4 (GPB3) = [PAGE +]
+  //    Pinos 2, 3, 5, 6, 7, 8 (GPB1, GPB2, GPB4, GPB5, GPB6, GPB7) = Switches Contextuais R1..R6 da Página Ativa!
   const uint8_t pressedMaskB = static_cast<uint8_t>(lastPortB & (~portB));
   for (uint8_t b = 0; b < 8; ++b) {
     if (pressedMaskB & (1u << b)) {
       if (nowMs - lastBtnDebounceMs[b] >= 140u) {
         lastBtnDebounceMs[b] = nowMs;
-        executeSurfaceAction(surface.pressButton(static_cast<jp8::PanelButton>(b)));
-        jp8Synth.setParameters(surface.parameters());
-        const uint8_t pgIdx = static_cast<uint8_t>(surface.activePage()) % 7u;
+        cancelAutoShowcaseIfActive();
         if (b == 0) {
+          surface.stepPage(-1);
+          const uint8_t pgIdx = static_cast<uint8_t>(surface.activePage()) % 7u;
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN1 [PAGE -] -> TELA %u/7 [%s]",
                         static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
+          uiDirty = true;
         } else if (b == 3) {
+          surface.stepPage(1);
+          const uint8_t pgIdx = static_cast<uint8_t>(surface.activePage()) % 7u;
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN4 [PAGE +] -> TELA %u/7 [%s]",
                         static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
+          uiDirty = true;
         } else {
-          std::snprintf(statusBanner, sizeof(statusBanner), "BTN%u (GPB%u) -> TELA %u/7 [%s]",
-                        static_cast<unsigned>(b + 1u), static_cast<unsigned>(b),
-                        static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
+          const uint8_t swIdx = jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(b);
+          if (swIdx >= 1 && swIdx <= 6) {
+            triggerContextualSwitch(swIdx);
+          }
         }
-        uiDirty = true;
       }
     }
   }

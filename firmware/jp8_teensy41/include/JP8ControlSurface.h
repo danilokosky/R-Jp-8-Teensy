@@ -35,16 +35,22 @@ enum class JP8Page : uint8_t {
 
 enum class PanelButton : uint8_t {
   BTN_PAGE_MINUS = 0, // GPB0 (Pino 1 MCP23017) — Botão 1: PÁGINA - (Desce / Volta página: FX->SYS->PATCH->MOD->ENV->VCF->VCO)
-  BTN_ENV        = 1, // GPB1 (Pino 2 MCP23017) — Botão 2: Seção ENV / Alterna ENV-1 <-> ENV-2
-  BTN_MOD        = 2, // GPB2 (Pino 3 MCP23017) — Botão 3: Seção MOD (LFO / PWM / Unison)
+  BTN_SW1        = 1, // GPB1 (Pino 2 MCP23017) — Switch Contextual R1 da Página Ativa
+  BTN_SW2        = 2, // GPB2 (Pino 3 MCP23017) — Switch Contextual R2 da Página Ativa
   BTN_PAGE_PLUS  = 3, // GPB3 (Pino 4 MCP23017) — Botão 4: PÁGINA + (Sobe / Avança página: VCO->VCF->ENV->MOD->PATCH->SYS->FX)
-  BTN_PATCH      = 4, // GPB4 (Pino 5 MCP23017) — Botão 5: Seção PATCH (64 Bancos A1..H8)
-  BTN_SYS        = 5, // GPB5 (Pino 6 MCP23017) — Botão 6: Seção SYS / Compu-Tune
-  BTN_COMPARE    = 6, // GPB6 (Pino 7 MCP23017) — Botão 7: COMPARE (Timbre Editado vs Salvo)
-  BTN_ENV_TOGGLE = 7, // GPB7 (Pino 8 MCP23017) — Botão 8: Alterna Faders entre ENV-1 e ENV-2
+  BTN_SW3        = 4, // GPB4 (Pino 5 MCP23017) — Switch Contextual R3 da Página Ativa
+  BTN_SW4        = 5, // GPB5 (Pino 6 MCP23017) — Switch Contextual R4 da Página Ativa
+  BTN_SW5        = 6, // GPB6 (Pino 7 MCP23017) — Switch Contextual R5 da Página Ativa
+  BTN_SW6        = 7, // GPB7 (Pino 8 MCP23017) — Switch Contextual R6 da Página Ativa
   // Aliases compatíveis:
   BTN_VCO        = 0,
-  BTN_VCF        = 1
+  BTN_VCF        = 1,
+  BTN_ENV        = 1,
+  BTN_MOD        = 2,
+  BTN_PATCH      = 4,
+  BTN_SYS        = 5,
+  BTN_COMPARE    = 6,
+  BTN_ENV_TOGGLE = 7
 };
 
 enum class SurfaceAction : uint8_t {
@@ -1081,6 +1087,21 @@ public:
       }
     }
     return "PRM";
+  }
+
+  // Mapeia cada bit GPB0..GPB7 (Pinos 1..8 do MCP23017) para o índice do Switch Contextual R1..R6 (ou 0 p/ PAGE-/PAGE+):
+  //   Pino 1 (bit 0) = PAGE - | Pino 4 (bit 3) = PAGE +
+  //   Pino 2 (bit 1) = R1 | Pino 3 (bit 2) = R2 | Pino 5 (bit 4) = R3 | Pino 6 (bit 5) = R4 | Pino 7 (bit 6) = R5 | Pino 8 (bit 7) = R6
+  static constexpr uint8_t contextualSwitchIndexForPortBBit(uint8_t bit0To7) {
+    switch (bit0To7) {
+      case 1: return 1; // Pino 2 (GPB1) -> Switch Contextual R1
+      case 2: return 2; // Pino 3 (GPB2) -> Switch Contextual R2
+      case 4: return 3; // Pino 5 (GPB4) -> Switch Contextual R3
+      case 5: return 4; // Pino 6 (GPB5) -> Switch Contextual R4
+      case 6: return 5; // Pino 7 (GPB6) -> Switch Contextual R5
+      case 7: return 6; // Pino 8 (GPB7) -> Switch Contextual R6
+      default: return 0; // Pino 1 (PAGE -) e Pino 4 (PAGE +)
+    }
   }
 
   // --- Botões do Painel Frontal (MCP23017 Port B: GPB0..GPB7 — Pinos 1 a 8 do CI) ---

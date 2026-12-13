@@ -877,13 +877,13 @@ export const HardwareAssemblySchematic: React.FC = () => {
           {/* Port B: 6 Section Buttons + 2 Utility Buttons */}
           <rect x="226" y="782" width="310" height="86" rx="4" fill="#0f172a" stroke="#334155" />
           <text x="236" y="799" fill="#38bdf8" fontSize="9.5" fontWeight="bold">
-            PORTA B (GPB0..7) — 6 SEÇÕES + 2 UTILIDADES:
+            PORTA B (GPB0..7) — PÁGINAS + 6 SWITCHES CONTEXTUAIS:
           </text>
           <text x="236" y="818" fill="#fef08a" fontSize="9.5" fontWeight="bold">
-            B0:[PÁG-]  B1:[ENV]   B2:[MOD]   B3:[PÁG+]
+            B0:[PÁG-]  B1:[R1]    B2:[R2]    B3:[PÁG+]
           </text>
           <text x="236" y="836" fill="#fef08a" fontSize="9.5" fontWeight="bold">
-            B4:[PATCH] B5:[SYS]   B6:[COMPARE] B7:[ENV 1/2]
+            B4:[R3]    B5:[R4]    B6:[R5]    B7:[R6]
           </text>
           <text x="236" y="855" fill="#94a3b8" fontSize="9">
             (Todos os botões fecham para o GND · Pull-up interno MCP23017)

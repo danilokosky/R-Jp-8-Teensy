@@ -108,9 +108,10 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
 
     const controlSurfaceH = files.find((f) => f.path === 'include/JP8ControlSurface.h')?.content ?? '';
     assert.ok(controlSurfaceH.includes('BTN_PAGE_MINUS = 0'));
-    assert.ok(controlSurfaceH.includes('BTN_ENV        = 1'));
-    assert.ok(controlSurfaceH.includes('BTN_MOD        = 2'));
+    assert.ok(controlSurfaceH.includes('BTN_SW1        = 1'));
+    assert.ok(controlSurfaceH.includes('BTN_SW2        = 2'));
     assert.ok(controlSurfaceH.includes('BTN_PAGE_PLUS  = 3'));
+    assert.ok(controlSurfaceH.includes('contextualSwitchIndexForPortBBit'));
     assert.ok(controlSurfaceH.includes('stepPage(1)'));
     assert.ok(controlSurfaceH.includes('stepPage(-1)'));
     assert.ok(mainCpp.includes('#define JP8_ENABLE_MCP23017_PANEL 1'));
@@ -118,6 +119,7 @@ test('generateTeensy41ProjectFiles emits full PlatformIO + GitHub Actions projec
     assert.ok(mainCpp.includes('IOMUXC_SW_PAD_CTL_PAD_GPIO_AD_B1_01'));
     assert.ok(mainCpp.includes('BTN1 [PAGE -] -> TELA %u/7 [%s]'));
     assert.ok(mainCpp.includes('BTN4 [PAGE +] -> TELA %u/7 [%s]'));
+    assert.ok(mainCpp.includes('triggerContextualSwitch(swIdx)'));
     assert.ok(mainCpp.includes('lastBtnDebounceMs'));
 
     // Verify on-disk /firmware/jp8_teensy41/ directory used by GitHub Actions CI is 100% synced

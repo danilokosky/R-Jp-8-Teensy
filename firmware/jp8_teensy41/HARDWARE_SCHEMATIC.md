@@ -35,9 +35,9 @@ Este documento mantém **100% intactas as 17 ligações originais** da Teensy 4.
   - `GPA6 (Pino 27)` → Resistor `330 Ω` → LED 1 (`ENV-2 Ativo`) → `GND`
   - `GPA7 (Pino 28)` → Resistor `330 Ω` → LED 2 (`COMPARE / EDIT`) → `GND`
 - **Port B (`GPB0..GPB7` — Pinos 1 a 8 do DIP-28 — todos botões ligam o pino ao `GND`):**
-  - `GPB0 (Pino 1)` → **Botão 1 `[PAGE -]`** (Desce / Volta página) · `GPB1 (Pino 2)` → Botão 2 `[ENV]` · `GPB2 (Pino 3)` → Botão 3 `[MOD]`
-  - `GPB3 (Pino 4)` → **Botão 4 `[PAGE +]`** (Sobe / Avança página) · `GPB4 (Pino 5)` → Botão 5 `[PATCH]` · `GPB5 (Pino 6)` → Botão 6 `[SYS/TUNE]`
-  - `GPB6 (Pino 7)` → Botão 7 `[COMPARE]` · `GPB7 (Pino 8)` → Botão 8 `[ENV 1/2]`
+  - `GPB0 (Pino 1)` → **Botão 1 `[PAGE -]`** (Desce / Volta página) · `GPB3 (Pino 4)` → **Botão 4 `[PAGE +]`** (Sobe / Avança página)
+  - `GPB1 (Pino 2)` → **Switch Contextual `[R1]`** · `GPB2 (Pino 3)` → **Switch Contextual `[R2]`** · `GPB4 (Pino 5)` → **Switch Contextual `[R3]`**
+  - `GPB5 (Pino 6)` → **Switch Contextual `[R4]`** · `GPB6 (Pino 7)` → **Switch Contextual `[R5]`** · `GPB7 (Pino 8)` → **Switch Contextual `[R6]`**
 
 ---
 

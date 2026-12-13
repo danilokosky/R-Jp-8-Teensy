@@ -2676,16 +2676,22 @@ enum class JP8Page : uint8_t {
 
 enum class PanelButton : uint8_t {
   BTN_PAGE_MINUS = 0, // GPB0 (Pino 1 MCP23017) — Botão 1: PÁGINA - (Desce / Volta página: FX->SYS->PATCH->MOD->ENV->VCF->VCO)
-  BTN_ENV        = 1, // GPB1 (Pino 2 MCP23017) — Botão 2: Seção ENV / Alterna ENV-1 <-> ENV-2
-  BTN_MOD        = 2, // GPB2 (Pino 3 MCP23017) — Botão 3: Seção MOD (LFO / PWM / Unison)
+  BTN_SW1        = 1, // GPB1 (Pino 2 MCP23017) — Switch Contextual R1 da Página Ativa
+  BTN_SW2        = 2, // GPB2 (Pino 3 MCP23017) — Switch Contextual R2 da Página Ativa
   BTN_PAGE_PLUS  = 3, // GPB3 (Pino 4 MCP23017) — Botão 4: PÁGINA + (Sobe / Avança página: VCO->VCF->ENV->MOD->PATCH->SYS->FX)
-  BTN_PATCH      = 4, // GPB4 (Pino 5 MCP23017) — Botão 5: Seção PATCH (64 Bancos A1..H8)
-  BTN_SYS        = 5, // GPB5 (Pino 6 MCP23017) — Botão 6: Seção SYS / Compu-Tune
-  BTN_COMPARE    = 6, // GPB6 (Pino 7 MCP23017) — Botão 7: COMPARE (Timbre Editado vs Salvo)
-  BTN_ENV_TOGGLE = 7, // GPB7 (Pino 8 MCP23017) — Botão 8: Alterna Faders entre ENV-1 e ENV-2
+  BTN_SW3        = 4, // GPB4 (Pino 5 MCP23017) — Switch Contextual R3 da Página Ativa
+  BTN_SW4        = 5, // GPB5 (Pino 6 MCP23017) — Switch Contextual R4 da Página Ativa
+  BTN_SW5        = 6, // GPB6 (Pino 7 MCP23017) — Switch Contextual R5 da Página Ativa
+  BTN_SW6        = 7, // GPB7 (Pino 8 MCP23017) — Switch Contextual R6 da Página Ativa
   // Aliases compatíveis:
   BTN_VCO        = 0,
-  BTN_VCF        = 1
+  BTN_VCF        = 1,
+  BTN_ENV        = 1,
+  BTN_MOD        = 2,
+  BTN_PATCH      = 4,
+  BTN_SYS        = 5,
+  BTN_COMPARE    = 6,
+  BTN_ENV_TOGGLE = 7
 };
 
 enum class SurfaceAction : uint8_t {
@@ -3722,6 +3728,21 @@ public:
       }
     }
     return "PRM";
+  }
+
+  // Mapeia cada bit GPB0..GPB7 (Pinos 1..8 do MCP23017) para o índice do Switch Contextual R1..R6 (ou 0 p/ PAGE-/PAGE+):
+  //   Pino 1 (bit 0) = PAGE - | Pino 4 (bit 3) = PAGE +
+  //   Pino 2 (bit 1) = R1 | Pino 3 (bit 2) = R2 | Pino 5 (bit 4) = R3 | Pino 6 (bit 5) = R4 | Pino 7 (bit 6) = R5 | Pino 8 (bit 7) = R6
+  static constexpr uint8_t contextualSwitchIndexForPortBBit(uint8_t bit0To7) {
+    switch (bit0To7) {
+      case 1: return 1; // Pino 2 (GPB1) -> Switch Contextual R1
+      case 2: return 2; // Pino 3 (GPB2) -> Switch Contextual R2
+      case 4: return 3; // Pino 5 (GPB4) -> Switch Contextual R3
+      case 5: return 4; // Pino 6 (GPB5) -> Switch Contextual R4
+      case 6: return 5; // Pino 7 (GPB6) -> Switch Contextual R5
+      case 7: return 6; // Pino 8 (GPB7) -> Switch Contextual R6
+      default: return 0; // Pino 1 (PAGE -) e Pino 4 (PAGE +)
+    }
   }
 
   // --- Botões do Painel Frontal (MCP23017 Port B: GPB0..GPB7 — Pinos 1 a 8 do CI) ---
@@ -5660,6 +5681,38 @@ void sendUsbWorkstationTelemetry() {
   usbMIDI.sendSysEx(sizeof(sysex), sysex, true);
 }
 
+// Aciona um dos 6 Switches Contextuais (R1..R6) da página ativa — compartilhado entre MCP23017 (Pinos 2,3,5,6,7,8) e Launchkey MK4!
+void triggerContextualSwitch(uint8_t rightIdx1To6) {
+  if (rightIdx1To6 < 1 || rightIdx1To6 > 6) return;
+  bool paramsChanged = false;
+  const jp8::SurfaceAction act = surface.applyContextualRightPad(rightIdx1To6, paramsChanged, statusBanner, sizeof(statusBanner));
+  if (surface.activePage() == jp8::JP8Page::SYS) {
+    if (rightIdx1To6 == 3) {
+      jp8Synth.allNotesOff();
+    } else if (rightIdx1To6 == 5) {
+      if (jp8Synth.activeVoices() > 0) {
+        jp8Synth.allNotesOff();
+        std::snprintf(statusBanner, sizeof(statusBanner), "SW R5 (P7) -> CHORD STOP");
+      } else {
+        jp8Synth.noteOn(48, 120);
+        jp8Synth.noteOn(55, 118);
+        jp8Synth.noteOn(60, 122);
+        jp8Synth.noteOn(64, 116);
+        lastMidiNote = 60;
+        std::snprintf(statusBanner, sizeof(statusBanner), "SW R5 (P7) -> CHORD PLAY");
+      }
+    }
+  }
+  if (paramsChanged) {
+    jp8Synth.setParameters(surface.parameters());
+    syncDualLowerPatch(surface.parameters().dualLowerSlot);
+  }
+  if (act != jp8::SurfaceAction::NONE) {
+    executeSurfaceAction(act);
+  }
+  uiDirty = true;
+}
+
 void handleLaunchkeyPadMatrix(uint8_t code36To51) {
   switch (code36To51) {
     // --- 7 Pads da Esquerda (4 Topo + 3 Base): Seleção das 7 Telas ---
@@ -5721,32 +5774,7 @@ void handleLaunchkeyPadMatrix(uint8_t code36To51) {
       else if (code36To51 == 42) rightIdx = 5; // Pad 15
       else if (code36To51 == 41) rightIdx = 6; // Pad 14
 
-      bool paramsChanged = false;
-      const jp8::SurfaceAction act = surface.applyContextualRightPad(rightIdx, paramsChanged, statusBanner, sizeof(statusBanner));
-      if (surface.activePage() == jp8::JP8Page::SYS) {
-        if (rightIdx == 3) {
-          jp8Synth.allNotesOff();
-        } else if (rightIdx == 5) {
-          if (jp8Synth.activeVoices() > 0) {
-            jp8Synth.allNotesOff();
-            std::snprintf(statusBanner, sizeof(statusBanner), "SW R5 (PAD15) -> CHORD STOP");
-          } else {
-            jp8Synth.noteOn(48, 120);
-            jp8Synth.noteOn(55, 118);
-            jp8Synth.noteOn(60, 122);
-            jp8Synth.noteOn(64, 116);
-            lastMidiNote = 60;
-            std::snprintf(statusBanner, sizeof(statusBanner), "SW R5 (PAD15) -> CHORD PLAY");
-          }
-        }
-      }
-      if (paramsChanged) {
-        jp8Synth.setParameters(surface.parameters());
-        syncDualLowerPatch(surface.parameters().dualLowerSlot);
-      }
-      if (act != jp8::SurfaceAction::NONE) {
-        executeSurfaceAction(act);
-      }
+      triggerContextualSwitch(rightIdx);
       break;
     }
     default:
@@ -6734,27 +6762,32 @@ void pollModularI2cPanel() {
   static constexpr const char* kPgNames[7] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS", "FX"};
 
   // 1. Port B (GPB0..GPB7 — Pinos 1 a 8 do MCP23017):
-  //    GPB0 (Pino 1) = Botão 1 [PAGE -] | GPB1 (Pino 2) = [ENV] | GPB2 (Pino 3) = [MOD] | GPB3 (Pino 4) = Botão 4 [PAGE +]
+  //    Pino 1 (GPB0) = [PAGE -] | Pino 4 (GPB3) = [PAGE +]
+  //    Pinos 2, 3, 5, 6, 7, 8 (GPB1, GPB2, GPB4, GPB5, GPB6, GPB7) = Switches Contextuais R1..R6 da Página Ativa!
   const uint8_t pressedMaskB = static_cast<uint8_t>(lastPortB & (~portB));
   for (uint8_t b = 0; b < 8; ++b) {
     if (pressedMaskB & (1u << b)) {
       if (nowMs - lastBtnDebounceMs[b] >= 140u) {
         lastBtnDebounceMs[b] = nowMs;
-        executeSurfaceAction(surface.pressButton(static_cast<jp8::PanelButton>(b)));
-        jp8Synth.setParameters(surface.parameters());
-        const uint8_t pgIdx = static_cast<uint8_t>(surface.activePage()) % 7u;
+        cancelAutoShowcaseIfActive();
         if (b == 0) {
+          surface.stepPage(-1);
+          const uint8_t pgIdx = static_cast<uint8_t>(surface.activePage()) % 7u;
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN1 [PAGE -] -> TELA %u/7 [%s]",
                         static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
+          uiDirty = true;
         } else if (b == 3) {
+          surface.stepPage(1);
+          const uint8_t pgIdx = static_cast<uint8_t>(surface.activePage()) % 7u;
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN4 [PAGE +] -> TELA %u/7 [%s]",
                         static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
+          uiDirty = true;
         } else {
-          std::snprintf(statusBanner, sizeof(statusBanner), "BTN%u (GPB%u) -> TELA %u/7 [%s]",
-                        static_cast<unsigned>(b + 1u), static_cast<unsigned>(b),
-                        static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
+          const uint8_t swIdx = jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(b);
+          if (swIdx >= 1 && swIdx <= 6) {
+            triggerContextualSwitch(swIdx);
+          }
         }
-        uiDirty = true;
       }
     }
   }
@@ -7296,9 +7329,35 @@ int main() {
   assert(jp8::decodeQuadratureStep(0, 1) == -1);
 
   // Navegação de Páginas via Botão 1 (GPB0 / Pino 1 = PAGE -) e Botão 4 (GPB3 / Pino 4 = PAGE +)
+  // e Switches Contextuais R1..R6 nos 6 pinos restantes (Pinos 2, 3, 5, 6, 7, 8)!
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(0) == 0);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(1) == 1);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(2) == 2);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(3) == 0);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(4) == 3);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(5) == 4);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(6) == 5);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(7) == 6);
+
   assert(surface.activePage() == jp8::JP8Page::VCF); // Página inicial padrão = VCF (1)
+  {
+    char swBanner[64] = "";
+    bool swChanged = false;
+    const uint8_t slopeBefore = surface.parameters().vcfSlopeDb;
+    surface.applyContextualRightPad(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(1), swChanged, swBanner, sizeof(swBanner));
+    assert(swChanged == true && surface.parameters().vcfSlopeDb != slopeBefore); // Pino 2 (R1) na página VCF alterna Slope (-24/-12dB)
+    surface.applyContextualRightPad(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(1), swChanged, swBanner, sizeof(swBanner)); // restaura
+  }
   surface.pressButton(jp8::PanelButton::BTN_PAGE_MINUS); // Pino 1 (-): desce de VCF(1) para VCO(0)
   assert(surface.activePage() == jp8::JP8Page::VCO);
+  {
+    char swBanner[64] = "";
+    bool swChanged = false;
+    const bool syncBefore = surface.parameters().hardSync;
+    surface.applyContextualRightPad(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(6), swChanged, swBanner, sizeof(swBanner));
+    assert(swChanged == true && surface.parameters().hardSync != syncBefore); // Pino 7 (R5) na página VCO alterna Hard Sync
+    surface.applyContextualRightPad(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(6), swChanged, swBanner, sizeof(swBanner)); // restaura
+  }
   surface.pressButton(jp8::PanelButton::BTN_PAGE_MINUS); // Pino 1 (-): wrap-around de VCO(0) para FX(6)
   assert(surface.activePage() == jp8::JP8Page::FX);
   surface.pressButton(jp8::PanelButton::BTN_PAGE_PLUS);  // Pino 4 (+): sobe de FX(6) para VCO(0)
@@ -8011,8 +8070,7 @@ Firmware C++17 completo, compilável no GitHub Actions e projetado para prototip
 ## 2. Operação do Painel Frontal (Zero Menu-Diving)
 - **Botão 1 (\`GPB0\` · Pino 1 do \`MCP23017\`) = \`[PAGE -]\`**: Desce / Volta ciclicamente para a página anterior da tela (\`FX ← SYS ← PATCH ← MOD ← ENV ← VCF ← VCO\`).
 - **Botão 4 (\`GPB3\` · Pino 4 do \`MCP23017\`) = \`[PAGE +]\`**: Sobe / Avança ciclicamente para a próxima página da tela (\`VCO → VCF → ENV → MOD → PATCH → SYS → FX → VCO\`).
-- **Botões de Seção (\`GPB1, GPB2, GPB4, GPB5\` · Pinos 2, 3, 5, 6)**: Atalhos diretos \`[ENV]\`, \`[MOD]\`, \`[PATCH]\`, \`[SYS]\`.
-- **2 Botões Utilitários (\`GPB6..GPB7\`)**: \`[COMPARE]\` (compara timbre editado vs salvo no SD) e \`[ENV 1/2]\` (alterna os Faders 5–8 entre ENV-1 e ENV-2 com 1 toque).
+- **6 Switches Contextuais da Página Ativa (\`R1..R6\` nos Pinos 2, 3, 5, 6, 7 e 8)**: Mudam automaticamente conforme a página exibida na tela (\`VCO\`, \`VCF\`, \`ENV\`, \`MOD\`, \`PATCH\`, \`SYS\`, \`FX\`) — exatamente os mesmos \`R1..R6\` mostrados na interface!
 - **Encoder 1 (\`PARAM / SLOT\`)**: Seleciona o parâmetro (ou slot \`A1..H8\` no MicroSD); **Push** alterna Sub-página \`A/B\` ou carrega Patch (\`LOAD\`).
 - **Encoder 2 (\`VALUE / FINE\`)**: Ajusta o valor em tempo real; **Push** alterna **Coarse ↔ Fine** (\`1 Hz / 0.5 cent / 1 ms\`) ou salva no MicroSD (\`SAVE\`).
 - **8 Faders Deslizantes (\`CD74HC4067\`)**: \`F1 Cutoff\`, \`F2 Resonance\`, \`F3 Env Mod\`, \`F4 Source Mix\`, \`F5..F8 ENV A/D/S/R\`.
@@ -8055,9 +8113,9 @@ Este documento mantém **100% intactas as 17 ligações originais** da Teensy 4.
   - \`GPA6 (Pino 27)\` → Resistor \`330 Ω\` → LED 1 (\`ENV-2 Ativo\`) → \`GND\`
   - \`GPA7 (Pino 28)\` → Resistor \`330 Ω\` → LED 2 (\`COMPARE / EDIT\`) → \`GND\`
 - **Port B (\`GPB0..GPB7\` — Pinos 1 a 8 do DIP-28 — todos botões ligam o pino ao \`GND\`):**
-  - \`GPB0 (Pino 1)\` → **Botão 1 \`[PAGE -]\`** (Desce / Volta página) · \`GPB1 (Pino 2)\` → Botão 2 \`[ENV]\` · \`GPB2 (Pino 3)\` → Botão 3 \`[MOD]\`
-  - \`GPB3 (Pino 4)\` → **Botão 4 \`[PAGE +]\`** (Sobe / Avança página) · \`GPB4 (Pino 5)\` → Botão 5 \`[PATCH]\` · \`GPB5 (Pino 6)\` → Botão 6 \`[SYS/TUNE]\`
-  - \`GPB6 (Pino 7)\` → Botão 7 \`[COMPARE]\` · \`GPB7 (Pino 8)\` → Botão 8 \`[ENV 1/2]\`
+  - \`GPB0 (Pino 1)\` → **Botão 1 \`[PAGE -]\`** (Desce / Volta página) · \`GPB3 (Pino 4)\` → **Botão 4 \`[PAGE +]\`** (Sobe / Avança página)
+  - \`GPB1 (Pino 2)\` → **Switch Contextual \`[R1]\`** · \`GPB2 (Pino 3)\` → **Switch Contextual \`[R2]\`** · \`GPB4 (Pino 5)\` → **Switch Contextual \`[R3]\`**
+  - \`GPB5 (Pino 6)\` → **Switch Contextual \`[R4]\`** · \`GPB6 (Pino 7)\` → **Switch Contextual \`[R5]\`** · \`GPB7 (Pino 8)\` → **Switch Contextual \`[R6]\`**
 
 ---
 

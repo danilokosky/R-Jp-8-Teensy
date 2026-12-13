@@ -215,9 +215,35 @@ int main() {
   assert(jp8::decodeQuadratureStep(0, 1) == -1);
 
   // Navegação de Páginas via Botão 1 (GPB0 / Pino 1 = PAGE -) e Botão 4 (GPB3 / Pino 4 = PAGE +)
+  // e Switches Contextuais R1..R6 nos 6 pinos restantes (Pinos 2, 3, 5, 6, 7, 8)!
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(0) == 0);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(1) == 1);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(2) == 2);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(3) == 0);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(4) == 3);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(5) == 4);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(6) == 5);
+  assert(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(7) == 6);
+
   assert(surface.activePage() == jp8::JP8Page::VCF); // Página inicial padrão = VCF (1)
+  {
+    char swBanner[64] = "";
+    bool swChanged = false;
+    const uint8_t slopeBefore = surface.parameters().vcfSlopeDb;
+    surface.applyContextualRightPad(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(1), swChanged, swBanner, sizeof(swBanner));
+    assert(swChanged == true && surface.parameters().vcfSlopeDb != slopeBefore); // Pino 2 (R1) na página VCF alterna Slope (-24/-12dB)
+    surface.applyContextualRightPad(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(1), swChanged, swBanner, sizeof(swBanner)); // restaura
+  }
   surface.pressButton(jp8::PanelButton::BTN_PAGE_MINUS); // Pino 1 (-): desce de VCF(1) para VCO(0)
   assert(surface.activePage() == jp8::JP8Page::VCO);
+  {
+    char swBanner[64] = "";
+    bool swChanged = false;
+    const bool syncBefore = surface.parameters().hardSync;
+    surface.applyContextualRightPad(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(6), swChanged, swBanner, sizeof(swBanner));
+    assert(swChanged == true && surface.parameters().hardSync != syncBefore); // Pino 7 (R5) na página VCO alterna Hard Sync
+    surface.applyContextualRightPad(jp8::JP8ControlSurface::contextualSwitchIndexForPortBBit(6), swChanged, swBanner, sizeof(swBanner)); // restaura
+  }
   surface.pressButton(jp8::PanelButton::BTN_PAGE_MINUS); // Pino 1 (-): wrap-around de VCO(0) para FX(6)
   assert(surface.activePage() == jp8::JP8Page::FX);
   surface.pressButton(jp8::PanelButton::BTN_PAGE_PLUS);  // Pino 4 (+): sobe de FX(6) para VCO(0)
