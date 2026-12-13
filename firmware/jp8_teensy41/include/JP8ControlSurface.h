@@ -34,9 +34,9 @@ enum class JP8Page : uint8_t {
 };
 
 enum class PanelButton : uint8_t {
-  BTN_PAGE_PLUS  = 0, // GPB0 (Pino 1 MCP23017) — Botão 1: PÁGINA + (Sobe / Avança página: VCO->VCF->ENV->MOD->PATCH->SYS->FX)
-  BTN_PAGE_MINUS = 1, // GPB1 (Pino 2 MCP23017) — Botão 2: PÁGINA - (Desce / Volta página: FX->SYS->PATCH->MOD->ENV->VCF->VCO)
-  BTN_ENV        = 2, // GPB2 (Pino 3 MCP23017) — Botão 3: Seção ENV / Alterna ENV-1 <-> ENV-2
+  BTN_PAGE_MINUS = 0, // GPB0 (Pino 1 MCP23017) — Botão 1: PÁGINA - (Desce / Volta página: FX->SYS->PATCH->MOD->ENV->VCF->VCO)
+  BTN_ENV        = 1, // GPB1 (Pino 2 MCP23017) — Botão 2: Seção ENV / Alterna ENV-1 <-> ENV-2
+  BTN_PAGE_PLUS  = 2, // GPB2 (Pino 3 MCP23017) — Botão 3: PÁGINA + (Sobe / Avança página: VCO->VCF->ENV->MOD->PATCH->SYS->FX)
   BTN_MOD        = 3, // GPB3 (Pino 4 MCP23017) — Botão 4: Seção MOD (LFO / PWM / Unison)
   BTN_PATCH      = 4, // GPB4 (Pino 5 MCP23017) — Botão 5: Seção PATCH (64 Bancos A1..H8)
   BTN_SYS        = 5, // GPB5 (Pino 6 MCP23017) — Botão 6: Seção SYS / Compu-Tune
@@ -1084,8 +1084,8 @@ public:
   }
 
   // --- Botões do Painel Frontal (MCP23017 Port B: GPB0..GPB7 — Pinos 1 a 8 do CI) ---
-  // Botão 1 (GPB0 / Pino 1): PÁGINA + (Sobe / Avança página ciclicamente: VCO->VCF->ENV->MOD->PATCH->SYS->FX->VCO)
-  // Botão 2 (GPB1 / Pino 2): PÁGINA - (Desce / Volta página ciclicamente: FX<-SYS<-PATCH<-MOD<-ENV<-VCF<-VCO)
+  // Botão 1 (GPB0 / Pino 1): PÁGINA - (Desce / Volta página ciclicamente: FX<-SYS<-PATCH<-MOD<-ENV<-VCF<-VCO)
+  // Botão 3 (GPB2 / Pino 3): PÁGINA + (Sobe / Avança página ciclicamente: VCO->VCF->ENV->MOD->PATCH->SYS->FX->VCO)
   SurfaceAction pressButton(PanelButton btn) {
     switch (btn) {
       case PanelButton::BTN_PAGE_PLUS:  stepPage(1);  break;
