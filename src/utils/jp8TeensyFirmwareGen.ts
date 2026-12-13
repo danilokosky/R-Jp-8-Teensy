@@ -1300,15 +1300,16 @@ public:
         busL = sumL;
         busR = sumR;
       } else if (params_.keyMode == JP8KeyMode::UNISON) {
-        polyHeadroomGate_ = 0.0f;
-        busL = sumL * 0.86f;
-        busR = sumR * 0.86f;
+        // UNISON empilha 4 vozes OPH-124: ganho de soma calibrado + peak-rider C4 ativo (0% teto cravado, RMS grave > 0.40)
+        polyHeadroomGate_ = 1.0f;
+        busL = sumL * 0.850f;
+        busR = sumR * 0.850f;
       } else {
         if ((busCtrlTick_++ & 0x07u) == 0u) {
           const float extraLoad = std::max(0.0f, sumLoadCv - 1.15f);
           const float hi8 = std::max(0.0f, sumLoadCv - 5.15f);
           cachedTargetBusGain_ = (extraLoad > 0.0f)
-            ? fastExp2(-0.35f * fastLog2(1.0f + 1.24f * extraLoad + 3.10f * hi8 * hi8))
+            ? fastExp2(-0.352f * fastLog2(1.0f + 1.24f * extraLoad + 2.65f * hi8 * hi8))
             : 1.0f;
         }
         const float targetBusGain = cachedTargetBusGain_;
@@ -1335,7 +1336,7 @@ public:
       const float lowerGain = cachedLowerGain_;
 
       const int halfVoices = MaxVoices / 2;
-      float upL = 0.0f, upR = 0.0f;
+      float upL = 0.0f, upR = 0.0f, upLoadCv = 0.0f;
       for (int v = 0; v < halfVoices; ++v) {
         if (!voices_[v].active) {
           voices_[v].channelOutL = 0.0f;
@@ -1346,9 +1347,10 @@ public:
         renderVoiceChannel(voices_[v], params_, upperCv_, lfoVal, chL, chR);
         upL += chL;
         upR += chR;
+        upLoadCv += voices_[v].vcaCvSmooth;
       }
 
-      float loL = 0.0f, loR = 0.0f;
+      float loL = 0.0f, loR = 0.0f, loLoadCv = 0.0f;
       const float lfoLower = stepLowerLfo(kBaseSampleRate);
       for (int v = halfVoices; v < MaxVoices; ++v) {
         if (!voices_[v].active) {
@@ -1360,11 +1362,31 @@ public:
         renderVoiceChannel(voices_[v], lowerParams_, lowerCv_, lfoLower, chL, chR);
         loL += chL;
         loR += chR;
+        loLoadCv += voices_[v].vcaCvSmooth;
       }
 
-      polyHeadroomGate_ = 0.0f;
-      busL = upL * upperGain + loL * lowerGain;
-      busR = upR * upperGain + loR * lowerGain;
+      if (pureServiceNotesMode_) {
+        polyHeadroomGate_ = 0.0f;
+        busL = upL * upperGain + loL * lowerGain;
+        busR = upR * upperGain + loR * lowerGain;
+      } else {
+        // Barramento polifônico OPH-125 também no modo DUAL (4+4 vozes):
+        // Elimina sobrecarga de +7 dBFS em acordes de 4 notas (8 vozes simultâneas) mantendo punch em 1 nota!
+        const float dualLoadCv = upLoadCv * upperGain + loLoadCv * lowerGain;
+        if ((busCtrlTick_++ & 0x07u) == 0u) {
+          const float extraLoad = std::max(0.0f, dualLoadCv - 1.15f);
+          cachedTargetBusGain_ = (extraLoad > 0.0f)
+            ? fastExp2(-0.400f * fastLog2(1.0f + 1.24f * extraLoad))
+            : 1.0f;
+        }
+        const float targetDualGain = cachedTargetBusGain_;
+        const float dgCoef = (targetDualGain < oph125GainStage1_) ? 0.065f : 0.0020f;
+        oph125GainStage1_ += dgCoef * (targetDualGain - oph125GainStage1_);
+        oph125GainSmooth_ += 0.065f * (oph125GainStage1_ - oph125GainSmooth_);
+        polyHeadroomGate_ = std::clamp((dualLoadCv - 1.40f) * 1.2f, 0.0f, 1.0f);
+        busL = (upL * upperGain + loL * lowerGain) * oph125GainSmooth_;
+        busR = (upR * upperGain + loR * lowerGain) * oph125GainSmooth_;
+      }
     }
 
     // 3. Dimension Stereo Dual-BBD Chorus Opcional (7ª Tela FX — DESLIGADO por padrão como no Jupiter-8 real!)
@@ -1423,8 +1445,9 @@ public:
 
       const float chorusOutL = 0.90f * bbdLp2L_ - 0.32f * bbdLp2R_;
       const float chorusOutR = 0.90f * bbdLp2R_ - 0.32f * bbdLp2L_;
-      masterL += chorusGateSmooth_ * chorusOutL;
-      masterR += chorusGateSmooth_ * chorusOutR;
+      const float chorusDry = 1.0f - 0.30f * chorusGateSmooth_;
+      masterL = masterL * chorusDry + chorusGateSmooth_ * chorusOutL;
+      masterR = masterR * chorusDry + chorusGateSmooth_ * chorusOutR;
     }
 
     // 4. Master Effect Plus (7ª Tela FX — Delay & Reverb True Stereo na Master)
@@ -1432,7 +1455,7 @@ public:
 
     // 5. Barramento Somador Linear OPH-125 / OPH-126 (Service Notes Pág. 18 — ZERO Compressor RMS na Master!):
     //    - Acoplamento AC Master (~1.75 Hz, zero perda/rotação de fase em sub-graves de 25-60 Hz).
-    //    - Teto C4-Contínuo Transparente @ -0.13 dBFS (0.985f no DAC PCM5102A), 100% bit-linear até ±0.68f!
+    //    - Peak-rider C4-contínuo transparente em 5..8 vozes, UNISON, DUAL e FX ativos + Teto OPH-125 @ 0.985f!
     const float dcCleanL = masterL - dcInL_ + 0.99975f * dcOutL_;
     dcInL_ = masterL;
     dcOutL_ = dcCleanL;
@@ -1443,9 +1466,11 @@ public:
     lastPreMasterL_ = dcCleanL;
     lastPreMasterR_ = dcCleanR;
     const float peakAbs = std::max(std::fabs(dcCleanL), std::fabs(dcCleanR));
-    const float rawRailG = (peakAbs > 0.76f) ? (masterConsoleLimit(peakAbs) / peakAbs) : 1.0f;
-    const float targetRailG = 1.0f - polyHeadroomGate_ * (1.0f - rawRailG);
-    const float railC1 = (targetRailG < masterRailG1_) ? 0.22f : 0.011f;
+    const float rawRailG = (peakAbs > 0.76f) ? (c4RailSegment(peakAbs, 0.76f, 0.950f) / peakAbs) : 1.0f;
+    const float fxHeadroomGate = std::min(1.0f, chorusGateSmooth_ * 1.8f + delayGateSmooth_ + reverbGateSmooth_);
+    const float effHeadroomGate = std::max(polyHeadroomGate_, fxHeadroomGate);
+    const float targetRailG = 1.0f - effHeadroomGate * (1.0f - rawRailG);
+    const float railC1 = (targetRailG < masterRailG1_) ? 0.22f : 0.0055f;
     masterRailG1_ += railC1 * (targetRailG - masterRailG1_);
     masterRailG2_ += 0.18f * (masterRailG1_ - masterRailG2_);
     masterRailG3_ += 0.18f * (masterRailG2_ - masterRailG3_);
@@ -1997,8 +2022,10 @@ private:
     const float revInterpL = ((fxSubTick_ == 1u) ? 0.5f * (revPrevOutL_ + revCurOutL_) : revCurOutL_) * reverbGateSmooth_;
     const float revInterpR = ((fxSubTick_ == 1u) ? 0.5f * (revPrevOutR_ + revCurOutR_) : revCurOutR_) * reverbGateSmooth_;
 
-    ioL += dlyInterpL + revInterpL;
-    ioR += dlyInterpR + revInterpR;
+    // Compensação de potência igual no sinal seco quando Delay/Reverb estão ativos (evita soma +4 dB na master!)
+    const float fxDryComp = 1.0f / (1.0f + 0.38f * delayGateSmooth_ + 0.32f * reverbGateSmooth_);
+    ioL = ioL * fxDryComp + dlyInterpL + revInterpL;
+    ioR = ioR * fxDryComp + dlyInterpR + revInterpR;
   }
 
   void computeTargetVcfCoeffs(const VoiceState& v, const JP8Parameters& p, const LayerCvState& cv,
@@ -2626,8 +2653,11 @@ JP8_FASTRUN void AudioSynthJupiter8::update(void) {
     const float r2 = static_cast<int32_t>(rng) * (0.5f / 2147483648.0f);
     const float tpdf = r1 - r2;
 
-    const float scaledL = std::clamp(left * 32766.0f + tpdf, -32767.0f, 32767.0f);
-    const float scaledR = std::clamp(right * 32766.0f - tpdf, -32767.0f, 32767.0f);
+    // Margem True-Peak de -1.50 dBFS no DAC PCM5102A / USB Audio (27550 vs 32766):
+    // Elimina inter-sample peaks (ISP) no filtro de interpolação 8x do DAC e impede saturação de entrada em acordes longos!
+    constexpr float kDacTruePeakScale = 27550.0f;
+    const float scaledL = std::clamp(left * kDacTruePeakScale + tpdf, -32767.0f, 32767.0f);
+    const float scaledR = std::clamp(right * kDacTruePeakScale - tpdf, -32767.0f, 32767.0f);
     blockL->data[i] = static_cast<int16_t>(lrintf(scaledL));
     blockR->data[i] = static_cast<int16_t>(lrintf(scaledR));
   }
@@ -8055,6 +8085,80 @@ int main() {
       syncPeak = std::max(syncPeak, std::max(std::fabs(l), std::fabs(r)));
     }
     assert(syncPeak > 0.35f && syncPeak < 0.992f);
+  }
+
+  // 16. Prova Quantitativa de Headroom em DUAL (8 vozes), UNISON e ALL-FX (Chorus + Delay + Reverb):
+  //     Garante que nenhum desses modos ultrapasse 0.2% de amostras cravadas acima de 0.98f ou exploda o barramento pré-master!
+  {
+    auto measureCeilingRate = [](JP8Parameters p, const uint8_t* notes, int count,
+                                 const JP8Parameters* lower, float& outPrePk, float& outPostPk) {
+      auto eng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+      eng->setParameters(p);
+      if (lower) eng->setLowerParameters(*lower);
+      for (int s = 0; s < 22050; ++s) {
+        float l = 0.0f, r = 0.0f;
+        eng->processSampleStereo(l, r);
+      }
+      for (int i = 0; i < count; ++i) eng->noteOn(notes[i], 1.0f);
+      for (int s = 0; s < 2205; ++s) {
+        float l = 0.0f, r = 0.0f;
+        eng->processSampleStereo(l, r);
+      }
+      constexpr int kEval = 22050;
+      int pinned98 = 0;
+      outPrePk = 0.0f;
+      outPostPk = 0.0f;
+      for (int s = 0; s < kEval; ++s) {
+        float l = 0.0f, r = 0.0f;
+        eng->processSampleStereo(l, r);
+        const float pre = std::max(std::fabs(eng->lastPreMasterL()), std::fabs(eng->lastPreMasterR()));
+        const float post = std::max(std::fabs(l), std::fabs(r));
+        outPrePk = std::max(outPrePk, pre);
+        outPostPk = std::max(outPostPk, post);
+        if (post > 0.98f) pinned98++;
+      }
+      return 100.0f * static_cast<float>(pinned98) / static_cast<float>(kEval);
+    };
+
+    const uint8_t chord4[4] = {48, 52, 55, 60};
+    const uint8_t bass1[1]  = {36};
+
+    // a) DUAL 4 notas (8 vozes ativas) -> prePk < 1.35 (antes: 2.34!) e < 0.2% acima de 0.98f (antes: 12.5%!)
+    JP8Parameters dualUp = makeFactoryPresetBank(0);
+    dualUp.dualModeEnabled = true;
+    dualUp.dualBalance = 0.50f;
+    dualUp.delayEnabled = false;
+    dualUp.reverbEnabled = false;
+    dualUp.chorusEnabled = false;
+    JP8Parameters dualLo = makeFactoryPresetBank(1);
+    dualLo.delayEnabled = false;
+    dualLo.reverbEnabled = false;
+    dualLo.chorusEnabled = false;
+    float dualPrePk = 0.0f, dualPostPk = 0.0f;
+    const float dualPinPct = measureCeilingRate(dualUp, chord4, 4, &dualLo, dualPrePk, dualPostPk);
+    assert(dualPrePk < 1.35f && dualPostPk > 0.65f && dualPostPk < 0.990f);
+    assert(dualPinPct < 0.20f);
+
+    // b) B1 Unison C2 -> < 0.2% acima de 0.98f (antes: 6.9%!)
+    JP8Parameters uniPatch = makeFactoryPresetBank(4);
+    uniPatch.delayEnabled = false;
+    uniPatch.reverbEnabled = false;
+    float uniPrePk = 0.0f, uniPostPk = 0.0f;
+    const float uniPinPct = measureCeilingRate(uniPatch, bass1, 1, nullptr, uniPrePk, uniPostPk);
+    assert(uniPostPk > 0.70f && uniPostPk < 0.990f);
+    assert(uniPinPct < 0.20f);
+
+    // c) Acorde 4 notas + ALL FX (Chorus + Delay + Reverb) -> prePk < 1.38 (antes: 1.58!) e < 0.2% acima de 0.98f (antes: 1.2%!)
+    JP8Parameters fxChord = makeFactoryPresetBank(0);
+    fxChord.chorusEnabled = true;
+    fxChord.delayEnabled = true;
+    fxChord.delayMix = 0.35f;
+    fxChord.reverbEnabled = true;
+    fxChord.reverbMix = 0.38f;
+    float fxPrePk = 0.0f, fxPostPk = 0.0f;
+    const float fxPinPct = measureCeilingRate(fxChord, chord4, 4, nullptr, fxPrePk, fxPostPk);
+    assert(fxPrePk < 1.38f && fxPostPk > 0.65f && fxPostPk < 0.990f);
+    assert(fxPinPct < 0.20f);
   }
 
   std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125/126 Authentic Linear Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ", singlePeak=" << singlePeak << ")\\n";

@@ -933,6 +933,80 @@ int main() {
     assert(syncPeak > 0.35f && syncPeak < 0.992f);
   }
 
+  // 16. Prova Quantitativa de Headroom em DUAL (8 vozes), UNISON e ALL-FX (Chorus + Delay + Reverb):
+  //     Garante que nenhum desses modos ultrapasse 0.2% de amostras cravadas acima de 0.98f ou exploda o barramento pré-master!
+  {
+    auto measureCeilingRate = [](JP8Parameters p, const uint8_t* notes, int count,
+                                 const JP8Parameters* lower, float& outPrePk, float& outPostPk) {
+      auto eng = std::make_unique<jp8::JP8DspEngine<JP8_MAX_VOICES, JP8_OVERSAMPLE>>();
+      eng->setParameters(p);
+      if (lower) eng->setLowerParameters(*lower);
+      for (int s = 0; s < 22050; ++s) {
+        float l = 0.0f, r = 0.0f;
+        eng->processSampleStereo(l, r);
+      }
+      for (int i = 0; i < count; ++i) eng->noteOn(notes[i], 1.0f);
+      for (int s = 0; s < 2205; ++s) {
+        float l = 0.0f, r = 0.0f;
+        eng->processSampleStereo(l, r);
+      }
+      constexpr int kEval = 22050;
+      int pinned98 = 0;
+      outPrePk = 0.0f;
+      outPostPk = 0.0f;
+      for (int s = 0; s < kEval; ++s) {
+        float l = 0.0f, r = 0.0f;
+        eng->processSampleStereo(l, r);
+        const float pre = std::max(std::fabs(eng->lastPreMasterL()), std::fabs(eng->lastPreMasterR()));
+        const float post = std::max(std::fabs(l), std::fabs(r));
+        outPrePk = std::max(outPrePk, pre);
+        outPostPk = std::max(outPostPk, post);
+        if (post > 0.98f) pinned98++;
+      }
+      return 100.0f * static_cast<float>(pinned98) / static_cast<float>(kEval);
+    };
+
+    const uint8_t chord4[4] = {48, 52, 55, 60};
+    const uint8_t bass1[1]  = {36};
+
+    // a) DUAL 4 notas (8 vozes ativas) -> prePk < 1.35 (antes: 2.34!) e < 0.2% acima de 0.98f (antes: 12.5%!)
+    JP8Parameters dualUp = makeFactoryPresetBank(0);
+    dualUp.dualModeEnabled = true;
+    dualUp.dualBalance = 0.50f;
+    dualUp.delayEnabled = false;
+    dualUp.reverbEnabled = false;
+    dualUp.chorusEnabled = false;
+    JP8Parameters dualLo = makeFactoryPresetBank(1);
+    dualLo.delayEnabled = false;
+    dualLo.reverbEnabled = false;
+    dualLo.chorusEnabled = false;
+    float dualPrePk = 0.0f, dualPostPk = 0.0f;
+    const float dualPinPct = measureCeilingRate(dualUp, chord4, 4, &dualLo, dualPrePk, dualPostPk);
+    assert(dualPrePk < 1.35f && dualPostPk > 0.65f && dualPostPk < 0.990f);
+    assert(dualPinPct < 0.20f);
+
+    // b) B1 Unison C2 -> < 0.2% acima de 0.98f (antes: 6.9%!)
+    JP8Parameters uniPatch = makeFactoryPresetBank(4);
+    uniPatch.delayEnabled = false;
+    uniPatch.reverbEnabled = false;
+    float uniPrePk = 0.0f, uniPostPk = 0.0f;
+    const float uniPinPct = measureCeilingRate(uniPatch, bass1, 1, nullptr, uniPrePk, uniPostPk);
+    assert(uniPostPk > 0.70f && uniPostPk < 0.990f);
+    assert(uniPinPct < 0.20f);
+
+    // c) Acorde 4 notas + ALL FX (Chorus + Delay + Reverb) -> prePk < 1.38 (antes: 1.58!) e < 0.2% acima de 0.98f (antes: 1.2%!)
+    JP8Parameters fxChord = makeFactoryPresetBank(0);
+    fxChord.chorusEnabled = true;
+    fxChord.delayEnabled = true;
+    fxChord.delayMix = 0.35f;
+    fxChord.reverbEnabled = true;
+    fxChord.reverbMix = 0.38f;
+    float fxPrePk = 0.0f, fxPostPk = 0.0f;
+    const float fxPinPct = measureCeilingRate(fxChord, chord4, 4, nullptr, fxPrePk, fxPostPk);
+    assert(fxPrePk < 1.38f && fxPostPk > 0.65f && fxPostPk < 0.990f);
+    assert(fxPinPct < 0.20f);
+  }
+
   std::cout << "[OK] JP-8 C++17 DSP Engine + Desktop Pro Control Surface + Master Effect Plus + KEY MODE: DUAL (OPH-123/124/125/126 Authentic Linear Topology) passou em todos os testes (peak=" << peak << ", dualPeak=" << dualPeak << ", sweepMaxJerk=" << sweepMaxJerk << ", singleCrest=" << singleCrest << ", singlePeak=" << singlePeak << ")\n";
   return 0;
 }
