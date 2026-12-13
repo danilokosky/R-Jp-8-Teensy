@@ -106,11 +106,9 @@ JP8_FASTRUN void AudioSynthJupiter8::update(void) {
     const float r2 = static_cast<int32_t>(rng) * (0.5f / 2147483648.0f);
     const float tpdf = r1 - r2;
 
-    // Margem True-Peak de -1.50 dBFS no DAC PCM5102A / USB Audio (27550 vs 32766):
-    // Elimina inter-sample peaks (ISP) no filtro de interpolação 8x do DAC e impede saturação de entrada em acordes longos!
-    constexpr float kDacTruePeakScale = 27550.0f;
-    const float scaledL = std::clamp(left * kDacTruePeakScale + tpdf, -32767.0f, 32767.0f);
-    const float scaledR = std::clamp(right * kDacTruePeakScale - tpdf, -32767.0f, 32767.0f);
+    // Escala cheia 16-bit no DAC PCM5102A (headroom analógico real já calibrado no barramento OPH-125: ~1.0-1.4 Vrms em acordes!)
+    const float scaledL = std::clamp(left * 32766.0f + tpdf, -32767.0f, 32767.0f);
+    const float scaledR = std::clamp(right * 32766.0f - tpdf, -32767.0f, 32767.0f);
     blockL->data[i] = static_cast<int16_t>(lrintf(scaledL));
     blockR->data[i] = static_cast<int16_t>(lrintf(scaledR));
   }

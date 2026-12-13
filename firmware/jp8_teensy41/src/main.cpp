@@ -41,16 +41,19 @@
 #define JP8_BOOT_DAC_TEST_CHORD 1
 #endif
 
-// --- 1. Subsistema de Áudio Híbrido: I2S 32-Bit (PCM5102A) + Interface de Áudio USB (DAW / Android) ---
-// Nota Técnica Teensy Audio Library: AudioOutputI2S atua como Clock Master DMA de 44.1 kHz
-// enquanto AudioOutputUSB transmite o mesmo barramento estéreo digital 16-bit PCM via USB
-// sem ruído analógico para qualquer DAW (Android/PC/Mac) e para o App Android USB Host.
+#ifndef JP8_ENABLE_USB_AUDIO
+#define JP8_ENABLE_USB_AUDIO 0
+#endif
+
+// --- 1. Subsistema de Áudio I2S 32-Bit (PCM5102A) + AudioOutputUSB Opcional (JP8_ENABLE_USB_AUDIO) ---
+// Por padrão JP8_ENABLE_USB_AUDIO=0 isola o clock I2S puro do PCM5102A contra drift de clock USB Audio;
+// defina -D JP8_ENABLE_USB_AUDIO=1 no platformio.ini quando desejar gravar áudio digital via USB na DAW!
 AudioSynthJupiter8     jp8Synth;
 AudioOutputI2S         i2sOut;
 
 AudioConnection        patchCordL1(jp8Synth, 0, i2sOut, 0);
 AudioConnection        patchCordR1(jp8Synth, 1, i2sOut, 1);
-#if defined(USB_MIDI_AUDIO_SERIAL) || defined(USB_AUDIO) || defined(USB_ALL)
+#if JP8_ENABLE_USB_AUDIO && (defined(USB_MIDI_AUDIO_SERIAL) || defined(USB_AUDIO) || defined(USB_ALL))
 AudioOutputUSB         usbAudioOut;
 AudioConnection        patchCordUsbL(jp8Synth, 0, usbAudioOut, 0);
 AudioConnection        patchCordUsbR(jp8Synth, 1, usbAudioOut, 1);
@@ -2007,7 +2010,7 @@ void drawJupiterDashboard(bool forceFull = false) {
     for (int sx = 0; sx < gw - 8; sx += 2) {
       const uint8_t sIdx = static_cast<uint8_t>((scopePhaseOffset + sx * 2) & 0xFF);
       const float sample = jp8Synth.getScopeSample(sIdx);
-      const int sy = std::clamp(scopeMidY - static_cast<int>(sample * 18.0f), gy + 8, gy + gh - 4);
+      const int sy = std::clamp(scopeMidY - static_cast<int>(sample * 24.0f), gy + 8, gy + gh - 4);
       if (sx > 0) {
         tft.drawLine(gx + 4 + sx - 2, prevSy, gx + 4 + sx, sy, COL_JP8_EMERALD);
       }
@@ -2791,22 +2794,20 @@ void loop() {
   }
 
   // Refresh adaptativo do TFT ILI9341 (SPI mantido em 16 MHz p/ estabilidade na protoboard):
-  // - 33 ms (30 FPS) quando há interação (uiDirty ou mudança de vozes ativas)
-  // - 66 ms (15 FPS) na tela VCF (osciloscópio em tempo real) com áudio ativo
-  // - 150 ms (~7 FPS) nas demais telas sem osciloscópio durante acordes sustentados
+  // - 33 ms (30 FPS) quando há interação (uiDirty ou mudança de LEDs de vozes ativas)
+  // - 66 ms (15 FPS) na tela VCF (única página com osciloscópio em tempo real) com áudio ativo
+  // - ZERO redesenhos desperdiçados nas outras 6 páginas quando não há mudança de parâmetro/LED!
   static uint8_t lastDrawnVoiceMask = 0;
   const uint8_t curVoiceMask = jp8Synth.activeVoiceMask();
   if (curVoiceMask != lastDrawnVoiceMask) {
     lastDrawnVoiceMask = curVoiceMask;
     uiDirty = true;
   }
-  const bool hasActiveVoices = (curVoiceMask != 0u);
-  const uint32_t targetRefreshMs = uiDirty
-    ? 33u
-    : ((surface.activePage() == jp8::JP8Page::VCF) ? 66u : 150u);
+  const bool animateScope = (curVoiceMask != 0u) && (surface.activePage() == jp8::JP8Page::VCF);
+  const uint32_t targetRefreshMs = uiDirty ? 33u : 66u;
   if (displayTimer >= targetRefreshMs) {
     displayTimer = 0;
-    if (uiDirty || hasActiveVoices) {
+    if (uiDirty || animateScope) {
       scopePhaseOffset += 2;
       drawJupiterDashboard(false);
       serviceAllMidiFast();

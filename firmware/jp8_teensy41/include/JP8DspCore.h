@@ -363,8 +363,8 @@ public:
   static constexpr float kBaseSampleRate = 44100.0f;
   static constexpr float kFilterSampleRate = kBaseSampleRate * static_cast<float>(Oversample);
   // Ganho Fixo Calibrado do Duplo VCA BA662A Individual por Cartão OPH-124 (IC29A + IC30A, TP-6 3V p-p Pág. 16 & 32):
-  // Volume cheio e autoritário em 1 voz (0% THD na master) com headroom limpo no nó somador virtual-earth OPH-125!
-  static constexpr float kVoiceChannelFixedGain = 0.907f;
+  // Headroom analógico real (~-5.5 dB por voz): mantém 1..8 vozes, UNISON, DUAL e FX 100% na zona linear (0% clipping, ~1.0-1.4 Vrms no PCM5102A)!
+  static constexpr float kVoiceChannelFixedGain = 0.480f;
 
   JP8DspEngine() {
     lowerParams_ = makeFactoryPresetBank(params_.dualLowerSlot);
@@ -686,23 +686,24 @@ public:
         busL = sumL;
         busR = sumR;
       } else if (params_.keyMode == JP8KeyMode::UNISON) {
-        // UNISON empilha 4 vozes OPH-124: ganho de soma calibrado + peak-rider C4 ativo (0% teto cravado, RMS grave > 0.40)
+        // UNISON empilha 4 vozes OPH-124: ganho de soma calibrado com headroom linear (picos <= 0.65, 0% ceifamento)
         polyHeadroomGate_ = 1.0f;
-        busL = sumL * 0.850f;
-        busR = sumR * 0.850f;
+        busL = sumL * 0.700f;
+        busR = sumR * 0.700f;
       } else {
+        // Escala polifônica suave ~1/sqrt(N) real a partir da 2ª voz (taxa de controle 1/8 = 5.5 kHz):
+        // Mantém picos de acordes de 2 a 8 notas abaixo de 0.70-0.75 (100% dentro da zona linear sem clipping!)
         if ((busCtrlTick_++ & 0x07u) == 0u) {
-          const float extraLoad = std::max(0.0f, sumLoadCv - 1.15f);
-          const float hi8 = std::max(0.0f, sumLoadCv - 5.15f);
+          const float extraLoad = std::max(0.0f, sumLoadCv - 0.85f);
           cachedTargetBusGain_ = (extraLoad > 0.0f)
-            ? fastExp2(-0.352f * fastLog2(1.0f + 1.24f * extraLoad + 2.65f * hi8 * hi8))
+            ? fastExp2(-0.450f * fastLog2(1.0f + 1.10f * extraLoad))
             : 1.0f;
         }
         const float targetBusGain = cachedTargetBusGain_;
         const float gCoef = (targetBusGain < oph125GainStage1_) ? 0.065f : 0.0020f;
         oph125GainStage1_ += gCoef * (targetBusGain - oph125GainStage1_);
         oph125GainSmooth_ += 0.065f * (oph125GainStage1_ - oph125GainSmooth_);
-        polyHeadroomGate_ = std::clamp((sumLoadCv - 5.02f) * 2.5f, 0.0f, 1.0f);
+        polyHeadroomGate_ = 1.0f;
         busL = sumL * oph125GainSmooth_;
         busR = sumR * oph125GainSmooth_;
       }
@@ -756,20 +757,20 @@ public:
         busL = upL * upperGain + loL * lowerGain;
         busR = upR * upperGain + loR * lowerGain;
       } else {
-        // Barramento polifônico OPH-125 também no modo DUAL (4+4 vozes):
-        // Elimina sobrecarga de +7 dBFS em acordes de 4 notas (8 vozes simultâneas) mantendo punch em 1 nota!
+        // Barramento polifônico ~1/sqrt(N) OPH-125 também no modo DUAL (4+4 vozes):
+        // Mantém acordes de 4 notas (8 vozes) 100% na zona linear (< 0.65 pico) sem compressão ou ceifamento!
         const float dualLoadCv = upLoadCv * upperGain + loLoadCv * lowerGain;
         if ((busCtrlTick_++ & 0x07u) == 0u) {
-          const float extraLoad = std::max(0.0f, dualLoadCv - 1.15f);
+          const float extraLoad = std::max(0.0f, dualLoadCv - 0.85f);
           cachedTargetBusGain_ = (extraLoad > 0.0f)
-            ? fastExp2(-0.400f * fastLog2(1.0f + 1.24f * extraLoad))
+            ? fastExp2(-0.450f * fastLog2(1.0f + 1.10f * extraLoad))
             : 1.0f;
         }
         const float targetDualGain = cachedTargetBusGain_;
         const float dgCoef = (targetDualGain < oph125GainStage1_) ? 0.065f : 0.0020f;
         oph125GainStage1_ += dgCoef * (targetDualGain - oph125GainStage1_);
         oph125GainSmooth_ += 0.065f * (oph125GainStage1_ - oph125GainSmooth_);
-        polyHeadroomGate_ = std::clamp((dualLoadCv - 1.40f) * 1.2f, 0.0f, 1.0f);
+        polyHeadroomGate_ = 1.0f;
         busL = (upL * upperGain + loL * lowerGain) * oph125GainSmooth_;
         busR = (upR * upperGain + loR * lowerGain) * oph125GainSmooth_;
       }
@@ -851,12 +852,13 @@ public:
 
     lastPreMasterL_ = dcCleanL;
     lastPreMasterR_ = dcCleanR;
+    // Limiter suave masterRailG sempre armado (sem travamento abaixo de 5 vozes) com envelope real ataque/release:
+    // Fica em 1.000000 (0 dB, 100% transparente) durante a execução normal e protege apenas picos extremos > 0.76f!
     const float peakAbs = std::max(std::fabs(dcCleanL), std::fabs(dcCleanR));
     const float rawRailG = (peakAbs > 0.76f) ? (c4RailSegment(peakAbs, 0.76f, 0.950f) / peakAbs) : 1.0f;
-    const float fxHeadroomGate = std::min(1.0f, chorusGateSmooth_ * 1.8f + delayGateSmooth_ + reverbGateSmooth_);
-    const float effHeadroomGate = std::max(polyHeadroomGate_, fxHeadroomGate);
+    const float effHeadroomGate = pureServiceNotesMode_ ? 0.0f : 1.0f;
     const float targetRailG = 1.0f - effHeadroomGate * (1.0f - rawRailG);
-    const float railC1 = (targetRailG < masterRailG1_) ? 0.22f : 0.0055f;
+    const float railC1 = (targetRailG < masterRailG1_) ? 0.18f : 0.0022f;
     masterRailG1_ += railC1 * (targetRailG - masterRailG1_);
     masterRailG2_ += 0.18f * (masterRailG1_ - masterRailG2_);
     masterRailG3_ += 0.18f * (masterRailG2_ - masterRailG3_);
@@ -939,6 +941,7 @@ private:
     float cachedCutoffHz = -1.0f;
     float cachedCutoffClampedHz = 2800.0f;
     float cachedCutoffTargetOct = 6.54f;
+    uint8_t ctrlTick = 0;
   };
   LayerCvState upperCv_;
   LayerCvState lowerCv_;
@@ -964,14 +967,16 @@ private:
     cv.cvSourceMix2 = p.sourceMix;
     cv.cvVcaLevel1  = p.vcaLevel;
     cv.cvVcaLevel2  = p.vcaLevel;
+    cv.ctrlTick     = 0;
   }
 
   static inline void stepLayerSampleAndHoldCvs(const JP8Parameters& p, LayerCvState& cv) {
-    // Filtro RC de 2 polos em cascata (OPH-123 + IC23B OPH-124):
-    // Só executa fastLog2 quando o knob de Cutoff muda e só executa fastExp2 enquanto o capacitor S&H está carregando!
-    constexpr float kCutoffShCoef = 0.0010f;
-    constexpr float kResShCoef    = 0.0022f;
-    constexpr float kShCoef       = 0.0065f;
+    // Filtro RC de 2 polos em cascata (OPH-123 + IC23B OPH-124) em taxa de controle (1x a cada 16 amostras = 2.756 kHz):
+    // Coeficientes discretos exatos 1 - (1 - a)^16 preservam a constante de tempo analógica com 16x menos CPU!
+    if ((cv.ctrlTick++ & 0x0Fu) != 0u) return;
+    constexpr float kCutoffShCoef = 0.01588f;
+    constexpr float kResShCoef    = 0.03462f;
+    constexpr float kShCoef       = 0.09909f;
     if (p.vcfCutoffHz != cv.cachedCutoffHz) {
       cv.cachedCutoffHz = p.vcfCutoffHz;
       cv.cachedCutoffClampedHz = std::clamp(p.vcfCutoffHz, 20.0f, 20000.0f);
@@ -1523,8 +1528,10 @@ private:
       v.stepInvDenom   = 0.0f;
       v.stepBassComp   = 0.0f;
     }
-    v.env1.stage = EnvelopeState::ATTACK;
-    v.env2.stage = EnvelopeState::ATTACK;
+    // Usa RETRIG_DIP suave ao roubar uma voz ativa soando para zerar micro-estalos em acordes rápidos!
+    const bool smoothSteal = wasActive && (v.vcaCvSmooth > 0.08f);
+    v.env1.trigger(smoothSteal);
+    v.env2.trigger(smoothSteal);
   }
 
   float stepLfo(float sr) {
