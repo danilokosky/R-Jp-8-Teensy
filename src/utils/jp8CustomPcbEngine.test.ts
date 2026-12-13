@@ -366,8 +366,8 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.2 — Modular Dual-
     const expectedButtons: Record<string, { label: string; netId: string }> = {
       SW1: { label: 'PÁG-', netId: 'BTN_GPB0' },
       SW5: { label: 'ENV', netId: 'BTN_GPB1' },
-      SW2: { label: 'PÁG+', netId: 'BTN_GPB2' },
-      SW6: { label: 'MOD', netId: 'BTN_GPB3' },
+      SW2: { label: 'MOD', netId: 'BTN_GPB2' },
+      SW6: { label: 'PÁG+', netId: 'BTN_GPB3' },
       SW3: { label: 'PATCH', netId: 'BTN_GPB4' },
       SW7: { label: 'SYS', netId: 'BTN_GPB5' },
       SW4: { label: 'CMP', netId: 'BTN_GPB6' },

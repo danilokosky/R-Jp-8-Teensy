@@ -2445,7 +2445,7 @@ void pollModularI2cPanel() {
   if (portB != lastPortB || portA != lastPortA || panelI2c.activeAddress() != lastSeenAddr) {
     if (panelI2c.activeAddress() != lastSeenAddr) {
       lastSeenAddr = panelI2c.activeAddress();
-      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN3+",
+      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN4+",
                     static_cast<unsigned>(lastSeenAddr),
                     panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
     }
@@ -2458,7 +2458,7 @@ void pollModularI2cPanel() {
   static constexpr const char* kPgNames[7] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS", "FX"};
 
   // 1. Port B (GPB0..GPB7 — Pinos 1 a 8 do MCP23017):
-  //    GPB0 (Pino 1) = Botão 1 [PAGE -] | GPB1 (Pino 2) = Botão 2 [ENV] | GPB2 (Pino 3) = Botão 3 [PAGE +]
+  //    GPB0 (Pino 1) = Botão 1 [PAGE -] | GPB1 (Pino 2) = [ENV] | GPB2 (Pino 3) = [MOD] | GPB3 (Pino 4) = Botão 4 [PAGE +]
   const uint8_t pressedMaskB = static_cast<uint8_t>(lastPortB & (~portB));
   for (uint8_t b = 0; b < 8; ++b) {
     if (pressedMaskB & (1u << b)) {
@@ -2470,8 +2470,8 @@ void pollModularI2cPanel() {
         if (b == 0) {
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN1 [PAGE -] -> TELA %u/7 [%s]",
                         static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
-        } else if (b == 2) {
-          std::snprintf(statusBanner, sizeof(statusBanner), "BTN3 [PAGE +] -> TELA %u/7 [%s]",
+        } else if (b == 3) {
+          std::snprintf(statusBanner, sizeof(statusBanner), "BTN4 [PAGE +] -> TELA %u/7 [%s]",
                         static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
         } else {
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN%u (GPB%u) -> TELA %u/7 [%s]",
@@ -2619,7 +2619,7 @@ void setup() {
   // 6. Carrega Preset A1: Imperial Jupiter Brass e informa status do MCP23017 no banner da tela
   loadPatchFromSdOrFactory(0);
   if (panelI2c.isRegReadOk()) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN3+",
+    std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN4+",
                   static_cast<unsigned>(panelI2c.activeAddress()),
                   panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
   } else {
@@ -2683,7 +2683,7 @@ void loop() {
           prevRawPortB = initB;
         }
         mcpBannerAnnounced = true;
-        std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN3+",
+        std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN4+",
                       static_cast<unsigned>(panelI2c.activeAddress()),
                       panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
       } else {

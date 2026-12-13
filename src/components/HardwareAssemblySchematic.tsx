@@ -880,7 +880,7 @@ export const HardwareAssemblySchematic: React.FC = () => {
             PORTA B (GPB0..7) — 6 SEÇÕES + 2 UTILIDADES:
           </text>
           <text x="236" y="818" fill="#fef08a" fontSize="9.5" fontWeight="bold">
-            B0:[PÁG-]  B1:[ENV]   B2:[PÁG+]  B3:[MOD]
+            B0:[PÁG-]  B1:[ENV]   B2:[MOD]   B3:[PÁG+]
           </text>
           <text x="236" y="836" fill="#fef08a" fontSize="9.5" fontWeight="bold">
             B4:[PATCH] B5:[SYS]   B6:[COMPARE] B7:[ENV 1/2]

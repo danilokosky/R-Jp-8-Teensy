@@ -214,13 +214,13 @@ int main() {
   assert(jp8::decodeQuadratureStep(0, 2) == 1);
   assert(jp8::decodeQuadratureStep(0, 1) == -1);
 
-  // Navegação de Páginas via Botão 1 (GPB0 / Pino 1 = PAGE -) e Botão 3 (GPB2 / Pino 3 = PAGE +)
+  // Navegação de Páginas via Botão 1 (GPB0 / Pino 1 = PAGE -) e Botão 4 (GPB3 / Pino 4 = PAGE +)
   assert(surface.activePage() == jp8::JP8Page::VCF); // Página inicial padrão = VCF (1)
   surface.pressButton(jp8::PanelButton::BTN_PAGE_MINUS); // Pino 1 (-): desce de VCF(1) para VCO(0)
   assert(surface.activePage() == jp8::JP8Page::VCO);
   surface.pressButton(jp8::PanelButton::BTN_PAGE_MINUS); // Pino 1 (-): wrap-around de VCO(0) para FX(6)
   assert(surface.activePage() == jp8::JP8Page::FX);
-  surface.pressButton(jp8::PanelButton::BTN_PAGE_PLUS);  // Pino 3 (+): sobe de FX(6) para VCO(0)
+  surface.pressButton(jp8::PanelButton::BTN_PAGE_PLUS);  // Pino 4 (+): sobe de FX(6) para VCO(0)
   assert(surface.activePage() == jp8::JP8Page::VCO);
   surface.pressParamEncoder(); // Pula para Sub-página B (idx 4)
   assert(surface.selectedParamIndex() == 4);

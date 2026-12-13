@@ -2677,8 +2677,8 @@ enum class JP8Page : uint8_t {
 enum class PanelButton : uint8_t {
   BTN_PAGE_MINUS = 0, // GPB0 (Pino 1 MCP23017) — Botão 1: PÁGINA - (Desce / Volta página: FX->SYS->PATCH->MOD->ENV->VCF->VCO)
   BTN_ENV        = 1, // GPB1 (Pino 2 MCP23017) — Botão 2: Seção ENV / Alterna ENV-1 <-> ENV-2
-  BTN_PAGE_PLUS  = 2, // GPB2 (Pino 3 MCP23017) — Botão 3: PÁGINA + (Sobe / Avança página: VCO->VCF->ENV->MOD->PATCH->SYS->FX)
-  BTN_MOD        = 3, // GPB3 (Pino 4 MCP23017) — Botão 4: Seção MOD (LFO / PWM / Unison)
+  BTN_MOD        = 2, // GPB2 (Pino 3 MCP23017) — Botão 3: Seção MOD (LFO / PWM / Unison)
+  BTN_PAGE_PLUS  = 3, // GPB3 (Pino 4 MCP23017) — Botão 4: PÁGINA + (Sobe / Avança página: VCO->VCF->ENV->MOD->PATCH->SYS->FX)
   BTN_PATCH      = 4, // GPB4 (Pino 5 MCP23017) — Botão 5: Seção PATCH (64 Bancos A1..H8)
   BTN_SYS        = 5, // GPB5 (Pino 6 MCP23017) — Botão 6: Seção SYS / Compu-Tune
   BTN_COMPARE    = 6, // GPB6 (Pino 7 MCP23017) — Botão 7: COMPARE (Timbre Editado vs Salvo)
@@ -3726,7 +3726,7 @@ public:
 
   // --- Botões do Painel Frontal (MCP23017 Port B: GPB0..GPB7 — Pinos 1 a 8 do CI) ---
   // Botão 1 (GPB0 / Pino 1): PÁGINA - (Desce / Volta página ciclicamente: FX<-SYS<-PATCH<-MOD<-ENV<-VCF<-VCO)
-  // Botão 3 (GPB2 / Pino 3): PÁGINA + (Sobe / Avança página ciclicamente: VCO->VCF->ENV->MOD->PATCH->SYS->FX->VCO)
+  // Botão 4 (GPB3 / Pino 4): PÁGINA + (Sobe / Avança página ciclicamente: VCO->VCF->ENV->MOD->PATCH->SYS->FX->VCO)
   SurfaceAction pressButton(PanelButton btn) {
     switch (btn) {
       case PanelButton::BTN_PAGE_PLUS:  stepPage(1);  break;
@@ -6721,7 +6721,7 @@ void pollModularI2cPanel() {
   if (portB != lastPortB || portA != lastPortA || panelI2c.activeAddress() != lastSeenAddr) {
     if (panelI2c.activeAddress() != lastSeenAddr) {
       lastSeenAddr = panelI2c.activeAddress();
-      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN3+",
+      std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN4+",
                     static_cast<unsigned>(lastSeenAddr),
                     panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
     }
@@ -6734,7 +6734,7 @@ void pollModularI2cPanel() {
   static constexpr const char* kPgNames[7] = {"VCO", "VCF", "ENV", "MOD", "PATCH", "SYS", "FX"};
 
   // 1. Port B (GPB0..GPB7 — Pinos 1 a 8 do MCP23017):
-  //    GPB0 (Pino 1) = Botão 1 [PAGE -] | GPB1 (Pino 2) = Botão 2 [ENV] | GPB2 (Pino 3) = Botão 3 [PAGE +]
+  //    GPB0 (Pino 1) = Botão 1 [PAGE -] | GPB1 (Pino 2) = [ENV] | GPB2 (Pino 3) = [MOD] | GPB3 (Pino 4) = Botão 4 [PAGE +]
   const uint8_t pressedMaskB = static_cast<uint8_t>(lastPortB & (~portB));
   for (uint8_t b = 0; b < 8; ++b) {
     if (pressedMaskB & (1u << b)) {
@@ -6746,8 +6746,8 @@ void pollModularI2cPanel() {
         if (b == 0) {
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN1 [PAGE -] -> TELA %u/7 [%s]",
                         static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
-        } else if (b == 2) {
-          std::snprintf(statusBanner, sizeof(statusBanner), "BTN3 [PAGE +] -> TELA %u/7 [%s]",
+        } else if (b == 3) {
+          std::snprintf(statusBanner, sizeof(statusBanner), "BTN4 [PAGE +] -> TELA %u/7 [%s]",
                         static_cast<unsigned>(pgIdx + 1u), kPgNames[pgIdx]);
         } else {
           std::snprintf(statusBanner, sizeof(statusBanner), "BTN%u (GPB%u) -> TELA %u/7 [%s]",
@@ -6895,7 +6895,7 @@ void setup() {
   // 6. Carrega Preset A1: Imperial Jupiter Brass e informa status do MCP23017 no banner da tela
   loadPatchFromSdOrFactory(0);
   if (panelI2c.isRegReadOk()) {
-    std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN3+",
+    std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN4+",
                   static_cast<unsigned>(panelI2c.activeAddress()),
                   panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
   } else {
@@ -6959,7 +6959,7 @@ void loop() {
           prevRawPortB = initB;
         }
         mcpBannerAnnounced = true;
-        std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN3+",
+        std::snprintf(statusBanner, sizeof(statusBanner), "MCP23017 OK (0x%02X %s) | BTN1- BTN4+",
                       static_cast<unsigned>(panelI2c.activeAddress()),
                       panelI2c.isSwapped() ? "SWP19/18" : "P18/19");
       } else {
@@ -7295,13 +7295,13 @@ int main() {
   assert(jp8::decodeQuadratureStep(0, 2) == 1);
   assert(jp8::decodeQuadratureStep(0, 1) == -1);
 
-  // Navegação de Páginas via Botão 1 (GPB0 / Pino 1 = PAGE -) e Botão 3 (GPB2 / Pino 3 = PAGE +)
+  // Navegação de Páginas via Botão 1 (GPB0 / Pino 1 = PAGE -) e Botão 4 (GPB3 / Pino 4 = PAGE +)
   assert(surface.activePage() == jp8::JP8Page::VCF); // Página inicial padrão = VCF (1)
   surface.pressButton(jp8::PanelButton::BTN_PAGE_MINUS); // Pino 1 (-): desce de VCF(1) para VCO(0)
   assert(surface.activePage() == jp8::JP8Page::VCO);
   surface.pressButton(jp8::PanelButton::BTN_PAGE_MINUS); // Pino 1 (-): wrap-around de VCO(0) para FX(6)
   assert(surface.activePage() == jp8::JP8Page::FX);
-  surface.pressButton(jp8::PanelButton::BTN_PAGE_PLUS);  // Pino 3 (+): sobe de FX(6) para VCO(0)
+  surface.pressButton(jp8::PanelButton::BTN_PAGE_PLUS);  // Pino 4 (+): sobe de FX(6) para VCO(0)
   assert(surface.activePage() == jp8::JP8Page::VCO);
   surface.pressParamEncoder(); // Pula para Sub-página B (idx 4)
   assert(surface.selectedParamIndex() == 4);
@@ -8010,8 +8010,8 @@ Firmware C++17 completo, compilável no GitHub Actions e projetado para prototip
 
 ## 2. Operação do Painel Frontal (Zero Menu-Diving)
 - **Botão 1 (\`GPB0\` · Pino 1 do \`MCP23017\`) = \`[PAGE -]\`**: Desce / Volta ciclicamente para a página anterior da tela (\`FX ← SYS ← PATCH ← MOD ← ENV ← VCF ← VCO\`).
-- **Botão 3 (\`GPB2\` · Pino 3 do \`MCP23017\`) = \`[PAGE +]\`**: Sobe / Avança ciclicamente para a próxima página da tela (\`VCO → VCF → ENV → MOD → PATCH → SYS → FX → VCO\`).
-- **Botões de Seção (\`GPB1, GPB3..GPB5\` · Pinos 2, 4, 5, 6)**: Atalhos diretos \`[ENV]\`, \`[MOD]\`, \`[PATCH]\`, \`[SYS]\`.
+- **Botão 4 (\`GPB3\` · Pino 4 do \`MCP23017\`) = \`[PAGE +]\`**: Sobe / Avança ciclicamente para a próxima página da tela (\`VCO → VCF → ENV → MOD → PATCH → SYS → FX → VCO\`).
+- **Botões de Seção (\`GPB1, GPB2, GPB4, GPB5\` · Pinos 2, 3, 5, 6)**: Atalhos diretos \`[ENV]\`, \`[MOD]\`, \`[PATCH]\`, \`[SYS]\`.
 - **2 Botões Utilitários (\`GPB6..GPB7\`)**: \`[COMPARE]\` (compara timbre editado vs salvo no SD) e \`[ENV 1/2]\` (alterna os Faders 5–8 entre ENV-1 e ENV-2 com 1 toque).
 - **Encoder 1 (\`PARAM / SLOT\`)**: Seleciona o parâmetro (ou slot \`A1..H8\` no MicroSD); **Push** alterna Sub-página \`A/B\` ou carrega Patch (\`LOAD\`).
 - **Encoder 2 (\`VALUE / FINE\`)**: Ajusta o valor em tempo real; **Push** alterna **Coarse ↔ Fine** (\`1 Hz / 0.5 cent / 1 ms\`) ou salva no MicroSD (\`SAVE\`).
@@ -8055,8 +8055,8 @@ Este documento mantém **100% intactas as 17 ligações originais** da Teensy 4.
   - \`GPA6 (Pino 27)\` → Resistor \`330 Ω\` → LED 1 (\`ENV-2 Ativo\`) → \`GND\`
   - \`GPA7 (Pino 28)\` → Resistor \`330 Ω\` → LED 2 (\`COMPARE / EDIT\`) → \`GND\`
 - **Port B (\`GPB0..GPB7\` — Pinos 1 a 8 do DIP-28 — todos botões ligam o pino ao \`GND\`):**
-  - \`GPB0 (Pino 1)\` → **Botão 1 \`[PAGE -]\`** (Desce / Volta página) · \`GPB1 (Pino 2)\` → Botão 2 \`[ENV]\` · \`GPB2 (Pino 3)\` → **Botão 3 \`[PAGE +]\`** (Sobe / Avança página)
-  - \`GPB3 (Pino 4)\` → Botão 4 \`[MOD]\` · \`GPB4 (Pino 5)\` → Botão 5 \`[PATCH]\` · \`GPB5 (Pino 6)\` → Botão 6 \`[SYS/TUNE]\`
+  - \`GPB0 (Pino 1)\` → **Botão 1 \`[PAGE -]\`** (Desce / Volta página) · \`GPB1 (Pino 2)\` → Botão 2 \`[ENV]\` · \`GPB2 (Pino 3)\` → Botão 3 \`[MOD]\`
+  - \`GPB3 (Pino 4)\` → **Botão 4 \`[PAGE +]\`** (Sobe / Avança página) · \`GPB4 (Pino 5)\` → Botão 5 \`[PATCH]\` · \`GPB5 (Pino 6)\` → Botão 6 \`[SYS/TUNE]\`
   - \`GPB6 (Pino 7)\` → Botão 7 \`[COMPARE]\` · \`GPB7 (Pino 8)\` → Botão 8 \`[ENV 1/2]\`
 
 ---

@@ -15,8 +15,8 @@ Firmware C++17 completo, compilável no GitHub Actions e projetado para prototip
 
 ## 2. Operação do Painel Frontal (Zero Menu-Diving)
 - **Botão 1 (`GPB0` · Pino 1 do `MCP23017`) = `[PAGE -]`**: Desce / Volta ciclicamente para a página anterior da tela (`FX ← SYS ← PATCH ← MOD ← ENV ← VCF ← VCO`).
-- **Botão 3 (`GPB2` · Pino 3 do `MCP23017`) = `[PAGE +]`**: Sobe / Avança ciclicamente para a próxima página da tela (`VCO → VCF → ENV → MOD → PATCH → SYS → FX → VCO`).
-- **Botões de Seção (`GPB1, GPB3..GPB5` · Pinos 2, 4, 5, 6)**: Atalhos diretos `[ENV]`, `[MOD]`, `[PATCH]`, `[SYS]`.
+- **Botão 4 (`GPB3` · Pino 4 do `MCP23017`) = `[PAGE +]`**: Sobe / Avança ciclicamente para a próxima página da tela (`VCO → VCF → ENV → MOD → PATCH → SYS → FX → VCO`).
+- **Botões de Seção (`GPB1, GPB2, GPB4, GPB5` · Pinos 2, 3, 5, 6)**: Atalhos diretos `[ENV]`, `[MOD]`, `[PATCH]`, `[SYS]`.
 - **2 Botões Utilitários (`GPB6..GPB7`)**: `[COMPARE]` (compara timbre editado vs salvo no SD) e `[ENV 1/2]` (alterna os Faders 5–8 entre ENV-1 e ENV-2 com 1 toque).
 - **Encoder 1 (`PARAM / SLOT`)**: Seleciona o parâmetro (ou slot `A1..H8` no MicroSD); **Push** alterna Sub-página `A/B` ou carrega Patch (`LOAD`).
 - **Encoder 2 (`VALUE / FINE`)**: Ajusta o valor em tempo real; **Push** alterna **Coarse ↔ Fine** (`1 Hz / 0.5 cent / 1 ms`) ou salva no MicroSD (`SAVE`).

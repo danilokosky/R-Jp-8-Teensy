@@ -264,12 +264,12 @@ export const TACTILE_BUTTON_SPECS: ReadonlyArray<TactileButtonSpec> = [
   // Exact 1-to-1 mapping with C++ firmware enum PanelButton (GPB0..GPB7 on MCP23017 Port B)!
   // Upper row (subCy = 11.0 mm -> mainboard y = 116.0 mm)
   { refDes: 'SW1', cx: 69.0, cy: 116.0, subCx: 17.0, subCy: 11.0, sigOnRight: false, capColor: 'BLUE', capHex: '#2563EB', capBorderHex: '#93C5FD', labelPt: 'PÁG-', mcpPin: 'GPB0 (Pin 1)', headerPin: 'P_BTN_L.1', netId: 'BTN_GPB0' },
-  { refDes: 'SW2', cx: 83.0, cy: 116.0, subCx: 31.0, subCy: 11.0, sigOnRight: false, capColor: 'GREEN', capHex: '#16A34A', capBorderHex: '#86EFAC', labelPt: 'PÁG+', mcpPin: 'GPB2 (Pin 3)', headerPin: 'P_BTN_L.3', netId: 'BTN_GPB2' },
+  { refDes: 'SW2', cx: 83.0, cy: 116.0, subCx: 31.0, subCy: 11.0, sigOnRight: false, capColor: 'GREEN', capHex: '#16A34A', capBorderHex: '#86EFAC', labelPt: 'MOD', mcpPin: 'GPB2 (Pin 3)', headerPin: 'P_BTN_L.3', netId: 'BTN_GPB2' },
   { refDes: 'SW3', cx: 97.0, cy: 116.0, subCx: 45.0, subCy: 11.0, sigOnRight: true, capColor: 'RED', capHex: '#DC2626', capBorderHex: '#FCA5A5', labelPt: 'PATCH', mcpPin: 'GPB4 (Pin 5)', headerPin: 'P_BTN_R.4', netId: 'BTN_GPB4' },
   { refDes: 'SW4', cx: 111.0, cy: 116.0, subCx: 59.0, subCy: 11.0, sigOnRight: true, capColor: 'YELLOW', capHex: '#EAB308', capBorderHex: '#FEF08A', labelPt: 'CMP', mcpPin: 'GPB6 (Pin 7)', headerPin: 'P_BTN_R.2', netId: 'BTN_GPB6' },
   // Lower row (subCy = 27.0 mm -> mainboard y = 132.0 mm)
   { refDes: 'SW5', cx: 69.0, cy: 132.0, subCx: 17.0, subCy: 27.0, sigOnRight: false, capColor: 'BLUE', capHex: '#2563EB', capBorderHex: '#93C5FD', labelPt: 'ENV', mcpPin: 'GPB1 (Pin 2)', headerPin: 'P_BTN_L.2', netId: 'BTN_GPB1' },
-  { refDes: 'SW6', cx: 83.0, cy: 132.0, subCx: 31.0, subCy: 27.0, sigOnRight: false, capColor: 'GREEN', capHex: '#16A34A', capBorderHex: '#86EFAC', labelPt: 'MOD', mcpPin: 'GPB3 (Pin 4)', headerPin: 'P_BTN_L.4', netId: 'BTN_GPB3' },
+  { refDes: 'SW6', cx: 83.0, cy: 132.0, subCx: 31.0, subCy: 27.0, sigOnRight: false, capColor: 'GREEN', capHex: '#16A34A', capBorderHex: '#86EFAC', labelPt: 'PÁG+', mcpPin: 'GPB3 (Pin 4)', headerPin: 'P_BTN_L.4', netId: 'BTN_GPB3' },
   { refDes: 'SW7', cx: 97.0, cy: 132.0, subCx: 45.0, subCy: 27.0, sigOnRight: true, capColor: 'RED', capHex: '#DC2626', capBorderHex: '#FCA5A5', labelPt: 'SYS', mcpPin: 'GPB5 (Pin 6)', headerPin: 'P_BTN_R.3', netId: 'BTN_GPB5' },
   { refDes: 'SW8', cx: 111.0, cy: 132.0, subCx: 59.0, subCy: 27.0, sigOnRight: true, capColor: 'YELLOW', capHex: '#EAB308', capBorderHex: '#FEF08A', labelPt: 'E1/2', mcpPin: 'GPB7 (Pin 8)', headerPin: 'P_BTN_R.1', netId: 'BTN_GPB7' },
 ];
@@ -650,8 +650,8 @@ export function buildCustomPcbPads(): CustomPcbPad[] {
   const leftBtnHeaderPins: Array<{ num: string; name: string; net: string; grp: PcbNetGroup }> = [
     { num: '1', name: 'GPB0(SW1 PÁG-)', net: 'BTN_GPB0', grp: 'BUTTONS' },
     { num: '2', name: 'GPB1(SW5 ENV)', net: 'BTN_GPB1', grp: 'BUTTONS' },
-    { num: '3', name: 'GPB2(SW2 PÁG+)', net: 'BTN_GPB2', grp: 'BUTTONS' },
-    { num: '4', name: 'GPB3(SW6 MOD)', net: 'BTN_GPB3', grp: 'BUTTONS' },
+    { num: '3', name: 'GPB2(SW2 MOD)', net: 'BTN_GPB2', grp: 'BUTTONS' },
+    { num: '4', name: 'GPB3(SW6 PÁG+)', net: 'BTN_GPB3', grp: 'BUTTONS' },
     { num: '5', name: 'GND', net: 'GND', grp: 'GND_PLANE' },
   ];
 
@@ -932,7 +932,7 @@ export const CUSTOM_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     group: 'BUTTONS',
     layer: 'B.Cu',
     widthMm: 0.55,
-    labelPt: 'MCP GPB2 (Pin 3) → J_BTN_L Pin 3 (SW2 PÁG+)',
+    labelPt: 'MCP GPB2 (Pin 3) → J_BTN_L Pin 3 (SW2 MOD)',
     descriptionPt: 'Trilha limpa em B.Cu do pino 3 do MCP23017 direto para a barra fêmea esquerda J_BTN_L (0 jumpers).',
     points: [
       { xMm: 78.56, yMm: 84.0 },
@@ -946,7 +946,7 @@ export const CUSTOM_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     group: 'BUTTONS',
     layer: 'B.Cu',
     widthMm: 0.55,
-    labelPt: 'MCP GPB3 (Pin 4) → J_BTN_L Pin 4 (SW6 MOD)',
+    labelPt: 'MCP GPB3 (Pin 4) → J_BTN_L Pin 4 (SW6 PÁG+)',
     descriptionPt: 'Trilha limpa em B.Cu do pino 4 do MCP23017 direto para a barra fêmea esquerda J_BTN_L (0 jumpers).',
     points: [
       { xMm: 81.1, yMm: 84.0 },
@@ -1809,8 +1809,8 @@ export function buildButtonSubboardPads(): CustomPcbPad[] {
   const leftMalePins: Array<{ num: string; name: string; net: string; grp: PcbNetGroup }> = [
     { num: '1', name: 'GPB0(SW1 PÁG-)', net: 'BTN_GPB0', grp: 'BUTTONS' },
     { num: '2', name: 'GPB1(SW5 ENV)', net: 'BTN_GPB1', grp: 'BUTTONS' },
-    { num: '3', name: 'GPB2(SW2 PÁG+)', net: 'BTN_GPB2', grp: 'BUTTONS' },
-    { num: '4', name: 'GPB3(SW6 MOD)', net: 'BTN_GPB3', grp: 'BUTTONS' },
+    { num: '3', name: 'GPB2(SW2 MOD)', net: 'BTN_GPB2', grp: 'BUTTONS' },
+    { num: '4', name: 'GPB3(SW6 PÁG+)', net: 'BTN_GPB3', grp: 'BUTTONS' },
     { num: '5', name: 'GND', net: 'GND', grp: 'GND_PLANE' },
   ];
 
@@ -1953,7 +1953,7 @@ export const BUTTON_SUBBOARD_TRACES: ReadonlyArray<CustomPcbTrace> = [
     group: 'BUTTONS',
     layer: 'B.Cu',
     widthMm: 0.6,
-    labelPt: 'SW2 (PÁG+ · Verde Sup.) → P_BTN_L Pin 3 (GPB2)',
+    labelPt: 'SW2 (MOD · Verde Sup.) → P_BTN_L Pin 3 (GPB2)',
     descriptionPt: 'Desce pelo corredor entre colunas 1 e 2 e contorna por baixo de SW5 direto ao pino 3 de P_BTN_L.',
     points: [
       { xMm: 27.75, yMm: 13.5 },
@@ -1970,7 +1970,7 @@ export const BUTTON_SUBBOARD_TRACES: ReadonlyArray<CustomPcbTrace> = [
     group: 'BUTTONS',
     layer: 'B.Cu',
     widthMm: 0.6,
-    labelPt: 'SW6 (MOD · Verde Inf.) → P_BTN_L Pin 4 (GPB3)',
+    labelPt: 'SW6 (PÁG+ · Verde Inf.) → P_BTN_L Pin 4 (GPB3)',
     descriptionPt: 'Contorna por baixo de SW5 em face simples B.Cu direto ao pino 4 da barra macho esquerda.',
     points: [
       { xMm: 27.75, yMm: 29.5 },
