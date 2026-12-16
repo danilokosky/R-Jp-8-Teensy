@@ -39,6 +39,8 @@ export type PcbNetGroup =
   | 'SPI_TFT'
   | 'MIDI_OPT'
   | 'BUTTONS'
+  | 'ENCODERS'
+  | 'EXPANSION_IO'
   | 'POWER_3V3'
   | 'GND_PLANE';
 
@@ -199,6 +201,18 @@ export const NET_GROUP_META: Record<
     colorHex: '#34D399',
     traceWidthMm: 0.55,
     badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+  },
+  ENCODERS: {
+    labelPt: '8 Encoders EC11 (Rotação + Push)',
+    colorHex: '#2DD4BF',
+    traceWidthMm: 0.55,
+    badgeClass: 'bg-teal-500/15 text-teal-300 border-teal-500/40',
+  },
+  EXPANSION_IO: {
+    labelPt: 'USB-C + Pedais (Exp/Sus)',
+    colorHex: '#FB923C',
+    traceWidthMm: 0.55,
+    badgeClass: 'bg-orange-500/15 text-orange-300 border-orange-500/40',
   },
   MIDI_OPT: {
     labelPt: 'MIDI TRS + 6N138',
@@ -2168,7 +2182,7 @@ function pointToSegmentDistance(p: Point2D, a: Point2D, b: Point2D): number {
   return Math.hypot(p.xMm - projX, p.yMm - projY);
 }
 
-function runSingleSidedDrc(
+export function runSingleSidedDrc(
   spec: { widthMm: number; heightMm: number },
   pads: readonly CustomPcbPad[],
   traces: readonly CustomPcbTrace[],
@@ -2438,7 +2452,7 @@ export function generateButtonSubboardKicadPcbFile(): string {
   return lines.join('\n');
 }
 
-function renderTonerBoardElementsSvg(
+export function renderTonerBoardElementsSvg(
   spec: { widthMm: number; heightMm: number; mountingHoles: ReadonlyArray<{ xMm: number; yMm: number; drillMm: number; padMm: number }> },
   pads: readonly CustomPcbPad[],
   traces: readonly CustomPcbTrace[],
@@ -2471,6 +2485,10 @@ function renderTonerBoardElementsSvg(
     )
     .join('\n');
 
+  const sigSvg = signatureText.trim()
+    ? `  <text x="${sigX}" y="${sigY}" text-anchor="middle" font-family="monospace" font-size="${sigFontSize}" font-weight="bold" fill="#000000">${signatureText}</text>`
+    : '';
+
   return `  <rect x="0" y="0" width="${spec.widthMm}" height="${spec.heightMm}" fill="#FFFFFF" stroke="#000000" stroke-width="0.35" />
   <g id="B_Cu_Copper_Traces">
 ${traceSvg}
@@ -2478,7 +2496,7 @@ ${traceSvg}
   <g id="DIY_Drill_Pads">
 ${padsSvg}
   </g>
-${holesSvg ? `  <g id="Mounting_Holes">\n${holesSvg}\n  </g>\n` : ''}  <text x="${sigX}" y="${sigY}" text-anchor="middle" font-family="monospace" font-size="${sigFontSize}" font-weight="bold" fill="#000000">${signatureText}</text>`;
+${holesSvg ? `  <g id="Mounting_Holes">\n${holesSvg}\n  </g>\n` : ''}${sigSvg}`;
 }
 
 // --- 1:1 Print-Ready Black & White Toner-Transfer Photolith SVG Exporter (Mainboard 180x150 mm) ---

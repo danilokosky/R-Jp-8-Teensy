@@ -20,6 +20,17 @@ import {
   type CustomPcbPad,
   type CustomPcbTrace,
 } from './jp8CustomPcbEngine.ts';
+import {
+  REV83_ENCODER_SPECS,
+  REV83_JUMPERS,
+  REV83_PCB_SPEC,
+  REV83_PCB_TRACES,
+  REV83_SHIFT_X_MM,
+  buildRev83PcbPads,
+} from './jp8CustomPcbRev83.ts';
+import { buildRev83CopperLogo } from './jp8CopperLogo.ts';
+
+export type PcbRevisionId = 'REV_8_3' | 'REV_8_2';
 
 export const A4_WIDTH_MM = 210.0;
 export const A4_HEIGHT_MM = 297.0;
@@ -193,27 +204,56 @@ function renderTonerBoardPdfOps(
     ops.push('1 1 1 rg', `${pdfCirclePath(cx, cy, mh.drillMm / 2)}\nf`);
   }
 
-  // Copper-side signature (readable on paper -> correctly mirrored on etched copper!)
-  ops.push(
-    pdfTextCmd(signature.text, offsetX + signature.xMm, offsetY + signature.yMm, signature.fontSizeMm, {
-      bold: true,
-      align: 'center',
-    })
-  );
+  // Copper-side signature (only when non-empty; Rev 8.3 uses the heavy vector KOSKY cartouche!)
+  if (signature.text.trim().length > 0) {
+    ops.push(
+      pdfTextCmd(signature.text, offsetX + signature.xMm, offsetY + signature.yMm, signature.fontSizeMm, {
+        bold: true,
+        align: 'center',
+      })
+    );
+  }
 
   return ops;
 }
 
+/** Render the etch-safe heavy copper KOSKY cartouche + JP-8 Synth - Rev 8.3 vector strokes in PDF points. */
+function renderCopperLogoPdfOps(
+  offsetX: number,
+  offsetY: number,
+  opts: { mirroredX: boolean; rgb: [number, number, number] }
+): string[] {
+  const logo = buildRev83CopperLogo({ mirroredX: opts.mirroredX });
+  const [r, g, b] = opts.rgb;
+  const ops: string[] = [`${fmt(r)} ${fmt(g)} ${fmt(b)} RG`, '1 J', '1 j'];
+
+  for (const st of logo.strokes) {
+    if (st.points.length < 2) continue;
+    ops.push(`${pm(st.widthMm)} w`);
+    const segs = st.points.map(
+      (pt, idx) => `${px(offsetX + pt.xMm)} ${py(offsetY + pt.yMm)} ${idx === 0 ? 'm' : 'l'}`
+    );
+    ops.push(`${segs.join(' ')} ${st.closed ? 's' : 'S'}`);
+  }
+  return ops;
+}
+
 /** Build Page 1: Pure B&W 1:1 Toner-Transfer Photolith (Mainboard 180x150 + Button Daughterboard 76x38 + X/Y Rulers). */
-function buildPage1TonerPhotolithStream(): string {
-  const mainPads = buildCustomPcbPads();
+function buildPage1TonerPhotolithStream(revision: PcbRevisionId = 'REV_8_2'): string {
+  const isRev83 = revision === 'REV_8_3';
+  const mainSpec = isRev83 ? REV83_PCB_SPEC : CUSTOM_PCB_SPEC;
+  const mainPads = isRev83 ? buildRev83PcbPads() : buildCustomPcbPads();
+  const mainTraces = isRev83 ? REV83_PCB_TRACES : CUSTOM_PCB_TRACES;
+  const jumperCount = isRev83 ? REV83_JUMPERS.length : CUSTOM_PCB_JUMPERS.length;
+  const revLabel = isRev83 ? 'REV 8.3' : 'REV 8.2';
   const subPads = buildButtonSubboardPads();
 
-  // Centered horizontally on ISO A4 (210 x 297 mm)
-  const mainX = 15.0; // (210 - 180) / 2 = 15.0 mm
+  // Centered horizontally on ISO A4 (210 x 297 mm): 5.0 mm margin for Rev 8.3 (200mm), 15.0 mm for Rev 8.2 (180mm)
+  const mainX = (A4_WIDTH_MM - mainSpec.widthMm) / 2;
   const mainY = 25.0; // 25..175 mm
   const subX = 67.0; // (210 - 76) / 2 = 67.0 mm
   const subY = 194.0; // 194..232 mm
+  const hdrX = isRev83 ? 5.0 : 15.0;
 
   const ops: string[] = [];
 
@@ -223,36 +263,42 @@ function buildPage1TonerPhotolithStream(): string {
   // Top Header & Laser Printer Instructions
   ops.push(
     pdfTextCmd(
-      'FOTOLITO A4 1:1 TRANSFERENCIA TERMICA - JP-8 TEENSY 4.1 (REV 8.2 · 1 FACE B.Cu)',
-      15.0,
+      `FOTOLITO A4 1:1 TRANSFERENCIA TERMICA - JP-8 TEENSY 4.1 (${revLabel} · 1 FACE B.Cu)`,
+      hdrX,
       11.5,
       3.0,
       { bold: true }
     ),
     pdfTextCmd(
       'IMPRIMIR EM 100% (TAMANHO REAL / SEM AJUSTE) EM PAPEL COUCHE A LASER · TEXTO LEGIVEL = ESPELHAMENTO CORRETO!',
-      15.0,
+      hdrX,
       15.8,
       2.15
     ),
     pdfTextCmd(
-      'PLACA MAE (180.0 x 150.0 mm · 12 JUMPERS) + PLACA FILHA 8 BOTOES (76.0 x 38.0 mm · 0 JUMPERS)',
-      15.0,
+      isRev83
+        ? `PLACA MAE (200x150mm / 20x15cm · 8 ENCODERS EC11 + USB-C + PEDAIS · ${jumperCount} JMP) + FILHA (76x38mm · 0 JMP)`
+        : `PLACA MAE (180.0 x 150.0 mm · ${jumperCount} JUMPERS) + PLACA FILHA 8 BOTOES (76.0 x 38.0 mm · 0 JUMPERS)`,
+      hdrX,
       20.0,
-      2.2,
+      isRev83 ? 2.0 : 2.2,
       { bold: true }
     )
   );
 
-  // 1. Mainboard (180 x 150 mm)
+  // 1. Mainboard (200 x 150 mm on Rev 8.3 / 180 x 150 mm on Rev 8.2)
   ops.push(
-    ...renderTonerBoardPdfOps(CUSTOM_PCB_SPEC, mainPads, CUSTOM_PCB_TRACES, mainX, mainY, {
-      text: 'JP-8 REV 8.2 · MAE 1 FACE',
+    ...renderTonerBoardPdfOps(mainSpec, mainPads, mainTraces, mainX, mainY, {
+      text: isRev83 ? '' : `JP-8 ${revLabel} · MAE 1 FACE`,
       xMm: 148,
       yMm: 146,
       fontSizeMm: 2.2,
     })
   );
+  if (isRev83) {
+    // Heavy etch-safe KOSKY cartouche + JP-8 Synth - Rev 8.3 on B.Cu (mirrored for toner transfer -> reads normal on etched copper!)
+    ops.push(...renderCopperLogoPdfOps(mainX, mainY, { mirroredX: true, rgb: [0, 0, 0] }));
+  }
 
   // 2. Button Daughterboard (76 x 38 mm)
   ops.push(
@@ -311,7 +357,7 @@ function buildPage1TonerPhotolithStream(): string {
   // Page Footer
   ops.push(
     pdfTextCmd(
-      'PAGINA 1/2: FOTOLITO 1:1 (COBRE B.Cu) · PAGINA 2/2: GUIA 1:1 DE MONTAGEM, 12 JUMPERS E PINAGEM',
+      `PAGINA 1/2: FOTOLITO 1:1 (COBRE B.Cu) · PAGINA 2/2: GUIA 1:1 DE MONTAGEM, ${jumperCount} JUMPERS E PINAGEM`,
       105.0,
       284.0,
       2.1,
@@ -322,15 +368,22 @@ function buildPage1TonerPhotolithStream(): string {
   return ops.join('\n');
 }
 
-/** Build Page 2: 1:1 Workbench Assembly, Complete Pinout & 12-Jumper Guide (same 1:1 scale on A4). */
-function buildPage2AssemblyGuideStream(): string {
-  const mainPads = buildCustomPcbPads();
+/** Build Page 2: 1:1 Workbench Assembly, Complete Pinout & Jumper Guide (same 1:1 scale on A4). */
+function buildPage2AssemblyGuideStream(revision: PcbRevisionId = 'REV_8_2'): string {
+  const isRev83 = revision === 'REV_8_3';
+  const mainSpec = isRev83 ? REV83_PCB_SPEC : CUSTOM_PCB_SPEC;
+  const mainPads = isRev83 ? buildRev83PcbPads() : buildCustomPcbPads();
+  const mainTraces = isRev83 ? REV83_PCB_TRACES : CUSTOM_PCB_TRACES;
+  const jumpers = isRev83 ? REV83_JUMPERS : CUSTOM_PCB_JUMPERS;
+  const revLabel = isRev83 ? 'REV 8.3' : 'REV 8.2';
   const subPads = buildButtonSubboardPads();
 
-  const mainX = 15.0;
+  const mainX = (A4_WIDTH_MM - mainSpec.widthMm) / 2; // 5.0mm for Rev 8.3 (200mm), 15.0mm for Rev 8.2 (180mm)
+  const ox = mainX + (isRev83 ? REV83_SHIFT_X_MM : 0); // Aligned origin for static component silkscreen boxes
   const mainY = 23.0; // 23..173 mm
   const subX = 67.0;
   const subY = 184.0; // 184..222 mm
+  const hdrX = isRev83 ? 5.0 : 15.0;
 
   const ops: string[] = [];
 
@@ -340,27 +393,27 @@ function buildPage2AssemblyGuideStream(): string {
   // Header
   ops.push(
     pdfTextCmd(
-      'GUIA DE MONTAGEM 1:1 (LADO DOS COMPONENTES) - 12 JUMPERS + PINAGEM DE TODOS OS MODULOS',
-      15.0,
+      `GUIA DE MONTAGEM 1:1 (LADO DOS COMPONENTES) - ${jumpers.length} JUMPERS + PINAGEM DE TODOS OS MODULOS`,
+      hdrX,
       11.0,
       2.85,
       { bold: true }
     ),
     pdfTextCmd(
-      'MESMA ESCALA 1:1 DA PAGINA 1 · VERMELHO/LARANJA = 12 PONTES DE FIO (LADO SUPERIOR) · CINZA = TRILHAS B.Cu',
-      15.0,
+      `MESMA ESCALA 1:1 DA PAGINA 1 (${mainSpec.widthMm.toFixed(0)}x${mainSpec.heightMm.toFixed(0)}mm) · LARANJA = ${jumpers.length} PONTES DE FIO · CINZA = TRILHAS B.Cu`,
+      hdrX,
       15.5,
-      2.1,
+      2.05,
       { rgb: [0.3, 0.3, 0.3] }
     )
   );
 
   // --- MAINBOARD 1:1 ASSEMBLY MAP ---
-  ops.push('0.15 0.15 0.15 RG', `${pm(0.4)} w`, pdfRectCmd(mainX, mainY, CUSTOM_PCB_SPEC.widthMm, CUSTOM_PCB_SPEC.heightMm, 'S'));
+  ops.push('0.15 0.15 0.15 RG', `${pm(0.4)} w`, pdfRectCmd(mainX, mainY, mainSpec.widthMm, mainSpec.heightMm, 'S'));
 
   // Light gray B.Cu traces for visual reference
   ops.push('0.78 0.78 0.78 RG', '1 J', '1 j');
-  for (const tr of CUSTOM_PCB_TRACES) {
+  for (const tr of mainTraces) {
     if (tr.points.length < 2) continue;
     ops.push(`${pm(tr.widthMm)} w`);
     ops.push(tr.points.map((pt, i) => `${px(mainX + pt.xMm)} ${py(mainY + pt.yMm)} ${i === 0 ? 'm' : 'l'}`).join(' ') + ' S');
@@ -368,88 +421,174 @@ function buildPage2AssemblyGuideStream(): string {
 
   // Component Outlines on Mainboard
   // U5 TFT 2.8" dashed outline
-  ops.push('0.75 0.15 0.15 RG', `${pm(0.35)} w`, '[3 2] 0 d', pdfRectCmd(mainX + 47.0, mainY + 50.0, 86.0, 50.0, 'S'), '[] 0 d');
-  ops.push(pdfTextCmd('U5 TFT 2.8" CENTRO (90x75mm · J2 DIR · 1:VCC BASE)', mainX + 90.0, mainY + 53.0, 1.8, { bold: true, align: 'center', rgb: [0.7, 0.1, 0.1] }));
+  ops.push('0.75 0.15 0.15 RG', `${pm(0.35)} w`, '[3 2] 0 d', pdfRectCmd(ox + 47.0, mainY + 50.0, 86.0, 50.0, 'S'), '[] 0 d');
+  ops.push(
+    pdfTextCmd(
+      isRev83 ? 'U5 TFT 2.8" CENTRO (100x75mm · J2 DIR · 1:VCC BASE)' : 'U5 TFT 2.8" CENTRO (90x75mm · J2 DIR · 1:VCC BASE)',
+      ox + 90.0,
+      mainY + 53.0,
+      1.8,
+      { bold: true, align: 'center', rgb: [0.7, 0.1, 0.1] }
+    )
+  );
 
   // U1 Teensy 4.1 outline
-  ops.push('0.05 0.45 0.3 RG', `${pm(0.4)} w`, pdfRectCmd(mainX + 59.2, mainY + 29.76, 61.5, 18.24, 'S'));
+  ops.push('0.05 0.45 0.3 RG', `${pm(0.4)} w`, pdfRectCmd(ox + 59.2, mainY + 29.76, 61.5, 18.24, 'S'));
   ops.push(
-    pdfTextCmd('U1 · TEENSY 4.1 (USB ESQ · SD DIR)', mainX + 90.0, mainY + 39.2, 2.0, { bold: true, align: 'center', rgb: [0.05, 0.35, 0.22] })
+    pdfTextCmd(
+      isRev83 ? 'U1 · TEENSY 4.1 (16x ENC A/B + EXP A14 + SUS D33)' : 'U1 · TEENSY 4.1 (USB ESQ · SD DIR)',
+      ox + 90.0,
+      mainY + 39.2,
+      isRev83 ? 1.65 : 2.0,
+      { bold: true, align: 'center', rgb: [0.05, 0.35, 0.22] }
+    )
   );
 
   // U1 Teensy 48 pin labels
   const tTop = ['VIN', 'G', '3V', '23', '22', '21', '20', '19', '18', '17', '16', '15', '14', '13', 'G', '41', '40', '39', '38', '37', '36', '35', '34', '33'];
   const tBot = ['G', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '3V', '24', '25', '26', '27', '28', '29', '30', '31', '32'];
   tTop.forEach((lbl, idx) => {
-    ops.push(pdfTextCmd(lbl, mainX + 60.78 + idx * 2.54, mainY + 34.1, lbl.length >= 3 ? 1.05 : 1.25, { bold: true, align: 'center' }));
+    ops.push(pdfTextCmd(lbl, ox + 60.78 + idx * 2.54, mainY + 34.1, lbl.length >= 3 ? 1.05 : 1.25, { bold: true, align: 'center' }));
   });
   tBot.forEach((lbl, idx) => {
-    ops.push(pdfTextCmd(lbl, mainX + 60.78 + idx * 2.54, mainY + 44.8, 1.25, { bold: true, align: 'center' }));
+    ops.push(pdfTextCmd(lbl, ox + 60.78 + idx * 2.54, mainY + 44.8, 1.25, { bold: true, align: 'center' }));
   });
 
   // U3 GY-PCM5102A outline + right 1x6 + bottom 1x9 pinout
-  ops.push('0.4 0.15 0.65 RG', `${pm(0.4)} w`, pdfRectCmd(mainX + 98.5, mainY + 3.5, 31.5, 21.8, 'S'));
-  ops.push(pdfRectCmd(mainX + 102.5, mainY + 0.3, 3.8, 3.2, 'S'));
+  ops.push('0.4 0.15 0.65 RG', `${pm(0.4)} w`, pdfRectCmd(ox + 98.5, mainY + 3.5, 31.5, 21.8, 'S'));
+  ops.push(pdfRectCmd(ox + 102.5, mainY + 0.3, 3.8, 3.2, 'S'));
   ops.push(
-    pdfTextCmd('U3 GY-PCM5102A', mainX + 114.6, mainY + 13.8, 1.65, { bold: true, align: 'center', rgb: [0.35, 0.1, 0.55] }),
-    pdfTextCmd('^ AUDIO P2 · 3=5 · 1,2,4=G', mainX + 114.6, mainY + 16.4, 1.25, { align: 'center', rgb: [0.35, 0.1, 0.55] })
+    pdfTextCmd('U3 GY-PCM5102A', ox + 114.6, mainY + 13.8, 1.65, { bold: true, align: 'center', rgb: [0.35, 0.1, 0.55] }),
+    pdfTextCmd('^ AUDIO P2 · 3=5 · 1,2,4=G', ox + 114.6, mainY + 16.4, 1.25, { align: 'center', rgb: [0.35, 0.1, 0.55] })
   );
   ['VIN', 'GND', 'LCK', 'DIN', 'BCK', 'SCK'].forEach((lbl, idx) => {
-    ops.push(pdfTextCmd(lbl, mainX + 130.7, mainY + 8.3 + idx * 2.54 + 0.45, 1.25, { bold: true }));
+    ops.push(pdfTextCmd(lbl, ox + 130.7, mainY + 8.3 + idx * 2.54 + 0.45, 1.25, { bold: true }));
   });
   ['L', 'G', 'R', 'G', '5', '4', '3', '2', '1'].forEach((lbl, idx) => {
-    ops.push(pdfTextCmd(lbl, mainX + 102.6 + idx * 2.54, mainY + 21.9, 1.2, { bold: true, align: 'center' }));
+    ops.push(pdfTextCmd(lbl, ox + 102.6 + idx * 2.54, mainY + 21.9, 1.2, { bold: true, align: 'center' }));
   });
 
   // U2 MCP23017-E/SP outline + 28 pin numbers
-  ops.push('0.05 0.45 0.45 RG', `${pm(0.4)} w`, pdfRectCmd(mainX + 72.0, mainY + 74.9, 36.0, 10.6, 'S'));
-  ops.push(pdfTextCmd('U2 · MCP23017-E/SP (0x20)', mainX + 90.0, mainY + 80.7, 1.5, { bold: true, align: 'center', rgb: [0.05, 0.38, 0.38] }));
+  ops.push('0.05 0.45 0.45 RG', `${pm(0.4)} w`, pdfRectCmd(ox + 72.0, mainY + 74.9, 36.0, 10.6, 'S'));
+  ops.push(
+    pdfTextCmd(
+      isRev83 ? 'U2 · MCP23017 (GPB:BTN · GPA:ENC SW)' : 'U2 · MCP23017-E/SP (0x20)',
+      ox + 90.0,
+      mainY + 80.7,
+      isRev83 ? 1.3 : 1.5,
+      { bold: true, align: 'center', rgb: [0.05, 0.38, 0.38] }
+    )
+  );
   for (let i = 0; i < 14; i++) {
-    ops.push(pdfTextCmd(String(28 - i), mainX + 73.48 + i * 2.54, mainY + 78.7, 1.15, { align: 'center' }));
-    ops.push(pdfTextCmd(String(i + 1), mainX + 73.48 + i * 2.54, mainY + 82.8, 1.15, { align: 'center' }));
+    ops.push(pdfTextCmd(String(28 - i), ox + 73.48 + i * 2.54, mainY + 78.7, 1.15, { align: 'center' }));
+    ops.push(pdfTextCmd(String(i + 1), ox + 73.48 + i * 2.54, mainY + 82.8, 1.15, { align: 'center' }));
   }
 
-  // U4 6N138 outline + 8 pin numbers
-  ops.push('0.2 0.2 0.2 RG', `${pm(0.35)} w`, pdfRectCmd(mainX + 26.9, mainY + 24.6, 10.4, 10.4, 'S'));
-  ops.push(pdfTextCmd('U4 6N138', mainX + 32.1, mainY + 30.4, 1.35, { bold: true, align: 'center' }));
+  // U4 6N138 & J_MIDI (Rev 8.3 shifted +7mm right for K1..K4 wing clearance)
+  const u4X = isRev83 ? 34.4 : 26.9;
+  const u4Y = isRev83 ? 17.6 : 24.6;
+  const u4PinX0 = isRev83 ? 35.8 : 28.3;
+  ops.push('0.2 0.2 0.2 RG', `${pm(0.35)} w`, pdfRectCmd(ox + u4X, mainY + u4Y, 10.4, 10.4, 'S'));
+  ops.push(pdfTextCmd('U4 6N138', ox + u4X + 5.2, mainY + u4Y + 5.8, 1.35, { bold: true, align: 'center' }));
   [4, 3, 2, 1].forEach((n, i) => {
-    ops.push(pdfTextCmd(String(n), mainX + 28.3 + i * 2.54, mainY + 28.25, 1.15, { align: 'center' }));
+    ops.push(pdfTextCmd(String(n), ox + u4PinX0 + i * 2.54, mainY + u4Y + 3.65, 1.15, { align: 'center' }));
   });
   [5, 6, 7, 8].forEach((n, i) => {
-    ops.push(pdfTextCmd(String(n), mainX + 28.3 + i * 2.54, mainY + 32.35, 1.15, { align: 'center' }));
+    ops.push(pdfTextCmd(String(n), ox + u4PinX0 + i * 2.54, mainY + u4Y + 7.75, 1.15, { align: 'center' }));
   });
 
-  // J_MIDI outline + S/R/T
-  ops.push('0.2 0.2 0.2 RG', `${pm(0.35)} w`, pdfRectCmd(mainX + 27.0, mainY + 3.5, 10.0, 10.0, 'S'));
-  ops.push(pdfRectCmd(mainX + 30.0, mainY + 0.3, 4.0, 3.2, 'S'));
-  ops.push(
-    pdfTextCmd('^ MIDI P2', mainX + 32.0, mainY + 6.4, 1.35, { bold: true, align: 'center' }),
-    pdfTextCmd('S', mainX + 29.0, mainY + 9.9, 1.25, { bold: true, align: 'center' }),
-    pdfTextCmd('R', mainX + 32.0, mainY + 9.9, 1.25, { bold: true, align: 'center' }),
-    pdfTextCmd('T', mainX + 35.0, mainY + 9.9, 1.25, { bold: true, align: 'center' })
-  );
+  const jMidiX = isRev83 ? 34.0 : 27.0;
+  ops.push('0.2 0.2 0.2 RG', `${pm(0.35)} w`, pdfRectCmd(ox + jMidiX, mainY + 3.5, 10.0, 10.0, 'S'));
+  if (isRev83) {
+    ops.push(pdfRectCmd(ox + jMidiX + 2.3, mainY + 3.5, 5.4, 1.2, 'S'));
+    ops.push(
+      pdfTextCmd('^ MIDI XH', ox + jMidiX + 5.0, mainY + 6.4, 1.25, { bold: true, align: 'center' }),
+      pdfTextCmd('JST-XH 2.54', ox + jMidiX + 5.0, mainY + 8.0, 0.95, { align: 'center' }),
+      pdfTextCmd('S', ox + 36.46, mainY + 9.95, 1.15, { bold: true, align: 'center' }),
+      pdfTextCmd('R', ox + 39.0, mainY + 9.95, 1.15, { bold: true, align: 'center' }),
+      pdfTextCmd('T', ox + 41.54, mainY + 9.95, 1.15, { bold: true, align: 'center' })
+    );
+  } else {
+    ops.push(pdfRectCmd(ox + jMidiX + 3.0, mainY + 0.3, 4.0, 3.2, 'S'));
+    ops.push(
+      pdfTextCmd('^ MIDI P2', ox + jMidiX + 5.0, mainY + 6.4, 1.35, { bold: true, align: 'center' }),
+      pdfTextCmd('S', ox + jMidiX + 2.0, mainY + 9.9, 1.25, { bold: true, align: 'center' }),
+      pdfTextCmd('R', ox + jMidiX + 5.0, mainY + 9.9, 1.25, { bold: true, align: 'center' }),
+      pdfTextCmd('T', ox + jMidiX + 8.0, mainY + 9.9, 1.25, { bold: true, align: 'center' })
+    );
+  }
+
+  // Rev 8.3 ONLY: Rear USB-C, Rear EXP/SUS JST-XH 3P (2.54mm) & 8× EC11 Rotary Encoders!
+  if (isRev83) {
+    // J_USBC
+    ops.push('0.8 0.35 0.0 RG', `${pm(0.4)} w`, pdfRectCmd(ox + 57.5, mainY + 3.5, 14.0, 10.5, 'S'));
+    ops.push(pdfRectCmd(ox + 60.0, mainY + 0.3, 9.0, 3.2, 'S'));
+    ops.push(
+      pdfTextCmd('^ USB-C EXT', ox + 64.5, mainY + 6.4, 1.35, { bold: true, align: 'center', rgb: [0.75, 0.3, 0.0] }),
+      pdfTextCmd('5V G D- D+', ox + 64.5, mainY + 9.8, 1.15, { bold: true, align: 'center' }),
+      pdfTextCmd('D- D+ -> TEENSY', ox + 67.1, mainY + 20.5, 1.05, { bold: true, align: 'center', rgb: [0.75, 0.3, 0.0] })
+    );
+
+    // J_EXP JST-XH 3P (pitch 2.54mm)
+    ops.push('0.8 0.35 0.0 RG', `${pm(0.35)} w`, pdfRectCmd(ox + 138.0, mainY + 3.5, 10.0, 10.0, 'S'));
+    ops.push(pdfRectCmd(ox + 140.3, mainY + 3.5, 5.4, 1.2, 'S'));
+    ops.push(
+      pdfTextCmd('^ EXP XH', ox + 143.0, mainY + 6.4, 1.22, { bold: true, align: 'center', rgb: [0.75, 0.3, 0.0] }),
+      pdfTextCmd('A14 2.54', ox + 143.0, mainY + 8.0, 0.92, { align: 'center' }),
+      pdfTextCmd('T', ox + 140.46, mainY + 9.95, 1.15, { bold: true, align: 'center' }),
+      pdfTextCmd('R', ox + 143.0, mainY + 9.95, 1.15, { bold: true, align: 'center' }),
+      pdfTextCmd('S', ox + 145.54, mainY + 9.95, 1.15, { bold: true, align: 'center' })
+    );
+
+    // J_SUS JST-XH 3P (pitch 2.54mm)
+    ops.push('0.8 0.35 0.0 RG', `${pm(0.35)} w`, pdfRectCmd(ox + 154.0, mainY + 3.5, 10.0, 10.0, 'S'));
+    ops.push(pdfRectCmd(ox + 156.3, mainY + 3.5, 5.4, 1.2, 'S'));
+    ops.push(
+      pdfTextCmd('^ SUS XH', ox + 159.0, mainY + 6.4, 1.22, { bold: true, align: 'center', rgb: [0.75, 0.3, 0.0] }),
+      pdfTextCmd('D33 2.54', ox + 159.0, mainY + 8.0, 0.92, { align: 'center' }),
+      pdfTextCmd('T', ox + 156.46, mainY + 9.95, 1.15, { bold: true, align: 'center' }),
+      pdfTextCmd('R', ox + 159.0, mainY + 9.95, 1.15, { bold: true, align: 'center' }),
+      pdfTextCmd('S', ox + 161.54, mainY + 9.95, 1.15, { bold: true, align: 'center' })
+    );
+
+    // 8× EC11 Rotary Encoders (enc.cx already includes REV83_SHIFT_X_MM -> 33.5 / 166.5)
+    for (const enc of REV83_ENCODER_SPECS) {
+      const cx = mainX + enc.cx;
+      const cy = mainY + enc.cy;
+      ops.push('0.05 0.5 0.48 RG', `${pm(0.35)} w`, pdfRectCmd(cx - 6.0, cy - 6.0, 12.0, 12.0, 'S'));
+      ops.push(`${pdfCirclePath(cx, cy, 3.0)}\nS`);
+      ops.push(
+        pdfTextCmd(enc.knobCode, cx, cy - 0.6, 1.8, { bold: true, align: 'center', rgb: [0.03, 0.42, 0.4] }),
+        pdfTextCmd(`T${enc.teensyPinA}/${enc.teensyPinB}`, cx, cy + 1.8, 1.05, { bold: true, align: 'center' }),
+        pdfTextCmd(enc.mcpPinSw.split(' ')[0], cx, cy + 4.3, 1.0, { align: 'center', rgb: [0.25, 0.25, 0.25] })
+      );
+    }
+
+    // Component-side visual reference of the bold KOSKY cartouche + JP-8 Synth - Rev 8.3
+    ops.push(...renderCopperLogoPdfOps(mainX, mainY, { mirroredX: false, rgb: [0.12, 0.12, 0.12] }));
+  }
 
   // J2 1x14 & J4 1x4 TFT labels
   const j2Labels = ['1 VCC', '2 GND', '3 CS', '4 RST', '5 DC', '6 MOSI', '7 SCK', '8 LED(R7)', '9 MISO', '10 T_CLK', '11 T_CS', '12 T_DIN', '13 T_DO', '14 T_IRQ'];
   j2Labels.forEach((lbl, idx) => {
-    const lx = idx === 7 ? 143.8 : idx === 1 ? 133.2 : 133.6;
-    const fSize = idx === 1 ? 1.18 : 1.35;
-    ops.push(pdfTextCmd(lbl, mainX + lx, mainY + 91.5 - idx * 2.54 + 0.42, fSize, { bold: idx <= 8 }));
+    const lx = isRev83 ? 132.8 : idx === 7 ? 143.8 : idx === 1 ? 133.2 : 133.6;
+    const fSize = isRev83 ? 1.05 : idx === 1 ? 1.18 : 1.35;
+    ops.push(pdfTextCmd(lbl, ox + lx, mainY + 91.5 - idx * 2.54 + 0.42, fSize, { bold: idx <= 8 }));
   });
   ['SD1 CLK', 'SD2 MISO', 'SD3 MOSI', 'SD4 CS'].forEach((lbl, idx) => {
-    ops.push(pdfTextCmd(lbl, mainX + 46.2, mainY + 71.18 + idx * 2.54 + 0.42, 1.25, { align: 'right' }));
+    ops.push(pdfTextCmd(lbl, ox + 46.2, mainY + 71.18 + idx * 2.54 + 0.42, 1.15, { align: 'right' }));
   });
 
   // J_BTN_L & J_BTN_R socket outlines & labels + dashed Daughterboard footprint
-  ops.push('0.05 0.5 0.3 RG', `${pm(0.35)} w`, '[3 2] 0 d', pdfRectCmd(mainX + 52.0, mainY + 105.0, 76.0, 38.0, 'S'), '[] 0 d');
-  ops.push(pdfTextCmd('ENCAIXE PLACA FILHA BOTOES (+8.5mm · J_BTN_L / J_BTN_R)', mainX + 90.0, mainY + 103.6, 1.5, { bold: true, align: 'center', rgb: [0.05, 0.45, 0.25] }));
-  ops.push(pdfTextCmd('J_BTN_L', mainX + 58.0, mainY + 116.4, 1.25, { bold: true, align: 'center' }));
-  ops.push(pdfTextCmd('J_BTN_R', mainX + 122.0, mainY + 116.4, 1.25, { bold: true, align: 'center' }));
+  ops.push('0.05 0.5 0.3 RG', `${pm(0.35)} w`, '[3 2] 0 d', pdfRectCmd(ox + 52.0, mainY + 105.0, 76.0, 38.0, 'S'), '[] 0 d');
+  ops.push(pdfTextCmd('ENCAIXE PLACA FILHA BOTOES (+8.5mm · J_BTN_L / J_BTN_R)', ox + 90.0, mainY + 103.6, 1.5, { bold: true, align: 'center', rgb: [0.05, 0.45, 0.25] }));
+  ops.push(pdfTextCmd('J_BTN_L', ox + 58.0, mainY + 116.4, 1.25, { bold: true, align: 'center' }));
+  ops.push(pdfTextCmd('J_BTN_R', ox + 122.0, mainY + 116.4, 1.25, { bold: true, align: 'center' }));
   ['1:B0', '2:B1', '3:B2', '4:B3', '5:G'].forEach((lbl, idx) => {
-    ops.push(pdfTextCmd(lbl, mainX + 56.1, mainY + 118.92 + idx * 2.54 + 0.4, 1.2, { bold: true, align: 'right' }));
+    ops.push(pdfTextCmd(lbl, ox + 56.1, mainY + 118.92 + idx * 2.54 + 0.4, 1.2, { bold: true, align: 'right' }));
   });
   ['1:B7', '2:B6', '3:B5', '4:B4', '5:G'].forEach((lbl, idx) => {
-    ops.push(pdfTextCmd(lbl, mainX + 123.9, mainY + 118.92 + idx * 2.54 + 0.4, 1.2, { bold: true, align: 'left' }));
+    ops.push(pdfTextCmd(lbl, ox + 123.9, mainY + 118.92 + idx * 2.54 + 0.4, 1.2, { bold: true, align: 'left' }));
   });
 
   // Pads on Mainboard (subtle outline circles)
@@ -458,9 +597,9 @@ function buildPage2AssemblyGuideStream(): string {
     ops.push(`${pdfCirclePath(mainX + p.xMm, mainY + p.yMm, p.padDiameterMm / 2)}\nS`);
   }
 
-  // HIGHLIGHT ALL 12 TOP-SIDE WIRE JUMPERS IN VIVID ORANGE-RED!
+  // HIGHLIGHT ALL TOP-SIDE WIRE JUMPERS IN VIVID ORANGE-RED!
   ops.push('0.85 0.24 0.0 RG', `${pm(0.95)} w`, '1 J');
-  for (const jmp of CUSTOM_PCB_JUMPERS) {
+  for (const jmp of jumpers) {
     const x1 = mainX + jmp.x1Mm;
     const y1 = mainY + jmp.y1Mm;
     const x2 = mainX + jmp.x2Mm;
@@ -476,11 +615,11 @@ function buildPage2AssemblyGuideStream(): string {
 
     if (isVertical) {
       labelY = (y1 + y2) / 2 + 0.5;
-      if (jmp.id === 'JMP1') {
-        labelX = x1 - 1.8;
+      if (jmp.id === 'JMP1' || jmp.id === 'JMP14' || jmp.id === 'JMP17') {
+        labelX = x1 - 1.6;
         align = 'right';
       } else {
-        labelX = x1 + 1.8;
+        labelX = x1 + 1.6;
         align = 'left';
       }
     } else if (jmp.id === 'JMP3') {
@@ -488,7 +627,7 @@ function buildPage2AssemblyGuideStream(): string {
     }
 
     ops.push(
-      pdfTextCmd(shortId, labelX, labelY, 1.5, {
+      pdfTextCmd(shortId, labelX, labelY, isRev83 ? 1.3 : 1.5, {
         bold: true,
         align,
         rgb: [0.8, 0.15, 0.0],
@@ -523,25 +662,28 @@ function buildPage2AssemblyGuideStream(): string {
     ops.push(`${pdfCirclePath(subX + p.xMm, subY + p.yMm, p.padDiameterMm / 2)}\nS`);
   }
 
-  // --- 12-JUMPER CHECKLIST TABLE AT BOTTOM OF PAGE 2 ---
-  const tblY = 232.0;
+  // --- JUMPER CHECKLIST TABLE AT BOTTOM OF PAGE 2 ---
+  const tblY = isRev83 ? 229.0 : 232.0;
   ops.push(
-    pdfTextCmd('CHECKLIST DOS 12 JUMPERS DE FIO RIGIDO (LADO DOS COMPONENTES DA PLACA MAE)', 15.0, tblY, 2.3, {
+    pdfTextCmd(`CHECKLIST DOS ${jumpers.length} JUMPERS DE FIO RIGIDO (LADO DOS COMPONENTES DA PLACA MAE)`, 15.0, tblY, 2.25, {
       bold: true,
       rgb: [0.8, 0.18, 0.0],
     })
   );
-  CUSTOM_PCB_JUMPERS.forEach((jmp, idx) => {
-    const col = idx < 6 ? 0 : 1;
-    const row = idx % 6;
-    const x = 15.0 + col * 92.0;
-    const y = tblY + 5.2 + row * 6.5;
+  const perCol = Math.ceil(jumpers.length / 2);
+  const rowStep = isRev83 ? 4.4 : 6.5;
+  const rowFontSize = isRev83 ? 1.55 : 1.75;
+  jumpers.forEach((jmp, idx) => {
+    const col = idx < perCol ? 0 : 1;
+    const row = idx % perCol;
+    const x = 15.0 + col * 92.5;
+    const y = tblY + 4.8 + row * rowStep;
     ops.push(
       pdfTextCmd(
         `[ ] ${jmp.id.padEnd(5, ' ')} ${jmp.lengthMm.toFixed(2).padStart(5, ' ')}mm  ${jmp.netId.padEnd(11, ' ')} (${jmp.x1Mm},${jmp.y1Mm} -> ${jmp.x2Mm},${jmp.y2Mm})`,
         x,
         y,
-        1.75,
+        rowFontSize,
         { bold: false, rgb: [0.1, 0.1, 0.1] }
       )
     );
@@ -550,7 +692,7 @@ function buildPage2AssemblyGuideStream(): string {
   // Footer
   ops.push(
     pdfTextCmd(
-      'PAGINA 2/2: GUIA DE MONTAGEM 1:1 · JP-8 TEENSY 4.1 REV 8.2 · IMPRIMIR EM A4 100% PARA CONFERENCIA DE BANCADA',
+      `PAGINA 2/2: GUIA DE MONTAGEM 1:1 · JP-8 TEENSY 4.1 ${revLabel} · IMPRIMIR EM A4 100% PARA CONFERENCIA DE BANCADA`,
       105.0,
       284.0,
       2.1,
@@ -564,12 +706,12 @@ function buildPage2AssemblyGuideStream(): string {
 /**
  * Assemble a complete, byte-accurate ISO 32000-1 (PDF 1.4) binary document with 2 exact A4 pages:
  * - Page 1: 1:1 B&W Toner-Transfer Photolith (Mainboard + Button Daughterboard + X/Y Calibration Rulers)
- * - Page 2: 1:1 Workbench Assembly, Complete Pinout & 12-Jumper Map
+ * - Page 2: 1:1 Workbench Assembly, Complete Pinout & Jumper Map
  */
-export function generatePcbPrintReadyA4Pdf(): Uint8Array {
+export function generatePcbPrintReadyA4Pdf(revision: PcbRevisionId = 'REV_8_2'): Uint8Array {
   const encoder = new TextEncoder();
-  const page1Stream = buildPage1TonerPhotolithStream();
-  const page2Stream = buildPage2AssemblyGuideStream();
+  const page1Stream = buildPage1TonerPhotolithStream(revision);
+  const page2Stream = buildPage2AssemblyGuideStream(revision);
   const p1Len = encoder.encode(page1Stream).length;
   const p2Len = encoder.encode(page2Stream).length;
 
@@ -582,7 +724,7 @@ export function generatePcbPrintReadyA4Pdf(): Uint8Array {
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
     // 3: Page 1 (Toner Photolith 1:1)
     `<< /Type /Page /Parent 2 0 R /MediaBox ${mediaBox} /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 7 0 R >>`,
-    // 4: Page 2 (Assembly & 12-Jumper Guide 1:1)
+    // 4: Page 2 (Assembly & Jumper Guide 1:1)
     `<< /Type /Page /Parent 2 0 R /MediaBox ${mediaBox} /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 8 0 R >>`,
     // 5: Bold Monospace Font
     '<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>',

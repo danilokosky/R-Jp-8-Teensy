@@ -109,3 +109,61 @@ test('PDF content streams are pure 7-bit ASCII (safe WinAnsi octal escapes, zero
     }
   }
 });
+
+test('generatePcbPrintReadyA4Pdf("REV_8_3") produces a valid 2-page A4 PDF with Rev 8.3 encoders, rear USB-C/pedals, and 22 jumpers', () => {
+  const bytes = generatePcbPrintReadyA4Pdf('REV_8_3');
+  assert.ok(bytes instanceof Uint8Array);
+  assert.ok(bytes.length > 30_000, `Rev 8.3 PDF should contain rich vector geometry, got ${bytes.length} bytes`);
+
+  const text = decoder.decode(bytes);
+  assert.ok(text.startsWith('%PDF-1.4\n'));
+  assert.ok(text.trimEnd().endsWith('%%EOF'));
+
+  // Byte-accurate xref table verification
+  const startXrefMatch = text.match(/startxref\n(\d+)\n%%EOF/);
+  assert.ok(startXrefMatch);
+  const xrefByteOffset = Number(startXrefMatch[1]);
+  assert.equal(decoder.decode(bytes.slice(xrefByteOffset, xrefByteOffset + 5)), 'xref\n');
+
+  const xrefSection = text.slice(xrefByteOffset);
+  const entries = [...xrefSection.matchAll(/^(\d{10}) 00000 n $/gm)];
+  assert.equal(entries.length, 8);
+  entries.forEach((match, idx) => {
+    const objNum = idx + 1;
+    const byteOffset = Number(match[1]);
+    const expectedPrefix = `${objNum} 0 obj\n`;
+    assert.equal(decoder.decode(bytes.slice(byteOffset, byteOffset + expectedPrefix.length)), expectedPrefix);
+  });
+
+  // 2 pages A4 and pure 7-bit ASCII content streams
+  assert.ok(text.includes('/Count 2'));
+  assert.ok(text.includes('/MediaBox [0 0 595.276 841.89]'));
+  const streamMatches = [...text.matchAll(/stream\n([\s\S]*?)\nendstream/g)];
+  assert.equal(streamMatches.length, 2);
+  for (const m of streamMatches) {
+    for (let i = 0; i < m[1].length; i++) {
+      assert.ok(m[1].charCodeAt(i) <= 0x7e);
+    }
+  }
+
+  // Rev 8.3 specific content (200 x 150 mm FR-4 board centered on ISO A4!)
+  const rev83MainW = Number((200 * MM_TO_PT).toFixed(3)).toString(); // 566.929
+  const rev83MainH = Number((150 * MM_TO_PT).toFixed(3)).toString(); // 425.197
+  assert.ok(text.includes(`${rev83MainW} ${rev83MainH} re S`), 'Rev 8.3 PDF must stroke exact 200x150mm Mainboard outline');
+  assert.ok(text.includes('REV 8.3'), 'PDF must identify Rev 8.3');
+  assert.ok(text.includes('USB-C'), 'Page 2 must label rear USB-C port');
+  assert.ok(text.includes('EXP'), 'Page 2 must label rear Expression pedal port');
+  assert.ok(text.includes('SUS'), 'Page 2 must label rear Sustain pedal port');
+  for (let i = 1; i <= 22; i++) {
+    assert.ok(text.includes(`JMP${i}`), `Rev 8.3 Page 2 checklist must include JMP${i}`);
+  }
+  for (let k = 1; k <= 8; k++) {
+    assert.ok(text.includes(`K${k}`), `Rev 8.3 Page 2 map must include encoder K${k}`);
+  }
+  const cartouchePt = Number((1.05 * MM_TO_PT).toFixed(3)).toString(); // 2.976 pt
+  const koskyPt = Number((1.1 * MM_TO_PT).toFixed(3)).toString(); // 3.118 pt
+  assert.ok(streamMatches[0][1].includes(`${cartouchePt} w`), 'Page 1 photolith must draw heavy 1.05mm KOSKY cartouche');
+  assert.ok(streamMatches[0][1].includes(`${koskyPt} w`), 'Page 1 photolith must draw heavy 1.10mm KOSKY letters');
+  assert.ok(streamMatches[1][1].includes(`${cartouchePt} w`), 'Page 2 assembly must draw KOSKY cartouche reference');
+});
+
