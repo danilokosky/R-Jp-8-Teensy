@@ -209,6 +209,110 @@ int main() {
   }
   assert(engine.activeVoiceCount() == 0);
 
+  // 4e. Testar Roubo de Voz em Salto de Oitava (Portamento = 0 ms -> ZERO pitch bend e ZERO clique; Portamento > 0 -> glide musical)
+  {
+    JP8Parameters pNoGlide = makeFactoryPresetBank(0);
+    pNoGlide.portamentoSec = 0.0f;
+    pNoGlide.env2AttackSec = 0.004f;
+    pNoGlide.env2Sustain = 0.85f;
+    pNoGlide.env2ReleaseSec = 0.25f;
+    engine.setParameters(pNoGlide);
+    const uint8_t baseChord[8] = {48, 52, 55, 59, 60, 64, 67, 72};
+    for (int n = 0; n < 8; ++n) {
+      engine.noteOn(baseChord[n], 1.0f);
+    }
+    for (int i = 0; i < 2205; ++i) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+    }
+    int stolenIdx = -1;
+    for (int v = 0; v < JP8_MAX_VOICES; ++v) {
+      if (std::fabs(engine.getVoiceCurrentPitch(v) - 48.0f) < 0.001f) {
+        stolenIdx = v;
+        break;
+      }
+    }
+    assert(stolenIdx >= 0);
+    assert(engine.getVoiceVcaLevel(stolenIdx) > 0.30f);
+
+    // Rouba a voz mais antiga (nota 48) saltando +3 oitavas para nota 84 com Portamento = 0 ms
+    engine.noteOn(84, 1.0f);
+    int latchedAtSample = -1;
+    bool sawIntermediatePitch = false;
+    float maxOctaveStealJump = 0.0f;
+    float prevOctL = 0.0f;
+    for (int i = 0; i < 600; ++i) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+      const float vp = engine.getVoiceCurrentPitch(stolenIdx);
+      if (vp > 48.01f && vp < 83.99f) {
+        sawIntermediatePitch = true;
+      }
+      if (latchedAtSample < 0 && std::fabs(vp - 84.0f) < 0.001f) {
+        latchedAtSample = i;
+      }
+      if (i > 0) {
+        maxOctaveStealJump = std::max(maxOctaveStealJump, std::fabs(l - prevOctL));
+      }
+      prevOctL = l;
+    }
+    assert(!sawIntermediatePitch);                      // ZERO escorregada / pitch bend no roubo de voz!
+    assert(latchedAtSample > 10 && latchedAtSample < 160); // Trava no silêncio em ~2 ms (< 3.7 ms)
+    assert(engine.getVoiceVcaLevel(stolenIdx) > 0.30f); // Nova nota sobe normalmente com ataque limpo
+    assert(maxOctaveStealJump < 0.35f);                 // Continuidade suave sem estalo durante fade-out e troca
+
+    // Testar noteOff ultrarrápido chegando durante o fade-out (~0.5 ms) para garantir zero nota presa
+    engine.noteOn(96, 1.0f);
+    for (int i = 0; i < 22; ++i) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+    }
+    engine.noteOff(96);
+    engine.allNotesOff();
+    for (int i = 0; i < 44100 * 2; ++i) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+    }
+    assert(engine.activeVoiceCount() == 0);
+
+    // Confirmar que quando Portamento > 0 ms está ligado explicitamente, o glide musical continua funcionando
+    JP8Parameters pWithGlide = pNoGlide;
+    pWithGlide.portamentoSec = 0.18f;
+    engine.setParameters(pWithGlide);
+    for (int n = 0; n < 8; ++n) {
+      engine.noteOn(baseChord[n], 1.0f);
+    }
+    for (int i = 0; i < 2205; ++i) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+    }
+    int glideStolenIdx = -1;
+    for (int v = 0; v < JP8_MAX_VOICES; ++v) {
+      if (std::fabs(engine.getVoiceCurrentPitch(v) - 48.0f) < 0.001f) {
+        glideStolenIdx = v;
+        break;
+      }
+    }
+    assert(glideStolenIdx >= 0);
+    engine.noteOn(84, 1.0f);
+    bool sawMusicalGlide = false;
+    for (int i = 0; i < 4410; ++i) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+      const float vp = engine.getVoiceCurrentPitch(glideStolenIdx);
+      if (vp > 50.0f && vp < 82.0f) {
+        sawMusicalGlide = true;
+      }
+    }
+    assert(sawMusicalGlide);
+    engine.allNotesOff();
+    for (int i = 0; i < 44100 * 2; ++i) {
+      float l = 0.0f, r = 0.0f;
+      engine.processSampleStereo(l, r);
+    }
+    assert(engine.activeVoiceCount() == 0);
+  }
+
   // 5. Testar Superfície de Controle Profissional Desktop (MCP23017 + 2 Encoders + 8 Faders CD74HC4067)
   jp8::JP8ControlSurface surface;
   assert(jp8::decodeQuadratureStep(0, 2) == 1);

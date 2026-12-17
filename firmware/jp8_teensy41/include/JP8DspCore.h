@@ -189,7 +189,7 @@ struct VoiceCalibration {
 };
 
 struct EnvelopeState {
-  enum Stage : uint8_t { IDLE = 0, RETRIG_DIP, ATTACK, DECAY, SUSTAIN, RELEASE };
+  enum Stage : uint8_t { IDLE = 0, RETRIG_DIP, STEAL_FADE, ATTACK, DECAY, SUSTAIN, RELEASE };
   Stage stage = IDLE;
   float level = 0.0f;
   float attCoef = 0.002f;
@@ -202,6 +202,10 @@ struct EnvelopeState {
     } else {
       stage = ATTACK;
     }
+  }
+
+  void startStealFade() {
+    stage = STEAL_FADE;
   }
 
   void releaseNote() {
@@ -231,6 +235,12 @@ struct EnvelopeState {
         level += 0.065f * (0.12f - level);
         if (level <= 0.20f) {
           stage = ATTACK;
+        }
+        break;
+      case STEAL_FADE:
+        level += 0.14f * (0.0f - level);
+        if (level <= 0.0001f) {
+          level = 0.0f;
         }
         break;
       case ATTACK:
@@ -463,6 +473,16 @@ public:
     chR = voices_[v].channelOutR;
   }
 
+  float getVoiceCurrentPitch(int v) const {
+    if (v < 0 || v >= MaxVoices) return 60.0f;
+    return voices_[v].currentNotePitch;
+  }
+
+  float getVoiceVcaLevel(int v) const {
+    if (v < 0 || v >= MaxVoices || !voices_[v].active) return 0.0f;
+    return voices_[v].vcaCvSmooth;
+  }
+
   // Bender Board OPH132 (Pitch Bend normalizado -1.0 a +1.0)
   void setPitchBend(float normMinus1To1) {
     pitchBendNorm_ = std::clamp(normMinus1To1, -1.0f, 1.0f);
@@ -480,6 +500,7 @@ public:
       for (int v = 0; v < MaxVoices; ++v) {
         if (voices_[v].active && voices_[v].heldBySustainPedal) {
           voices_[v].heldBySustainPedal = false;
+          voices_[v].hasPendingPitch = false;
           voices_[v].env1.releaseNote();
           voices_[v].env2.releaseNote();
         }
@@ -604,6 +625,7 @@ public:
       }
       for (int i = stackCount; i < MaxVoices; ++i) {
         voices_[i].active = false;
+        voices_[i].hasPendingPitch = false;
         voices_[i].env1.stage = EnvelopeState::IDLE;
         voices_[i].env2.stage = EnvelopeState::IDLE;
       }
@@ -614,6 +636,7 @@ public:
       allocateVoice(0, params_, upperCv_, midiNote, velocityNorm, 0.0f);
       for (int i = 1; i < MaxVoices; ++i) {
         voices_[i].active = false;
+        voices_[i].hasPendingPitch = false;
         voices_[i].env1.stage = EnvelopeState::IDLE;
         voices_[i].env2.stage = EnvelopeState::IDLE;
       }
@@ -629,6 +652,7 @@ public:
         if (sustainPedalHeld_) {
           voices_[v].heldBySustainPedal = true;
         } else {
+          voices_[v].hasPendingPitch = false;
           voices_[v].env1.releaseNote();
           voices_[v].env2.releaseNote();
         }
@@ -640,6 +664,7 @@ public:
     sustainPedalHeld_ = false;
     for (int v = 0; v < MaxVoices; ++v) {
       voices_[v].heldBySustainPedal = false;
+      voices_[v].hasPendingPitch = false;
       voices_[v].env1.releaseNote();
       voices_[v].env2.releaseNote();
     }
@@ -1470,6 +1495,7 @@ private:
     v.velocity = pureServiceNotesMode_ ? 1.0f : (0.84f + 0.16f * std::sqrt(normVel));
     const float targetPitch = static_cast<float>(midiNote) + unisonSemitones;
 
+    bool deferredSilentPitchLatch = false;
     if (!wasActive) {
       v.velSmooth = v.velocity;
       v.currentNotePitch = targetPitch;
@@ -1494,18 +1520,33 @@ private:
       v.env2.level = 0.0f;
       // VCO-1 e VCO-2 100% Free-Running como na placa OPH-124 real (sem saltos de fase no noteOn que cancelavam o fundamental grave!)
     } else {
-      // Na Interface Board OPH-122A (Service Notes Pág. 19):
-      // Se a voz estava silenciada (vcaCvSmooth < 0.015f) e Portamento == 0, trava KCV instantaneamente (0.0 ms glide!).
-      // Se roubar uma voz ativa soando, o capacitor S&H assenta rapidamente sem estalo e o IR3R01 retoma ATTACK direto.
-      if (p.portamentoSec <= 0.001f && v.vcaCvSmooth < 0.015f) {
+      const bool portamentoEnabled = (p.portamentoSec > 0.001f);
+      const bool pitchChanged = (std::fabs(targetPitch - v.currentNotePitch) >= 0.01f);
+      if (portamentoEnabled) {
+        // Portamento/Glide ativo explicitamente: escorrega musicalmente até a nova nota
+        v.targetNotePitch = targetPitch;
+        v.pendingNotePitch = targetPitch;
+        v.hasPendingPitch = false;
+      } else if (v.vcaCvSmooth < 0.003f || !pitchChanged) {
+        // Voz já está silenciosa (< -50 dB) ou mesma nota: trava KCV instantaneamente (0.0 ms glide!)
         v.currentNotePitch = targetPitch;
+        v.targetNotePitch = targetPitch;
+        v.pendingNotePitch = targetPitch;
+        v.hasPendingPitch = false;
+      } else {
+        // Roubo de voz ativa com Portamento = 0 ms e troca de nota (ex.: salto de oitava):
+        // Mantém o pitch travado na nota antiga durante o fade-out rápido (~2 ms até o silêncio)
+        // e trava instantaneamente na nova nota no fundo do vale — ZERO pitch bend e ZERO clique!
+        v.targetNotePitch = v.currentNotePitch;
+        v.pendingNotePitch = targetPitch;
+        v.hasPendingPitch = true;
+        deferredSilentPitchLatch = true;
       }
-      v.targetNotePitch = targetPitch;
-      v.pendingNotePitch = targetPitch;
-      v.hasPendingPitch = false;
     }
 
-    v.lfoDelayEnv = (p.lfoDelaySec <= 0.002f) ? 1.0f : 0.0f;
+    if (!deferredSilentPitchLatch) {
+      v.lfoDelayEnv = (p.lfoDelaySec <= 0.002f) ? 1.0f : 0.0f;
+    }
     v.ageCounter = globalAge_;
     // Escalonamento 0..7 garante que NO MÁXIMO 1 voz recalcule coeficientes VCO/VCF por amostra (zero pico na ISR!)
     v.ctrlDivider = static_cast<uint8_t>(idx & 0x07u);
@@ -1528,10 +1569,15 @@ private:
       v.stepInvDenom   = 0.0f;
       v.stepBassComp   = 0.0f;
     }
-    // Usa RETRIG_DIP suave ao roubar uma voz ativa soando para zerar micro-estalos em acordes rápidos!
-    const bool smoothSteal = wasActive && (v.vcaCvSmooth > 0.08f);
-    v.env1.trigger(smoothSteal);
-    v.env2.trigger(smoothSteal);
+    if (deferredSilentPitchLatch) {
+      v.env1.startStealFade();
+      v.env2.startStealFade();
+    } else {
+      // Usa RETRIG_DIP suave ao redisparar mesma nota ou com Portamento ativo para zerar micro-estalos em acordes rápidos!
+      const bool smoothSteal = wasActive && (v.vcaCvSmooth > 0.08f);
+      v.env1.trigger(smoothSteal);
+      v.env2.trigger(smoothSteal);
+    }
   }
 
   float stepLfo(float sr) {
@@ -1664,11 +1710,51 @@ private:
   void renderVoiceChannel(VoiceState& v, const JP8Parameters& p, const LayerCvState& cv,
                                       float lfoVal, float& chL, float& chR) {
     // 1. Envelopes Exponenciais Roland IR3R01 (IC38A ENV-1, IC36A ENV-2)
-    const float e1 = v.env1.processFast(p.env1Sustain);
-    const float e2 = v.env2.processFast(p.env2Sustain);
+    float e1 = v.env1.processFast(p.env1Sustain);
+    float e2 = v.env2.processFast(p.env2Sustain);
+
+    if (v.hasPendingPitch && v.vcaCvSmooth <= 0.0025f) {
+      // VCA atingiu o silêncio (< -52 dB) após o fade-out rápido de roubo:
+      // Trava o pitch instantaneamente na nova nota (0.0 ms glide, zero pitch bend e zero clique!)
+      v.currentNotePitch = v.pendingNotePitch;
+      v.targetNotePitch = v.pendingNotePitch;
+      v.hasPendingPitch = false;
+      v.velSmooth = v.velocity;
+      v.lfoDelayEnv = (p.lfoDelaySec <= 0.002f) ? 1.0f : 0.0f;
+      v.vcaCvSmooth = 0.0f;
+      v.vcfState[0] = 0.0f;
+      v.vcfState[1] = 0.0f;
+      v.vcfState[2] = 0.0f;
+      v.vcfState[3] = 0.0f;
+      v.hpfState = 0.0f;
+      v.prevHpfOut = 0.0f;
+      v.prevVcfOsSample = 0.0f;
+      v.env1.level = 0.0f;
+      v.env2.level = 0.0f;
+      v.env1.stage = EnvelopeState::ATTACK;
+      v.env2.stage = EnvelopeState::ATTACK;
+      e1 = v.env1.processFast(p.env1Sustain);
+      e2 = v.env2.processFast(p.env2Sustain);
+      const float latchLfo = lfoVal * std::max(v.lfoDelayEnv, modWheelNorm_);
+      updateVoiceOscAndHpfCoeffs(v, p, cv, e1, latchLfo);
+      computeTargetVcfCoeffs(v, p, cv, e1, e2, latchLfo,
+                             v.curVcfG, v.curKRes, v.curInvDenom, v.curBassComp);
+      v.targetVcfG     = v.curVcfG;
+      v.targetKRes     = v.curKRes;
+      v.targetInvDenom = v.curInvDenom;
+      v.targetBassComp = v.curBassComp;
+      v.stepVcfG       = 0.0f;
+      v.stepKRes       = 0.0f;
+      v.stepInvDenom   = 0.0f;
+      v.stepBassComp   = 0.0f;
+    } else if (!v.hasPendingPitch && v.env2.stage == EnvelopeState::STEAL_FADE) {
+      v.env1.releaseNote();
+      v.env2.releaseNote();
+    }
 
     if (v.env2.stage == EnvelopeState::IDLE && v.vcaCvSmooth <= 0.000015f) {
       v.active = false;
+      v.hasPendingPitch = false;
       v.vcaCvSmooth = 0.0f;
       v.channelOutL = 0.0f;
       v.channelOutR = 0.0f;
@@ -1861,7 +1947,8 @@ private:
       vcaEnv = 0.0012f * t * t * (2.0f - t);
     }
     const float targetVcaCv = vcaEnv * cv.cvVcaLevel2 * v.velSmooth;
-    v.vcaCvSmooth += 0.055f * (targetVcaCv - v.vcaCvSmooth);
+    const float vcaSmoothCoef = v.hasPendingPitch ? 0.085f : 0.055f;
+    v.vcaCvSmooth += vcaSmoothCoef * (targetVcaCv - v.vcaCvSmooth);
     const float lfoVca = (p.vcaLfoMod > 0.001f)
       ? fastExp2((p.vcaLfoMod * 0.22f) * effectiveLfo)
       : 1.0f;
