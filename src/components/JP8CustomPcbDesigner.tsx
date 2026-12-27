@@ -8,11 +8,6 @@ import {
   BUTTON_SUBBOARD_ORIGIN_ON_MAIN,
   BUTTON_SUBBOARD_SPEC,
   BUTTON_SUBBOARD_TRACES,
-  CUSTOM_PCB_BOM,
-  CUSTOM_PCB_COMPONENTS,
-  CUSTOM_PCB_JUMPERS,
-  CUSTOM_PCB_SPEC,
-  CUSTOM_PCB_TRACES,
   CustomPcbComponent,
   CustomPcbJumper,
   CustomPcbPad,
@@ -22,15 +17,9 @@ import {
   SolderMaskColor,
   TACTILE_BUTTON_SPECS,
   buildButtonSubboardPads,
-  buildCustomPcbPads,
   generateButtonSubboardKicadPcbFile,
   generateButtonSubboardTonerSvg1to1,
-  generateCombinedA4TonerSvg1to1,
-  generateCustomPcbSvg1to1,
-  generateKicadPcbFile,
-  generateTonerTransferSvg1to1,
   validateButtonSubboardDrc,
-  validateCustomPcbDrc,
 } from '../utils/jp8CustomPcbEngine';
 import {
   REV83_ENCODER_SPECS,
@@ -47,7 +36,19 @@ import {
   validateRev83PcbDrc,
 } from '../utils/jp8CustomPcbRev83';
 import { buildRev83CopperLogo } from '../utils/jp8CopperLogo';
-import { generatePcbPrintReadyA4Pdf, type PcbRevisionId } from '../utils/jp8PcbPdfExporter';
+import { generatePcbPrintReadyA4Pdf } from '../utils/jp8PcbPdfExporter';
+import {
+  DOUBLE_SIDED_VIA_DRILL_MM,
+  DOUBLE_SIDED_VIA_PAD_MM,
+  SILKSCREEN_STROKE_MM,
+  TECCI_DFM_CAPABILITY,
+  buildDoubleSidedTopCopperRoutes,
+  generateIndustrialGerberPackage,
+  validateDoubleSidedTopCopperDrc,
+  type PcbFabBoardTarget,
+  type PcbFabLayerMode,
+  type PcbFabMaskColorName,
+} from '../utils/jp8GerberExporter';
 import {
   CheckCircle2,
   Cpu,
@@ -56,6 +57,7 @@ import {
   FileText,
   FlipHorizontal,
   Layers,
+  Package,
   Printer,
   ZoomIn,
   ZoomOut,
@@ -65,7 +67,7 @@ import {
 type ActiveBoard = 'MAIN' | 'BUTTON_SUB';
 type PcbViewMode = 'REALISTIC_TOP' | 'TONER_PHOTOLITH' | 'BOTTOM_MIRROR';
 type TftStackMode = 'XRAY' | 'MOUNTED' | 'REMOVED';
-type SpecTab = 'JUMPERS' | 'BOM' | 'NETLIST' | 'TONER_GUIDE';
+type SpecTab = 'JUMPERS' | 'BOM' | 'NETLIST' | 'TONER_GUIDE' | 'FAB_GERBER';
 
 const SOLDER_MASK_STYLES: Record<
   Exclude<SolderMaskColor, 'TONER_BW'>,
@@ -95,12 +97,13 @@ const SOLDER_MASK_STYLES: Record<
 };
 
 export const JP8CustomPcbDesigner: React.FC = () => {
-  const [activeRevision, setActiveRevision] = useState<PcbRevisionId>('REV_8_3');
   const [activeBoard, setActiveBoard] = useState<ActiveBoard>('MAIN');
+  const [fabLayerMode, setFabLayerMode] = useState<PcbFabLayerMode>('SINGLE_SIDED');
   const [viewMode, setViewMode] = useState<PcbViewMode>('REALISTIC_TOP');
   const [tftStackMode, setTftStackMode] = useState<TftStackMode>('XRAY');
   const [solderMask, setSolderMask] = useState<Exclude<SolderMaskColor, 'TONER_BW'>>('CLASSIC_GREEN');
   const [showBottomCopper, setShowBottomCopper] = useState<boolean>(true);
+  const [showTopCopper, setShowTopCopper] = useState<boolean>(true);
   const [showJumpers, setShowJumpers] = useState<boolean>(true);
   const [showSilkscreen, setShowSilkscreen] = useState<boolean>(true);
   const [activeGroup, setActiveGroup] = useState<PcbNetGroup | 'ALL'>('ALL');
@@ -109,33 +112,46 @@ export const JP8CustomPcbDesigner: React.FC = () => {
   const [selectedJumperId, setSelectedJumperId] = useState<string | null>(null);
   const [hoveredPad, setHoveredPad] = useState<CustomPcbPad | null>(null);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
-  const [activeSpecTab, setActiveSpecTab] = useState<SpecTab>('JUMPERS');
+  const [activeSpecTab, setActiveSpecTab] = useState<SpecTab>('FAB_GERBER');
 
-  const isRev83 = activeRevision === 'REV_8_3';
-  const revCodeSlug = isRev83 ? 'Rev8_3' : 'Rev8_2';
+  const isDoubleSided = fabLayerMode === 'DOUBLE_SIDED_PTH';
 
-  const rev82MainPads = useMemo(() => buildCustomPcbPads(), []);
   const rev83MainPads = useMemo(() => buildRev83PcbPads(), []);
   const rev83CopperLogoMirrored = useMemo(() => buildRev83CopperLogo({ mirroredX: true }), []);
   const rev83CopperLogoNormal = useMemo(() => buildRev83CopperLogo({ mirroredX: false }), []);
   const subPads = useMemo(() => buildButtonSubboardPads(), []);
-  const rev82MainDrc = useMemo(() => validateCustomPcbDrc(), []);
   const rev83MainDrc = useMemo(() => validateRev83PcbDrc(), []);
   const subDrc = useMemo(() => validateButtonSubboardDrc(), []);
+  const doubleSidedRouting = useMemo(() => buildDoubleSidedTopCopperRoutes(), []);
+  const doubleSidedDrc = useMemo(() => validateDoubleSidedTopCopperDrc(), []);
 
-  const mainSpec = isRev83 ? REV83_PCB_SPEC : CUSTOM_PCB_SPEC;
-  const mainPads = isRev83 ? rev83MainPads : rev82MainPads;
-  const mainTraces = isRev83 ? REV83_PCB_TRACES : CUSTOM_PCB_TRACES;
-  const mainJumpers = isRev83 ? REV83_JUMPERS : CUSTOM_PCB_JUMPERS;
-  const mainComponents = isRev83 ? REV83_PCB_COMPONENTS : CUSTOM_PCB_COMPONENTS;
-  const mainBom = isRev83 ? REV83_PCB_BOM : CUSTOM_PCB_BOM;
-  const mainDrc = isRev83 ? rev83MainDrc : rev82MainDrc;
+  const mainSpec = REV83_PCB_SPEC;
+  const mainPads = rev83MainPads;
+  const mainTraces = REV83_PCB_TRACES;
+  const mainJumpers = REV83_JUMPERS;
+  const mainComponents = REV83_PCB_COMPONENTS;
+  const mainBom = REV83_PCB_BOM;
+  const mainDrc = rev83MainDrc;
 
   const isSubboard = activeBoard === 'BUTTON_SUB';
   const activeDrc = isSubboard ? subDrc : mainDrc;
   const activeTraces = isSubboard ? BUTTON_SUBBOARD_TRACES : mainTraces;
   const activeSpec = isSubboard ? BUTTON_SUBBOARD_SPEC : mainSpec;
-  const bothDrcPassed = mainDrc.passed && subDrc.passed;
+  const bothDrcPassed = mainDrc.passed && subDrc.passed && (!isDoubleSided || doubleSidedDrc.passed);
+
+  const fabMaskColorName: PcbFabMaskColorName =
+    solderMask === 'MATTE_BLACK' ? 'Preto Fosco' : 'Verde';
+
+  const activeGerberPackage = useMemo(
+    () =>
+      generateIndustrialGerberPackage({
+        revision: 'REV_8_3',
+        boardTarget: activeBoard,
+        layerMode: fabLayerMode,
+        solderMaskColor: fabMaskColorName,
+      }),
+    [activeBoard, fabLayerMode, fabMaskColorName]
+  );
 
   const maskTheme = SOLDER_MASK_STYLES[solderMask];
   const isMirrored = viewMode === 'BOTTOM_MIRROR';
@@ -171,29 +187,38 @@ export const JP8CustomPcbDesigner: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const handleRevisionSwitch = (rev: PcbRevisionId) => {
-    setActiveRevision(rev);
-    setSelectedTraceId(null);
+  const handleFabLayerModeSwitch = (mode: PcbFabLayerMode) => {
+    setFabLayerMode(mode);
     setSelectedJumperId(null);
-    setHoveredPad(null);
-    setActiveGroup('ALL');
-    setSelectedComponentRef(rev === 'REV_8_3' ? 'ENC_L' : 'SW_BANK');
+    if (mode === 'DOUBLE_SIDED_PTH' && viewMode === 'TONER_PHOTOLITH') {
+      setViewMode('REALISTIC_TOP');
+    }
+  };
+
+  const handleExportGerberZip = (boardTarget: PcbFabBoardTarget, layerMode: PcbFabLayerMode) => {
+    const pkg = generateIndustrialGerberPackage({
+      revision: 'REV_8_3',
+      boardTarget,
+      layerMode,
+      solderMaskColor: fabMaskColorName,
+    });
+    triggerFileDownload(pkg.zipBytes, pkg.zipFilename, 'application/zip');
   };
 
   const handleExportPrintReadyA4Pdf = () => {
-    const pdfBytes = generatePcbPrintReadyA4Pdf(activeRevision);
+    const pdfBytes = generatePcbPrintReadyA4Pdf();
     triggerFileDownload(
       pdfBytes,
-      `JP8_${revCodeSlug}_Fotolito_A4_1to1_ProntoParaImprimir.pdf`,
+      'JP8_Rev8_4_Fotolito_A4_1to1_ProntoParaImprimir.pdf',
       'application/pdf'
     );
   };
 
   const handleExportCombinedA4Toner = () => {
-    const svg = isRev83 ? generateRev83CombinedA4TonerSvg1to1() : generateCombinedA4TonerSvg1to1();
+    const svg = generateRev83CombinedA4TonerSvg1to1();
     triggerFileDownload(
       svg,
-      `JP8_${revCodeSlug}_Fotolito_A4_1to1_PlacaMae_e_PlacaBotoes.svg`,
+      'JP8_Rev8_4_Fotolito_A4_1to1_PlacaMae_e_PlacaBotoes.svg',
       'image/svg+xml;charset=utf-8'
     );
   };
@@ -202,14 +227,14 @@ export const JP8CustomPcbDesigner: React.FC = () => {
     if (isSubboard) {
       triggerFileDownload(
         generateButtonSubboardTonerSvg1to1(),
-        `JP8_${revCodeSlug}_Fotolito_1to1_PlacaFilhaBotoes_76x38mm.svg`,
+        'JP8_Rev8_4_Fotolito_1to1_PlacaFilhaBotoes_76x38mm.svg',
         'image/svg+xml;charset=utf-8'
       );
       return;
     }
     triggerFileDownload(
-      isRev83 ? generateRev83TonerTransferSvg1to1() : generateTonerTransferSvg1to1(),
-      `JP8_${revCodeSlug}_Fotolito_1to1_PlacaMae_${mainSpec.widthMm.toFixed(0)}x${mainSpec.heightMm.toFixed(0)}mm.svg`,
+      generateRev83TonerTransferSvg1to1(),
+      `JP8_Rev8_4_Fotolito_1to1_PlacaMae_${mainSpec.widthMm.toFixed(0)}x${mainSpec.heightMm.toFixed(0)}mm.svg`,
       'image/svg+xml;charset=utf-8'
     );
   };
@@ -218,23 +243,23 @@ export const JP8CustomPcbDesigner: React.FC = () => {
     if (isSubboard) {
       triggerFileDownload(
         generateButtonSubboardKicadPcbFile(),
-        `JP8_PlacaFilhaBotoes_76x38mm_1Face_${revCodeSlug}.kicad_pcb`,
+        'JP8_PlacaFilhaBotoes_76x38mm_1Face_Rev8_4.kicad_pcb',
         'text/plain;charset=utf-8'
       );
       return;
     }
     triggerFileDownload(
-      isRev83 ? generateRev83KicadPcbFile() : generateKicadPcbFile(),
-      `JP8_PlacaMae_${mainSpec.widthMm.toFixed(0)}x${mainSpec.heightMm.toFixed(0)}mm_1Face_${revCodeSlug}.kicad_pcb`,
+      generateRev83KicadPcbFile(),
+      `JP8_PlacaMae_${mainSpec.widthMm.toFixed(0)}x${mainSpec.heightMm.toFixed(0)}mm_1Face_Rev8_4.kicad_pcb`,
       'text/plain;charset=utf-8'
     );
   };
 
   const handleExportAssemblySvg = () => {
-    const svg = isRev83 ? generateRev83PcbSvg1to1(solderMask) : generateCustomPcbSvg1to1(solderMask);
+    const svg = generateRev83PcbSvg1to1(solderMask);
     triggerFileDownload(
       svg,
-      `JP8_${revCodeSlug}_PlacaMae_GuiaMontagem_${mainJumpers.length}Jumpers_${mainSpec.widthMm.toFixed(0)}x${mainSpec.heightMm.toFixed(0)}mm_${solderMask}.svg`,
+      `JP8_Rev8_4_PlacaMae_GuiaMontagem_${mainJumpers.length}Jumpers_${mainSpec.widthMm.toFixed(0)}x${mainSpec.heightMm.toFixed(0)}mm_${solderMask}.svg`,
       'image/svg+xml;charset=utf-8'
     );
   };
@@ -295,12 +320,14 @@ export const JP8CustomPcbDesigner: React.FC = () => {
             <span className="text-teal-300 font-semibold">{mainSpec.revision}</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">
-              Mãe {mainSpec.widthMm.toFixed(0)}×{mainSpec.heightMm.toFixed(0)} mm{isRev83 ? ' (20×15 cm FR-4)' : ''} + Filha Botões 76×38 mm (1 Face)
+              Mãe {mainSpec.widthMm.toFixed(0)}×{mainSpec.heightMm.toFixed(0)} mm (20×15 cm FR-4) + Filha Botões 76×38 mm ({isDoubleSided ? '2 Faces PTH' : '1 Face'})
             </span>
             <span aria-hidden="true">·</span>
             <span className={bothDrcPassed ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
               {bothDrcPassed
-                ? `DRC 2 Placas Aprovado (0 cruzamentos · 0 vias · ${mainJumpers.length} jumpers Mãe / 0 jumpers Botões)`
+                ? isDoubleSided
+                  ? `DRC 2 Faces PTH Aprovado (0 cruzamentos · 0 jumpers · ${doubleSidedRouting.topTraces.length} trilhas F.Cu · ${doubleSidedRouting.vias.length} vias tentadas)`
+                  : `DRC 2 Placas Aprovado (0 cruzamentos · 0 vias · ${mainJumpers.length} jumpers Mãe / 0 jumpers Botões)`
                 : 'Alerta DRC'}
             </span>
           </div>
@@ -308,38 +335,40 @@ export const JP8CustomPcbDesigner: React.FC = () => {
             id="pcb-section-heading"
             className="text-lg sm:text-xl font-bold text-slate-100 tracking-tight"
           >
-            {isRev83
-              ? 'PCI Modular Face Simples Rev 8.3 — 8 Encoders Rotativos EC11 + USB-C + Pedais Traseiros'
-              : 'PCI Modular Face Simples Rev 8.2 (Histórico) — Placa Mãe + Placa Filha Suspensa dos 8 Botões'}
+            {isDoubleSided
+              ? 'PCI Industrial Dupla Face PTH Rev 8.4 — 0 Jumpers · 8 Encoders EC11 + USB-C 6P + Pedais'
+              : 'PCI Modular Face Simples Rev 8.4 — 8 Encoders Rotativos EC11 + USB-C 6P + Pedais Traseiros'}
           </h2>
-          {isRev83 ? (
-            <p className="text-xs sm:text-sm text-slate-300 leading-snug">
-              <span className="text-teal-300 font-medium">8 encoders rotativos universais EC11 (K1..K4 à esq., K5..K8 à dir.)</span>{' '}
-              com <span className="text-slate-100 font-medium">rotação A/B direto na Teensy 4.1</span> e{' '}
-              <span className="text-amber-300 font-medium">os 8 push-buttons nos pinos livres GPA0..GPA7 da MCP23017</span>{' '}
-              (sobram <code className="font-mono text-emerald-300">11 GPIOs</code> livres na Teensy!). Todas as portas alinhadas atrás:{' '}
-              <span className="text-orange-300 font-medium">MIDI (JST-XH 3P) · USB-C Externa · Áudio P2 · Expressão (JST-XH 3P · A14) · Sustain (JST-XH 3P · D33)</span>.
-            </p>
-          ) : (
-            <p className="text-xs sm:text-sm text-slate-300 leading-snug">
-              Revisão anterior preservada para comparação: 8 botões (<code className="font-mono text-amber-300">SW1..SW8</code>) na{' '}
-              <span className="text-emerald-300 font-medium">placa filha dedicada (76×38 mm, 1 face, 0 jumpers)</span> encaixada em{' '}
-              <span className="text-slate-100 font-medium">J_BTN_L e J_BTN_R</span> na mesma altura da tela TFT (+8,5 mm), com Áudio P2 e MIDI P2 atrás.
-            </p>
-          )}
+          <p className="text-xs sm:text-sm text-slate-300 leading-snug">
+            <span className="text-teal-300 font-medium">8 encoders rotativos universais EC11 (K1..K4 à esq., K5..K8 à dir.)</span>{' '}
+            com <span className="text-slate-100 font-medium">rotação A/B direto na Teensy 4.1</span> e{' '}
+            <span className="text-amber-300 font-medium">os 8 push-buttons nos pinos livres GPA0..GPA7 da MCP23017</span>{' '}
+            (sobram <code className="font-mono text-emerald-300">11 GPIOs</code> livres na Teensy!). Todas as portas alinhadas atrás:{' '}
+            <span className="text-orange-300 font-medium">MIDI (JST-XH 3P) · USB-C 6P BOB-15100 · Áudio P2 Alinhado · Expressão (JST-XH 3P · A14) · Sustain (JST-XH 3P · D33)</span>.
+          </p>
         </div>
 
-        {/* Primary DIY Toner-Transfer Export Actions */}
+        {/* Primary Factory Gerber .ZIP & DIY Toner-Transfer Export Actions */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleExportGerberZip(activeBoard, fabLayerMode)}
+            data-testid="btn-export-gerber-zip"
+            title={`Baixa pacote industrial .ZIP padrão TEC-CI / JLCPCB (Gerber RS-274X + Excellon NC Drill + LEIA-ME.txt) da ${isSubboard ? 'Placa Filha Botões' : 'Placa Mãe'} em ${isDoubleSided ? '2 Faces PTH (0 jumpers)' : '1 Face Simples'} com logo KOSKY em relevo sutil sob a máscara`}
+            className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Package className="w-3.5 h-3.5" />
+            Gerber .ZIP {isSubboard ? 'Filha' : 'Mãe'} ({isDoubleSided ? '2 Faces' : '1 Face'})
+          </button>
           <button
             type="button"
             onClick={handleExportPrintReadyA4Pdf}
             data-testid="btn-export-a4-pdf"
-            title={`Baixa PDF vetorial A4 1:1 da ${isRev83 ? 'Rev 8.3' : 'Rev 8.2'} pronto para imprimir (Pág. 1: Fotolito B&W Mãe + Botões + Réguas X/Y · Pág. 2: Guia 1:1 de Montagem, Pinagem e ${mainJumpers.length} Jumpers)`}
+            title={`Baixa PDF vetorial A4 1:1 da Rev 8.4 pronto para imprimir (Pág. 1: Fotolito B&W Mãe + Botões + Réguas X/Y · Pág. 2: Guia 1:1 de Montagem, Pinagem e ${mainJumpers.length} Jumpers)`}
             className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <FileText className="w-3.5 h-3.5" />
-            PDF A4 1:1 ({isRev83 ? '8.3' : '8.2'})
+            PDF A4 1:1 (8.4)
           </button>
           <button
             type="button"
@@ -382,40 +411,9 @@ export const JP8CustomPcbDesigner: React.FC = () => {
         </div>
       </div>
 
-      {/* Workspace Toolbar: Revision Switcher (Rev 8.3 vs Rev 8.2) + Board Selector + View Mode + Stack X-Ray + Finish + Zoom */}
+      {/* Workspace Toolbar: Board Selector + Fab Mode + View Mode + Stack X-Ray + Finish + Zoom */}
       <div className="px-5 py-2.5 border-b border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Revision Switcher: Rev 8.3 (Current) vs Rev 8.2 (Preserved Archive) */}
-          <div
-            role="group"
-            aria-label="Selecionar revisão do esquema da placa"
-            className="flex items-center gap-1 p-1 bg-slate-900 border border-teal-500/40 rounded-lg"
-          >
-            <button
-              type="button"
-              data-testid="btn-rev-83"
-              onClick={() => handleRevisionSwitch('REV_8_3')}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                isRev83
-                  ? 'bg-teal-400 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Rev 8.3 (Atual · Encoders + Pedais)
-            </button>
-            <button
-              type="button"
-              data-testid="btn-rev-82"
-              onClick={() => handleRevisionSwitch('REV_8_2')}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                !isRev83
-                  ? 'bg-slate-200 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Rev 8.2 (Anterior)
-            </button>
-          </div>
 
           {/* Board Switcher: Mainboard vs Raised Button Daughterboard */}
           <div
@@ -451,10 +449,42 @@ export const JP8CustomPcbDesigner: React.FC = () => {
             </button>
           </div>
 
+          {/* Fabrication Layer Mode Switcher: 1 Face (Simples) vs 2 Faces PTH (0 Jumpers) */}
+          <div
+            role="group"
+            aria-label="Selecionar modelo de fabricação: 1 face ou 2 faces PTH"
+            className="flex items-center gap-1 p-1 bg-slate-900 border border-emerald-500/40 rounded-lg"
+          >
+            <button
+              type="button"
+              data-testid="btn-fab-1face"
+              onClick={() => handleFabLayerModeSwitch('SINGLE_SIDED')}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                !isDoubleSided
+                  ? 'bg-emerald-400 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              1 Face ({mainJumpers.length} JMP)
+            </button>
+            <button
+              type="button"
+              data-testid="btn-fab-2face"
+              onClick={() => handleFabLayerModeSwitch('DOUBLE_SIDED_PTH')}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                isDoubleSided
+                  ? 'bg-rose-400 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              2 Faces PTH (0 JMP)
+            </button>
+          </div>
+
           {/* View Mode Segmented Control */}
           <div
             role="group"
-            aria-label="Modo de visualização da placa face simples"
+            aria-label="Modo de visualização da placa"
             className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg"
           >
             <button
@@ -472,7 +502,10 @@ export const JP8CustomPcbDesigner: React.FC = () => {
             <button
               type="button"
               data-testid="btn-view-toner"
-              onClick={() => setViewMode('TONER_PHOTOLITH')}
+              onClick={() => {
+                setFabLayerMode('SINGLE_SIDED');
+                setViewMode('TONER_PHOTOLITH');
+              }}
               className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 viewMode === 'TONER_PHOTOLITH'
                   ? 'bg-amber-400 text-slate-950 font-semibold'
@@ -617,9 +650,24 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                 : 'bg-slate-900 border-slate-800 text-slate-500'
             }`}
           >
-            Cobre B.Cu (1 Face)
+            {isDoubleSided ? 'Cobre B.Cu (Inf.)' : 'Cobre B.Cu (1 Face)'}
           </button>
-          {!isTonerMode && !isSubboard && (
+          {!isTonerMode && !isSubboard && isDoubleSided && (
+            <button
+              type="button"
+              data-testid="btn-toggle-top-copper"
+              aria-pressed={showTopCopper}
+              onClick={() => setShowTopCopper((v) => !v)}
+              className={`px-2.5 py-1 rounded border font-mono text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                showTopCopper
+                  ? 'bg-rose-950/60 border-rose-500/60 text-rose-200'
+                  : 'bg-slate-900 border-slate-800 text-slate-500'
+              }`}
+            >
+              Cobre F.Cu ({doubleSidedRouting.topTraces.length} trilhas · 0 JMP)
+            </button>
+          )}
+          {!isTonerMode && !isSubboard && !isDoubleSided && (
             <button
               type="button"
               aria-pressed={showJumpers}
@@ -668,27 +716,17 @@ export const JP8CustomPcbDesigner: React.FC = () => {
           </button>
           {(isSubboard
             ? (['BUTTONS', 'GND_PLANE'] as PcbNetGroup[])
-            : isRev83
-              ? ([
-                  'ENCODERS',
-                  'EXPANSION_IO',
-                  'I2S_AUDIO',
-                  'I2C_PANEL',
-                  'SPI_TFT',
-                  'BUTTONS',
-                  'MIDI_OPT',
-                  'POWER_3V3',
-                  'GND_PLANE',
-                ] as PcbNetGroup[])
-              : ([
-                  'I2S_AUDIO',
-                  'I2C_PANEL',
-                  'SPI_TFT',
-                  'BUTTONS',
-                  'MIDI_OPT',
-                  'POWER_3V3',
-                  'GND_PLANE',
-                ] as PcbNetGroup[])
+            : ([
+                'ENCODERS',
+                'EXPANSION_IO',
+                'I2S_AUDIO',
+                'I2C_PANEL',
+                'SPI_TFT',
+                'BUTTONS',
+                'MIDI_OPT',
+                'POWER_3V3',
+                'GND_PLANE',
+              ] as PcbNetGroup[])
           ).map((grp) => (
             <button
               key={grp}
@@ -723,23 +761,19 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                     ? 'Lado Cobreado Espelhado (B.Cu) — Placa Filha Botões · Solde P_BTN_L e P_BTN_R neste lado'
                     : 'Placa Filha Suspensa dos 8 Botões (76×38 mm) — 2× (1×5) Pinos Macho nas laterais (+8.5mm igual à TFT)'
                 : isTonerMode
-                  ? `Fotolito 1:1 B&W Placa Mãe ${isRev83 ? 'Rev 8.3 (200×150 mm · 20×15 cm)' : 'Rev 8.2 (180×150 mm)'} · B.Cu — Imprimir em 100% no papel couchê a laser`
+                  ? 'Fotolito 1:1 B&W Placa Mãe Rev 8.4 (200×150 mm · 20×15 cm) · B.Cu — Imprimir em 100% no papel couchê a laser'
                   : isMirrored
                     ? 'Lado Cobreado Espelhado (B.Cu) — Vista exata de baixo para soldagem dos pinos'
                     : tftStackMode === 'REMOVED'
-                      ? `Base da Placa Mãe ${isRev83 ? 'Rev 8.3' : 'Rev 8.2'} — Mostra MCP23017 + ${mainJumpers.length} Jumpers + Soquetes livres`
+                      ? `Base da Placa Mãe Rev 8.4 — Mostra MCP23017 + ${isDoubleSided ? `${doubleSidedRouting.topTraces.length} Trilhas F.Cu (0 Jumpers)` : `${mainJumpers.length} Jumpers`} + Soquetes livres`
                       : tftStackMode === 'XRAY'
-                        ? isRev83
-                          ? 'Rev 8.3 Raio-X — 8× Encoders EC11 (K1..K8), 5 Portas Traseiras (MIDI/USB-C/Áudio/EXP/SUS) e MCP23017 16/16'
-                          : 'Rev 8.2 Raio-X — TFT e Placa Filha Botões translúcidos sobre MCP23017 e soquetes J_BTN_L/R'
-                        : isRev83
-                          ? 'Rev 8.3 Montada — 8× Encoders EC11, TFT, Teensy, DAC, USB-C, Pedais Traseiros e Placa Filha Botões (+8.5mm)'
-                          : 'Rev 8.2 Montada — TFT, Teensy, DAC e Placa Filha dos 8 Botões encaixados no mesmo nível (+8.5mm)'}
+                        ? 'Rev 8.4 Raio-X — 8× Encoders EC11 (K1..K8), USB-C 6P BOB-15100 + DAC P2 Alinhados na Borda e MCP23017 16/16'
+                        : 'Rev 8.4 Montada — 8× Encoders EC11, TFT, Teensy, DAC P2 & USB-C 6P Alinhados na Borda, Pedais e Botões (+8.5mm)'}
             </span>
             <span className="tabular-nums text-slate-300">
               {hoveredPad
                 ? `${hoveredPad.refDes}.${hoveredPad.pinNumber} (${hoveredPad.pinName}) · Net: ${hoveredPad.netId} · Ø${hoveredPad.padDiameterMm}mm`
-                : `${activeSpec.widthMm.toFixed(0)}.0 × ${activeSpec.heightMm.toFixed(0)}.0 mm · 1 Face (B.Cu)`}
+                : `${activeSpec.widthMm.toFixed(0)}.0 × ${activeSpec.heightMm.toFixed(0)}.0 mm · ${isDoubleSided ? '2 Faces PTH (F.Cu + B.Cu)' : '1 Face (B.Cu)'}`}
             </span>
           </div>
 
@@ -991,28 +1025,37 @@ export const JP8CustomPcbDesigner: React.FC = () => {
 
                   {(showSilkscreen || isTonerMode) && (
                     <text
-                      x="38"
-                      y="37.1"
+                      x={isTonerMode ? '36.4' : '38'}
+                      y={isTonerMode ? '36.2' : '37.1'}
                       textAnchor="middle"
                       fontFamily="monospace"
-                      fontSize="1.55"
+                      fontSize={isTonerMode ? '1.5' : '1.55'}
                       fontWeight="bold"
-                      fill={isTonerMode ? '#000000' : '#CBD5E1'}
+                      fill={
+                        isTonerMode
+                          ? '#000000'
+                          : solderMask === 'CLASSIC_GREEN'
+                            ? '#1E7A48'
+                            : solderMask === 'MATTE_BLACK'
+                              ? '#2A3346'
+                              : '#D97706'
+                      }
+                      opacity={isTonerMode ? 1 : 0.85}
                     >
-                      JP-8 BOTÕES · 76×38mm · 0 JMP
+                      {isTonerMode ? 'JP-8 BOTÕES' : 'JP-8 BOTÕES · RELEVO COBRE SOB MÁSCARA'}
                     </text>
                   )}
                 </g>
               </svg>
             ) : (
               /* ============================================================
-               * MAINBOARD SVG (200x150mm Rev 8.3 / 180x150mm Rev 8.2)
+               * MAINBOARD SVG (200x150mm Rev 8.4)
                * ============================================================ */
               <svg
                 viewBox={
                   isTonerMode
                     ? `-10 -12 ${mainSpec.widthMm + 20} 176`
-                    : `-10 -9 ${mainSpec.widthMm + 18} 167`
+                    : `-10 -10.5 ${mainSpec.widthMm + 18} 168.5`
                 }
                 style={{
                   width: `${Math.round(zoomLevel * 100)}%`,
@@ -1034,7 +1077,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                 {isTonerMode ? (
                   <g fontFamily="monospace" fill="#000000">
                     <text x="0" y="-6.8" fontSize="2.7" fontWeight="bold">
-                      FOTOLITO 1:1 TRANSFERÊNCIA TÉRMICA (PLACA MÃE · B.Cu · {mainSpec.widthMm.toFixed(0)}×{mainSpec.heightMm.toFixed(0)} mm{isRev83 ? ' / 20×15 cm' : ''})
+                      FOTOLITO 1:1 TRANSFERÊNCIA TÉRMICA (PLACA MÃE · B.Cu · {mainSpec.widthMm.toFixed(0)}×{mainSpec.heightMm.toFixed(0)} mm / 20×15 cm)
                     </text>
                     <text x="0" y="-2.8" fontSize="2.05">
                       IMPRIMIR EM 100% · SE VOCÊ LÊ NORMAL NO PAPEL, PODE PASSAR O FERRO NO COBRE!
@@ -1051,11 +1094,11 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                   </g>
                 ) : (
                   <g fontFamily="monospace" fontSize="2.4" fill="#64748b">
-                    <line x1="0" y1="-4.5" x2={mainSpec.widthMm} y2="-4.5" stroke="#334155" strokeWidth="0.32" />
-                    <line x1="0" y1="-5.8" x2="0" y2="-3.0" stroke="#475569" strokeWidth="0.32" />
-                    <line x1={mainSpec.widthMm} y1="-5.8" x2={mainSpec.widthMm} y2="-3.0" stroke="#475569" strokeWidth="0.32" />
-                    <text x={mainSpec.widthMm / 2} y="-5.4" textAnchor="middle" fill="#94a3b8">
-                      {mainSpec.widthMm.toFixed(1)} mm (Placa Mãe {isRev83 ? '20×15 cm FR-4 · ' : ''}1 Face B.Cu · Centro X = {(mainSpec.widthMm / 2).toFixed(1)} mm)
+                    <line x1="0" y1="-5.6" x2={mainSpec.widthMm} y2="-5.6" stroke="#334155" strokeWidth="0.32" />
+                    <line x1="0" y1="-6.9" x2="0" y2="-4.2" stroke="#475569" strokeWidth="0.32" />
+                    <line x1={mainSpec.widthMm} y1="-6.9" x2={mainSpec.widthMm} y2="-4.2" stroke="#475569" strokeWidth="0.32" />
+                    <text x={mainSpec.widthMm / 2} y="-6.6" textAnchor="middle" fill="#94a3b8">
+                      {mainSpec.widthMm.toFixed(1)} mm (Placa Mãe 20×15 cm FR-4 · {isDoubleSided ? '2 Faces PTH' : '1 Face B.Cu'} · Centro X = {(mainSpec.widthMm / 2).toFixed(1)} mm)
                     </text>
 
                     <line x1="-4.2" y1="0" x2="-4.2" y2="150" stroke="#334155" strokeWidth="0.32" />
@@ -1110,7 +1153,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                     </g>
                   ))}
 
-                  {/* SINGLE-SIDED BOTTOM COPPER TRACES (100% B.Cu — 0.55 to 0.85 mm wide!) */}
+                  {/* SINGLE-SIDED BOTTOM COPPER TRACES (100% B.Cu — Rev 8.3 Maximized 0.85 to 2.80 mm for phenolic etching) */}
                   {showBottomCopper && (
                     <g>
                       {mainTraces.map((tr) => {
@@ -1140,17 +1183,20 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                   {/* COMPONENT-SIDE GRAPHICS (Hidden in B&W Toner Photolith and Bottom Mirror) */}
                   {!isMirrored && !isTonerMode && (
                     <g>
-                      {/* Fixed-coordinate mainboard housings/passives/ports shifted +10mm in Rev 8.3 (200x150mm) */}
-                      <g transform={isRev83 ? 'translate(10, 0)' : undefined}>
-                      {/* Black 2.54mm Female Header Housings (+8.5mm Elevation for U5 TFT, U1 Teensy, U3 DAC, and J_BTN_L/R!) */}
+                      {/* Fixed-coordinate mainboard housings/passives/ports shifted +10mm on 200x150mm Rev 8.4 frame */}
+                      <g transform="translate(10, 0)">
+                      {/* Black 2.54mm Female Header Housings (+8.5mm Elevation for U5 TFT, U1 Teensy, U3 DAC, J_USBC 6P, and J_BTN_L/R!) */}
                       <g fill="#0F172A" stroke="#334155" strokeWidth="0.25">
                         <rect x="129.2" y="57.2" width="2.6" height="35.6" rx="0.3" />
                         <rect x="48.2" y="69.9" width="2.6" height="10.2" rx="0.3" />
                         <rect x="59.5" y="29.96" width="61.0" height="2.6" rx="0.3" />
                         <rect x="59.5" y="45.2" width="61.0" height="2.6" rx="0.3" />
-                        <rect x="126.7" y="7.0" width="2.6" height="15.3" rx="0.3" />
-                        <rect x="101.3" y="22.24" width="22.9" height="2.6" rx="0.3" />
-                        {/* NEW Rev 8.2: Dual 1x5 Female Headers J_BTN_L & J_BTN_R (+8.5mm, matching TFT elevation!) */}
+                        {/* J_USBC 1x6 Header Housing (BOB-15100 @ y=10.50, x=58.24..70.94) */}
+                        <rect x="56.97" y="9.2" width="15.24" height="2.6" rx="0.3" />
+                        {/* U3 DAC 1x6 Right (y=2.50..15.20) + 1x9 Bottom (y=15.84, x=101.33..121.65) */}
+                        <rect x="126.7" y="1.2" width="2.6" height="15.3" rx="0.3" />
+                        <rect x="100.03" y="14.54" width="22.9" height="2.6" rx="0.3" />
+                        {/* Dual 1x5 Female Headers J_BTN_L & J_BTN_R (+8.5mm, matching TFT elevation!) */}
                         <rect x="56.7" y="117.65" width="2.6" height="12.7" rx="0.3" stroke="#34D399" strokeWidth="0.35" />
                         <rect x="120.7" y="117.65" width="2.6" height="12.7" rx="0.3" stroke="#34D399" strokeWidth="0.35" />
                       </g>
@@ -1283,7 +1329,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                             {/* Top Row Pins 28 -> 15 (left to right) */}
                             {Array.from({ length: 14 }, (_, idx) => {
                               const pinNum = 28 - idx;
-                              const isEncPush = isRev83 && pinNum >= 21 && pinNum <= 28;
+                              const isEncPush = pinNum >= 21 && pinNum <= 28;
                               const isUsed = isEncPush || (pinNum >= 15 && pinNum <= 18) || pinNum === 20;
                               return (
                                 <text
@@ -1298,8 +1344,8 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                                 </text>
                               );
                             })}
-                            <text x="90.0" y="80.65" fontSize={isRev83 ? '1.3' : '1.45'} fontWeight="bold" fill="#F8FAFC">
-                              {isRev83 ? 'U2 · MCP23017 (GPA:ENC · GPB:BTN)' : 'U2 · MCP23017-E/SP (0x20)'}
+                            <text x="90.0" y="80.65" fontSize="1.3" fontWeight="bold" fill="#F8FAFC">
+                              U2 · MCP23017 (GPA:ENC · GPB:BTN)
                             </text>
                             {/* Bottom Row Pins 1 -> 14 (left to right) */}
                             {Array.from({ length: 14 }, (_, idx) => {
@@ -1355,20 +1401,12 @@ export const JP8CustomPcbDesigner: React.FC = () => {
 
                         <rect x="94.9" y="92.5" width="2.9" height="2.0" rx="0.35" fill="#D97706" stroke="#FDE047" strokeWidth="0.25" />
 
-                        {(isRev83
-                          ? [
-                              { x: 132.4, y: 75.0, w: 1.6, h: 5.0, lbl: 'R7' },
-                              { x: 47.2, y: 12.8, w: 1.6, h: 5.0, lbl: 'R4' },
-                              { x: 47.0, y: 24.11, w: 1.6, h: 5.0, lbl: 'R5' },
-                              { x: 34.57, y: 29.4, w: 5.0, h: 1.6, lbl: 'R6' },
-                            ]
-                          : [
-                              { x: 135.7, y: 72.92, w: 5.0, h: 1.6, lbl: 'R7' },
-                              { x: 40.2, y: 15.8, w: 1.6, h: 5.0, lbl: 'R4' },
-                              { x: 32.15, y: 44.7, w: 5.0, h: 1.6, lbl: 'R5' },
-                              { x: 27.07, y: 38.7, w: 5.0, h: 1.6, lbl: 'R6' },
-                            ]
-                        ).map((res) => (
+                        {[
+                          { x: 132.4, y: 75.0, w: 1.6, h: 5.0, lbl: 'R7' },
+                          { x: 47.2, y: 12.8, w: 1.6, h: 5.0, lbl: 'R4' },
+                          { x: 47.0, y: 24.11, w: 1.6, h: 5.0, lbl: 'R5' },
+                          { x: 34.57, y: 29.4, w: 5.0, h: 1.6, lbl: 'R6' },
+                        ].map((res) => (
                           <rect
                             key={res.lbl}
                             x={res.x}
@@ -1383,8 +1421,8 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                         ))}
 
                         <rect
-                          x={isRev83 ? '40.15' : '32.65'}
-                          y={isRev83 ? '14.4' : '17.5'}
+                          x="40.15"
+                          y="14.4"
                           width="4.0"
                           height="1.6"
                           rx="0.3"
@@ -1396,9 +1434,9 @@ export const JP8CustomPcbDesigner: React.FC = () => {
 
                       {/* U4: 6N138 Horizontal DIP-8 Optocoupler */}
                       {(() => {
-                        const u4X = isRev83 ? 34.4 : 26.9;
-                        const u4Y = isRev83 ? 17.6 : 24.6;
-                        const u4PinX0 = isRev83 ? 35.8 : 28.3;
+                        const u4X = 34.4;
+                        const u4Y = 17.6;
+                        const u4PinX0 = 35.8;
                         return (
                           <g
                             className="cursor-pointer"
@@ -1475,9 +1513,9 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                         );
                       })()}
 
-                      {/* J_MIDI: Rev 8.3 Polarized JST-XH 3-Pin (2.54mm) Male Header / Rev 8.2 3.5mm Stereo TRS MIDI Jack */}
+                      {/* J_MIDI: Real 10.0x5.8mm Polarized JST-XH 3-Pin (2.54mm) Male Wafer (y=8.2..14.0mm) */}
                       {(() => {
-                        const jmX = isRev83 ? 34.0 : 27.0;
+                        const jmX = 34.0;
                         return (
                           <g
                             className="cursor-pointer"
@@ -1489,44 +1527,37 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                           >
                             <rect
                               x={jmX}
-                              y="3.5"
+                              y="8.2"
                               width="10.0"
-                              height="10.0"
-                              rx="0.55"
-                              fill={isRev83 ? '#1E293B' : '#18181B'}
-                              stroke={selectedComponentRef === 'J_MIDI' ? '#F59E0B' : isRev83 ? '#F8FAFC' : '#FACC15'}
-                              strokeWidth={selectedComponentRef === 'J_MIDI' ? '0.65' : isRev83 ? '0.5' : '0.4'}
+                              height="5.8"
+                              rx="0.5"
+                              fill="#1E293B"
+                              stroke={selectedComponentRef === 'J_MIDI' ? '#F59E0B' : '#F8FAFC'}
+                              strokeWidth={selectedComponentRef === 'J_MIDI' ? '0.65' : '0.45'}
                             />
-                            {isRev83 ? (
-                              /* Polarized JST-XH 3P Male Wafer Keying Slot (North Cable Exit) */
-                              <g>
-                                <rect x={jmX + 2.3} y="3.5" width="5.4" height="1.15" fill="#F8FAFC" />
-                                <rect x={jmX + 0.7} y="4.2" width="8.6" height="8.6" rx="0.3" fill="none" stroke="#FACC15" strokeWidth="0.22" strokeDasharray="0.9,0.5" />
-                              </g>
-                            ) : (
-                              <rect x={jmX + 3.0} y="0.3" width="4.0" height="3.2" rx="0.3" fill="#CBD5E1" />
-                            )}
+                            {/* Polarized JST-XH 3P Male Wafer Keying Slot (North) */}
+                            <g>
+                              <rect x={jmX + 2.3} y="8.2" width="5.4" height="0.95" fill="#F8FAFC" />
+                              <rect x={jmX + 0.6} y="8.8" width="8.8" height="4.6" rx="0.25" fill="none" stroke="#FACC15" strokeWidth="0.2" strokeDasharray="0.9,0.5" />
+                            </g>
                             {showSilkscreen && (
                               <g fontFamily="monospace" textAnchor="middle">
-                                <text x={jmX + 5.0} y={isRev83 ? '6.4' : '5.9'} fontSize="1.22" fontWeight="bold" fill="#FDE047">
-                                  {isRev83 ? '▲ MIDI XH' : '▲ MIDI P2'}
+                                <text
+                                  x={jmX + 5.0}
+                                  y="7.4"
+                                  fontSize="1.15"
+                                  fontWeight="bold"
+                                  fill="#FDE047"
+                                  style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.4px' }}
+                                >
+                                  ▲ MIDI XH
                                 </text>
-                                <text x={jmX + 5.0} y={isRev83 ? '7.95' : '7.7'} fontSize="0.95" fill="#F8FAFC">
-                                  {isRev83 ? 'JST-XH 2.54' : 'J_MIDI TRS'}
-                                </text>
-                                {(isRev83
-                                  ? [
-                                      { x: 36.46, lbl: 'S', fill: '#7DD3FC' },
-                                      { x: 39.0, lbl: 'R', fill: '#FDE047' },
-                                      { x: 41.54, lbl: 'T', fill: '#FDE047' },
-                                    ]
-                                  : [
-                                      { x: jmX + 2.0, lbl: 'S', fill: '#7DD3FC' },
-                                      { x: jmX + 5.0, lbl: 'R', fill: '#FDE047' },
-                                      { x: jmX + 8.0, lbl: 'T', fill: '#FDE047' },
-                                    ]
-                                ).map((p) => (
-                                  <text key={`jmidi-${p.lbl}`} x={p.x} y="9.95" fontSize="1.15" fontWeight="bold" fill={p.fill}>
+                                {[
+                                  { x: 36.46, lbl: 'S', fill: '#7DD3FC' },
+                                  { x: 39.0, lbl: 'R', fill: '#FDE047' },
+                                  { x: 41.54, lbl: 'T', fill: '#FDE047' },
+                                ].map((p) => (
+                                  <text key={`jmidi-${p.lbl}`} x={p.x} y="10.25" fontSize="1.05" fontWeight="bold" fill={p.fill}>
                                     {p.lbl}
                                   </text>
                                 ))}
@@ -1536,10 +1567,9 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                         );
                       })()}
 
-                      {/* REV 8.3 ONLY: REAR USB-C + EXPRESSION PEDAL (A14) + SUSTAIN PEDAL (D33) + 8× EC11 ROTARY ENCODERS */}
-                      {isRev83 && (
-                        <g>
-                          {/* J_USBC: Rear External USB-C Breakout (57.5..71.5, y=3.5..14.0) + P_USB_DM / P_USB_DP */}
+                      {/* REAR USB-C + EXPRESSION PEDAL (A14) + SUSTAIN PEDAL (D33) */}
+                      <g>
+                          {/* J_USBC: Red 6-Pin SparkFun BOB-15100 USB-C Breakout (53.54..75.64, y=0.0..12.3, USB-C shell protrudes to y=-2.2!) */}
                           <g
                             className="cursor-pointer"
                             onClick={() => {
@@ -1548,25 +1578,38 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               setSelectedJumperId(null);
                             }}
                           >
+                            {/* Red BOB-15100 Breakout PCB Body (22.1 x 12.3 mm) */}
                             <rect
-                              x="57.5"
-                              y="3.5"
-                              width="14.0"
-                              height="10.5"
-                              rx="0.7"
-                              fill="#18181B"
-                              stroke={selectedComponentRef === 'J_USBC' ? '#F59E0B' : '#FB923C'}
+                              x="53.54"
+                              y="0.0"
+                              width="22.1"
+                              height="12.3"
+                              rx="0.8"
+                              fill={tftStackMode === 'REMOVED' ? 'none' : '#991B1B'}
+                              fillOpacity={tftStackMode === 'REMOVED' ? 0 : tftStackMode === 'XRAY' ? 0.42 : 0.92}
+                              stroke={selectedComponentRef === 'J_USBC' ? '#F59E0B' : '#F87171'}
                               strokeWidth={selectedComponentRef === 'J_USBC' ? '0.7' : '0.45'}
+                              strokeDasharray={tftStackMode === 'REMOVED' ? '1.6,0.9' : undefined}
                             />
-                            {/* Metallic USB-C Receptacle Bezel pointing North */}
-                            <rect x="60.0" y="0.3" width="9.0" height="3.3" rx="0.9" fill="#CBD5E1" stroke="#475569" strokeWidth="0.25" />
-                            <rect x="61.5" y="1.4" width="6.0" height="1.1" rx="0.4" fill="#0F172A" />
-                            {/* Dedicated D- / D+ Wire Pad Callout Box */}
+                            {tftStackMode !== 'REMOVED' && (
+                              <>
+                                {/* Dual M3 Mounting Ears on BOB-15100 PCB */}
+                                <circle cx="56.4" cy="3.0" r="1.45" fill="#05070B" stroke="#E2E8F0" strokeWidth="0.35" />
+                                <circle cx="72.78" cy="3.0" r="1.45" fill="#05070B" stroke="#E2E8F0" strokeWidth="0.35" />
+                                {/* Onboard 5.1kΩ ("512") CC1/CC2 Pull-Down SMD Resistors */}
+                                <rect x="55.3" y="6.0" width="1.9" height="3.0" rx="0.2" fill="#0F172A" stroke="#CBD5E1" strokeWidth="0.22" />
+                                <rect x="72.0" y="6.0" width="1.9" height="3.0" rx="0.2" fill="#0F172A" stroke="#CBD5E1" strokeWidth="0.22" />
+                                {/* Metallic USB-C Receptacle Shell protruding 2.2 mm NORTH past y = 0 mm (flush with DAC P2!) */}
+                                <rect x="60.09" y="-2.2" width="9.0" height="7.4" rx="0.8" fill="#CBD5E1" stroke="#475569" strokeWidth="0.3" />
+                                <rect x="61.59" y="-1.3" width="6.0" height="1.2" rx="0.4" fill="#0F172A" />
+                              </>
+                            )}
+                            {/* Dedicated D+ / D- Wire Pad Callout Box (x=60.78 / 63.32, y=15.80) */}
                             <rect
-                              x="64.2"
-                              y="15.8"
-                              width="5.8"
-                              height="3.4"
+                              x="59.05"
+                              y="14.2"
+                              width="5.95"
+                              height="3.2"
                               rx="0.4"
                               fill="#0F172A"
                               fillOpacity="0.6"
@@ -1576,37 +1619,59 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                             />
                             {showSilkscreen && (
                               <g fontFamily="monospace" textAnchor="middle">
-                                <text x="64.5" y="6.1" fontSize="1.35" fontWeight="bold" fill="#FDBA74">
+                                <text
+                                  x="64.59"
+                                  y="2.6"
+                                  fontSize="1.25"
+                                  fontWeight="bold"
+                                  fill="#0F172A"
+                                >
                                   ▲ USB-C
                                 </text>
-                                <text x="64.5" y="7.8" fontSize="0.98" fill="#E2E8F0">
-                                  EXTERNA (0 GPIO)
+                                <text
+                                  x="64.59"
+                                  y="4.3"
+                                  fontSize="0.88"
+                                  fontWeight="bold"
+                                  fill="#1E293B"
+                                >
+                                  6P 5.1kΩ
                                 </text>
                                 {[
-                                  { x: 60.78, lbl: '5V', fill: '#FB7185' },
-                                  { x: 63.32, lbl: 'G', fill: '#7DD3FC' },
-                                  { x: 65.86, lbl: 'D-', fill: '#FDBA74' },
-                                  { x: 68.4, lbl: 'D+', fill: '#FDBA74' },
+                                  { x: 58.24, lbl: 'C2', fill: '#CBD5E1' },
+                                  { x: 60.78, lbl: 'D+', fill: '#FDE047' },
+                                  { x: 63.32, lbl: 'D-', fill: '#FDE047' },
+                                  { x: 65.86, lbl: 'C1', fill: '#CBD5E1' },
+                                  { x: 68.4, lbl: 'G', fill: '#7DD3FC' },
+                                  { x: 70.94, lbl: '5V', fill: '#FCA5A5' },
                                 ].map((p) => (
-                                  <text key={`usbc-${p.lbl}`} x={p.x} y="10.0" fontSize="1.08" fontWeight="bold" fill={p.fill}>
+                                  <text
+                                    key={`usbc-${p.lbl}`}
+                                    x={p.x}
+                                    y="8.45"
+                                    fontSize="1.05"
+                                    fontWeight="bold"
+                                    fill={p.fill}
+                                    style={{ paintOrder: 'stroke', stroke: '#450A0A', strokeWidth: '0.35px' }}
+                                  >
                                     {p.lbl}
                                   </text>
                                 ))}
                                 <text
-                                  x="67.1"
-                                  y="20.6"
-                                  fontSize="0.98"
+                                  x="62.05"
+                                  y="18.95"
+                                  fontSize="0.95"
                                   fontWeight="bold"
                                   fill="#FDBA74"
                                   style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.4px' }}
                                 >
-                                  D- D+ TEENSY
+                                  D+ D- TEENSY
                                 </text>
                               </g>
                             )}
                           </g>
 
-                          {/* J_EXP: Rear Expression Pedal Polarized JST-XH 3-Pin Header (2.54mm, 138.0..148.0, y=3.5..13.5) */}
+                          {/* J_EXP: Real 10.0x5.8mm Polarized JST-XH 3-Pin Wafer (138.0..148.0, y=8.2..14.0 — clear of JMP23!) */}
                           <g
                             className="cursor-pointer"
                             onClick={() => {
@@ -1617,30 +1682,34 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                           >
                             <rect
                               x="138.0"
-                              y="3.5"
+                              y="8.2"
                               width="10.0"
-                              height="10.0"
-                              rx="0.55"
+                              height="5.8"
+                              rx="0.5"
                               fill="#1E293B"
                               stroke={selectedComponentRef === 'J_EXP' ? '#F59E0B' : '#F8FAFC'}
-                              strokeWidth={selectedComponentRef === 'J_EXP' ? '0.65' : '0.5'}
+                              strokeWidth={selectedComponentRef === 'J_EXP' ? '0.65' : '0.45'}
                             />
-                            <rect x="140.3" y="3.5" width="5.4" height="1.15" fill="#F8FAFC" />
-                            <rect x="138.7" y="4.2" width="8.6" height="8.6" rx="0.3" fill="none" stroke="#FB923C" strokeWidth="0.22" strokeDasharray="0.9,0.5" />
+                            <rect x="140.3" y="8.2" width="5.4" height="0.95" fill="#F8FAFC" />
+                            <rect x="138.6" y="8.8" width="8.8" height="4.6" rx="0.25" fill="none" stroke="#FB923C" strokeWidth="0.2" strokeDasharray="0.9,0.5" />
                             {showSilkscreen && (
                               <g fontFamily="monospace" textAnchor="middle">
-                                <text x="143.0" y="6.4" fontSize="1.2" fontWeight="bold" fill="#FDBA74">
-                                  ▲ EXP XH
-                                </text>
-                                <text x="143.0" y="7.95" fontSize="0.92" fill="#F8FAFC">
-                                  A14 · 2.54
+                                <text
+                                  x="143.0"
+                                  y="15.8"
+                                  fontSize="1.05"
+                                  fontWeight="bold"
+                                  fill="#FDBA74"
+                                  style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.4px' }}
+                                >
+                                  EXP XH · A14
                                 </text>
                                 {[
                                   { x: 140.46, lbl: 'T', fill: '#FDBA74' },
                                   { x: 143.0, lbl: 'R', fill: '#FB7185' },
                                   { x: 145.54, lbl: 'S', fill: '#7DD3FC' },
                                 ].map((p) => (
-                                  <text key={`jexp-${p.lbl}`} x={p.x} y="9.95" fontSize="1.15" fontWeight="bold" fill={p.fill}>
+                                  <text key={`jexp-${p.lbl}`} x={p.x} y="10.25" fontSize="1.05" fontWeight="bold" fill={p.fill}>
                                     {p.lbl}
                                   </text>
                                 ))}
@@ -1648,7 +1717,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                             )}
                           </g>
 
-                          {/* J_SUS: Rear Sustain Pedal Polarized JST-XH 3-Pin Header (2.54mm, 154.0..164.0, y=3.5..13.5) */}
+                          {/* J_SUS: Real 10.0x5.8mm Polarized JST-XH 3-Pin Wafer (154.0..164.0, y=8.2..14.0) */}
                           <g
                             className="cursor-pointer"
                             onClick={() => {
@@ -1659,43 +1728,45 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                           >
                             <rect
                               x="154.0"
-                              y="3.5"
+                              y="8.2"
                               width="10.0"
-                              height="10.0"
-                              rx="0.55"
+                              height="5.8"
+                              rx="0.5"
                               fill="#1E293B"
                               stroke={selectedComponentRef === 'J_SUS' ? '#F59E0B' : '#F8FAFC'}
-                              strokeWidth={selectedComponentRef === 'J_SUS' ? '0.65' : '0.5'}
+                              strokeWidth={selectedComponentRef === 'J_SUS' ? '0.65' : '0.45'}
                             />
-                            <rect x="156.3" y="3.5" width="5.4" height="1.15" fill="#F8FAFC" />
-                            <rect x="154.7" y="4.2" width="8.6" height="8.6" rx="0.3" fill="none" stroke="#FB923C" strokeWidth="0.22" strokeDasharray="0.9,0.5" />
+                            <rect x="156.3" y="8.2" width="5.4" height="0.95" fill="#F8FAFC" />
+                            <rect x="154.6" y="8.8" width="8.8" height="4.6" rx="0.25" fill="none" stroke="#FB923C" strokeWidth="0.2" strokeDasharray="0.9,0.5" />
                             {showSilkscreen && (
                               <g fontFamily="monospace" textAnchor="middle">
-                                <text x="159.0" y="6.4" fontSize="1.2" fontWeight="bold" fill="#FDBA74">
-                                  ▲ SUS XH
-                                </text>
-                                <text x="159.0" y="7.95" fontSize="0.92" fill="#F8FAFC">
-                                  D33 · 2.54
+                                <text
+                                  x="159.0"
+                                  y="15.8"
+                                  fontSize="1.05"
+                                  fontWeight="bold"
+                                  fill="#FDBA74"
+                                  style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.4px' }}
+                                >
+                                  SUS XH · D33
                                 </text>
                                 {[
                                   { x: 156.46, lbl: 'T', fill: '#FDBA74' },
                                   { x: 159.0, lbl: 'R', fill: '#64748B' },
                                   { x: 161.54, lbl: 'S', fill: '#7DD3FC' },
                                 ].map((p) => (
-                                  <text key={`jsus-${p.lbl}`} x={p.x} y="9.95" fontSize="1.15" fontWeight="bold" fill={p.fill}>
+                                  <text key={`jsus-${p.lbl}`} x={p.x} y="10.25" fontSize="1.05" fontWeight="bold" fill={p.fill}>
                                     {p.lbl}
                                   </text>
                                 ))}
                               </g>
                             )}
                           </g>
-                        </g>
-                      )}
+                      </g>
                       </g>
 
-                      {/* 8× Universal Infinite Rotary Encoders EC11 (enc.cx already shifted to 33.5 / 166.5 on 200x150mm!) */}
-                      {isRev83 && (
-                        <g>
+                      {/* 8× Universal Infinite Rotary Encoders EC11 (enc.cx already positioned at 33.5 / 166.5 on 200x150mm) */}
+                      <g>
                           {REV83_ENCODER_SPECS.map((enc) => {
                             const wingRef = enc.side === 'LEFT' ? 'ENC_L' : 'ENC_R';
                             const isWingSel = selectedComponentRef === wingRef;
@@ -1770,17 +1841,16 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               </g>
                             );
                           })}
-                        </g>
-                      )}
+                      </g>
 
-                      {/* TOP-SIDE WIRE JUMPERS */}
-                      {showJumpers && (
-                        <g>
+                      {/* TOP-SIDE LAYER: 1-Face Wire Jumpers OR 2-Face PTH Top Copper (F.Cu) Traces */}
+                      {!isDoubleSided && showJumpers && (
+                        <g data-testid="single-sided-jumpers-layer">
                           {mainJumpers.filter((jmp) => {
                             if (tftStackMode === 'MOUNTED') {
                               const midX = (jmp.x1Mm + jmp.x2Mm) / 2;
                               const midY = (jmp.y1Mm + jmp.y2Mm) / 2;
-                              const sx = isRev83 ? 10.0 : 0.0;
+                              const sx = 10.0;
                               const underTftGlass = midX > 52.5 + sx && midX < 127.5 + sx && midY > 50.5 && midY < 99.5;
                               if (underTftGlass) return false;
                             }
@@ -1838,8 +1908,39 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                         </g>
                       )}
 
+                      {isDoubleSided && showTopCopper && (
+                        <g data-testid="double-sided-fcu-layer">
+                          {doubleSidedRouting.topTraces.map((tr) => {
+                            const isSel = selectedJumperId === tr.sourceJumperId;
+                            const highlighted =
+                              activeNetId
+                                ? tr.netId === activeNetId
+                                : activeGroup === 'ALL' || tr.group === activeGroup;
+                            return (
+                              <polyline
+                                key={tr.id}
+                                points={tr.points.map((pt) => `${pt.xMm},${pt.yMm}`).join(' ')}
+                                fill="none"
+                                stroke={isSel ? '#FDE047' : '#FB7185'}
+                                strokeWidth={isSel ? tr.widthMm + 0.35 : tr.widthMm}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                opacity={highlighted ? 0.94 : 0.16}
+                                className="cursor-pointer transition-opacity"
+                                onClick={() => {
+                                  setSelectedJumperId(isSel ? null : tr.sourceJumperId);
+                                  setSelectedTraceId(null);
+                                }}
+                              >
+                                <title>{`${tr.labelPt} (${tr.netId} · ${tr.widthMm.toFixed(2)} mm F.Cu)`}</title>
+                              </polyline>
+                            );
+                          })}
+                        </g>
+                      )}
+
                       {/* ELEVATED LAYER (+8.5mm): U1 Teensy 4.1, U3 DAC, U5 Red TFT, AND SW_BANK Modular Daughterboard */}
-                      <g transform={isRev83 ? 'translate(10, 0)' : undefined}>
+                      <g transform="translate(10, 0)">
                       {/* U1: Teensy 4.1 (2x24 Female Headers — ALL 48 Pin Names & Numbers Labeled!) */}
                       <g
                         className="cursor-pointer"
@@ -1897,15 +1998,14 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               { l: '34', a: false, enc: true, exp: false },
                               { l: '33', a: false, enc: false, exp: true },
                             ].map((pin, idx) => {
-                              const activeNow = pin.a || (isRev83 && (pin.enc || pin.exp));
-                              const fillNow =
-                                isRev83 && pin.exp
-                                  ? '#FDBA74'
-                                  : isRev83 && pin.enc
-                                    ? '#5EEAD4'
-                                    : pin.a
-                                      ? '#FDE047'
-                                      : '#A7F3D0';
+                              const activeNow = pin.a || pin.enc || pin.exp;
+                              const fillNow = pin.exp
+                                ? '#FDBA74'
+                                : pin.enc
+                                  ? '#5EEAD4'
+                                  : pin.a
+                                    ? '#FDE047'
+                                    : '#A7F3D0';
                               return (
                                 <text
                                   key={`u1-top-${idx}`}
@@ -1938,9 +2038,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               fill="#A7F3D0"
                               style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.4px' }}
                             >
-                              {isRev83
-                                ? 'USB-C ▲ · 16 ENC + EXP + SUS · 11 LIVRES · ▶ SD'
-                                : 'USB ◀ · 2×24 Fêmea (+8.5mm) · ▶ SD'}
+                              USB-C ▲ · 16 ENC + EXP + SUS · 11 LIVRES · ▶ SD
                             </text>
 
                             {/* Bottom 24 Teensy 4.1 Pins (left -> right): G, 0..12, 3V, 24..32 */}
@@ -1970,9 +2068,8 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               { l: '31', a: false, enc: true },
                               { l: '32', a: false, enc: true },
                             ].map((pin, idx) => {
-                              const activeNow = pin.a || (isRev83 && pin.enc);
-                              const fillNow =
-                                isRev83 && pin.enc ? '#5EEAD4' : pin.a ? '#FDE047' : '#A7F3D0';
+                              const activeNow = pin.a || pin.enc;
+                              const fillNow = pin.enc ? '#5EEAD4' : pin.a ? '#FDE047' : '#A7F3D0';
                               return (
                                 <text
                                   key={`u1-bot-${idx}`}
@@ -1991,7 +2088,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                         )}
                       </g>
 
-                      {/* U3: Purple DAC GY-PCM5102A (TOP-RIGHT — Jack Pointing NORTH/UP, 1x6 Right + 1x9 Bottom Labeled!) */}
+                      {/* U3: Purple DAC GY-PCM5102A (Real 32x17mm KiCad Footprint @ y=0.5, P2 Barrel Protruding -2.4mm NORTH!) */}
                       <g
                         className="cursor-pointer"
                         onClick={() => {
@@ -2001,10 +2098,10 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                         }}
                       >
                         <rect
-                          x="98.5"
-                          y="3.5"
-                          width="31.5"
-                          height="21.8"
+                          x="98.0"
+                          y="0.5"
+                          width="32.0"
+                          height="17.0"
                           rx="1.0"
                           fill={tftStackMode === 'REMOVED' ? 'none' : '#4C1D95'}
                           fillOpacity={tftStackMode === 'REMOVED' ? 0 : tftStackMode === 'XRAY' ? 0.36 : 0.92}
@@ -2014,17 +2111,18 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                         />
                         {tftStackMode !== 'REMOVED' && (
                           <>
-                            <rect x="101.2" y="3.5" width="6.4" height="8.5" fill="#0F172A" fillOpacity={tftStackMode === 'XRAY' ? 0.65 : 1} stroke="#CBD5E1" strokeWidth="0.3" />
-                            <rect x="102.5" y="0.3" width="3.8" height="3.2" rx="0.3" fill="#CBD5E1" />
+                            <rect x="100.8" y="0.5" width="6.4" height="8.5" fill="#0F172A" fillOpacity={tftStackMode === 'XRAY' ? 0.65 : 1} stroke="#CBD5E1" strokeWidth="0.3" />
+                            {/* Cylindrical 3.5mm P2 Barrel protruding 2.4 mm NORTH past y = 0 mm (flush with USB-C shell!) */}
+                            <rect x="102.1" y="-2.4" width="3.8" height="2.9" rx="0.35" fill="#CBD5E1" stroke="#475569" strokeWidth="0.25" />
                           </>
                         )}
                         {showSilkscreen && (
                           <g fontFamily="monospace">
                             <text
-                              x="114.6"
-                              y="13.8"
+                              x="116.8"
+                              y="6.2"
                               textAnchor="middle"
-                              fontSize="1.5"
+                              fontSize="1.45"
                               fontWeight="bold"
                               fill="#F5F3FF"
                               style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.4px' }}
@@ -2032,27 +2130,27 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               U3 · GY-PCM5102A
                             </text>
                             <text
-                              x="114.6"
-                              y="15.9"
+                              x="116.8"
+                              y="8.3"
                               textAnchor="middle"
-                              fontSize="1.12"
+                              fontSize="1.05"
                               fill="#E9D5FF"
                               style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.35px' }}
                             >
-                              ▲ ÁUDIO P2 · SCK=G
+                              ▲ P2 (-2.4mm) · SCK=G
                             </text>
                             <text
-                              x="114.6"
-                              y="18.0"
+                              x="116.8"
+                              y="10.4"
                               textAnchor="middle"
-                              fontSize="1.12"
+                              fontSize="1.08"
                               fontWeight="bold"
                               fill="#FDE047"
                               style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.35px' }}
                             >
                               3(XSMT)=5 · 1,2,4=G
                             </text>
-                            {/* Exact physical 1x6 right header pinout: VIN, GND, LCK, DIN, BCK, SCK (outside right edge, zero clash with Pin 1) */}
+                            {/* Exact physical 1x6 right header pinout (y = 2.50..15.20): VIN, GND, LCK, DIN, BCK, SCK */}
                             {[
                               { lbl: 'VIN', fill: '#FB7185' },
                               { lbl: 'GND', fill: '#7DD3FC' },
@@ -2064,9 +2162,9 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               <text
                                 key={`u3-r-${pin.lbl}`}
                                 x="130.7"
-                                y={Number((8.3 + idx * 2.54 + 0.42).toFixed(2))}
+                                y={Number((2.5 + idx * 2.54 + 0.42).toFixed(2))}
                                 textAnchor="start"
-                                fontSize="1.2"
+                                fontSize="1.18"
                                 fontWeight="bold"
                                 fill={pin.fill}
                                 style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.45px' }}
@@ -2074,14 +2172,14 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                                 {pin.lbl}
                               </text>
                             ))}
-                            {/* Exact physical 1x9 bottom silkscreen order (2.54mm perfboard grid: 1 hole below SCK, 1 empty hole left of column): L G R G 5 4 3 2 1 */}
+                            {/* Exact real KiCad 1x9 bottom pinout (y = 15.84 = SCK + 0.64; 1:FLT at x = 121.65 = SCK - 6.35): L G R G 5 4 3 2 1 */}
                             {['L', 'G', 'R', 'G', '5', '4', '3', '2', '1'].map((lbl, idx) => (
                               <text
                                 key={`${lbl}-${idx}`}
-                                x={Number((102.6 + idx * 2.54).toFixed(2))}
-                                y="21.95"
+                                x={Number((101.33 + idx * 2.54).toFixed(2))}
+                                y="14.1"
                                 textAnchor="middle"
-                                fontSize="1.12"
+                                fontSize="1.1"
                                 fontWeight="bold"
                                 fill={lbl === '5' || lbl === '3' ? '#FDE047' : lbl === 'G' || lbl === '4' || lbl === '2' || lbl === '1' ? '#7DD3FC' : '#CBD5E1'}
                                 style={{ paintOrder: 'stroke', stroke: '#05070B', strokeWidth: '0.35px' }}
@@ -2160,7 +2258,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                             fill="#FCA5A5"
                             style={{ paintOrder: 'stroke', stroke: '#090D14', strokeWidth: '0.5px' }}
                           >
-                            U5 · TELA TFT 2.8&quot; NO CENTRO EXATO ({isRev83 ? '100' : '90'}×75mm · J2 DIR. · 1:VCC BASE)
+                            U5 · TELA TFT 2.8&quot; NO CENTRO EXATO (100×75mm · J2 DIR. · 1:VCC BASE)
                           </text>
                         )}
                       </g>
@@ -2253,7 +2351,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                     {mainPads
                       .filter((p) => {
                         if (!isMirrored && !isTonerMode && tftStackMode === 'MOUNTED') {
-                          const sx = isRev83 ? 10.0 : 0.0;
+                          const sx = 10.0;
                           const underTftGlass =
                             p.refDes !== 'U5' &&
                             p.xMm > 52.5 + sx &&
@@ -2267,6 +2365,10 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                         return true;
                       })
                       .map((p) => {
+                        const isJumperPad = p.refDes.startsWith('JMP');
+                        const isTentedVia = isDoubleSided && isJumperPad;
+                        const renderDiameter = isTentedVia ? DOUBLE_SIDED_VIA_PAD_MM : p.padDiameterMm;
+                        const renderDrill = isTentedVia ? DOUBLE_SIDED_VIA_DRILL_MM : p.drillMm;
                         const isNetActive = activeNetId === p.netId;
                         const isHovered = hoveredPad?.id === p.id;
                         const padColor = isTonerMode
@@ -2275,19 +2377,25 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                             ? '#FFFFFF'
                             : isNetActive
                               ? '#FDE047'
-                              : p.refDes.startsWith('JMP')
-                                ? '#FB923C'
-                                : p.refDes.startsWith('J_BTN')
-                                  ? '#34D399'
-                                  : p.refDes.startsWith('ENC')
-                                    ? '#2DD4BF'
-                                    : p.refDes === 'J_USBC' || p.refDes === 'P_USB' || p.refDes === 'J_EXP' || p.refDes === 'J_SUS'
-                                      ? '#FB923C'
-                                      : p.netId === 'VCC_3V3'
-                                        ? '#FB7185'
-                                        : p.netId === 'GND'
-                                          ? '#94A3B8'
-                                          : '#EAB308';
+                              : isTentedVia
+                                ? solderMask === 'CLASSIC_GREEN'
+                                  ? '#228752'
+                                  : solderMask === 'MATTE_BLACK'
+                                    ? '#334155'
+                                    : '#B45309'
+                                : isJumperPad
+                                  ? '#FB923C'
+                                  : p.refDes.startsWith('J_BTN')
+                                    ? '#34D399'
+                                    : p.refDes.startsWith('ENC')
+                                      ? '#2DD4BF'
+                                      : p.refDes === 'J_USBC' || p.refDes === 'P_USB' || p.refDes === 'J_EXP' || p.refDes === 'J_SUS'
+                                        ? '#FB923C'
+                                        : p.netId === 'VCC_3V3'
+                                          ? '#FB7185'
+                                          : p.netId === 'GND'
+                                            ? '#94A3B8'
+                                            : '#EAB308';
                         return (
                           <g
                             key={p.id}
@@ -2327,10 +2435,10 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                           >
                             {p.shape === 'rect' ? (
                               <rect
-                                x={p.xMm - p.padDiameterMm / 2}
-                                y={p.yMm - p.padDiameterMm / 2}
-                                width={p.padDiameterMm}
-                                height={p.padDiameterMm}
+                                x={p.xMm - renderDiameter / 2}
+                                y={p.yMm - renderDiameter / 2}
+                                width={renderDiameter}
+                                height={renderDiameter}
                                 rx="0.22"
                                 fill={padColor}
                                 stroke={isTonerMode ? 'none' : '#090D14'}
@@ -2340,45 +2448,38 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               <circle
                                 cx={p.xMm}
                                 cy={p.yMm}
-                                r={p.padDiameterMm / 2}
+                                r={renderDiameter / 2}
                                 fill={padColor}
-                                stroke={isTonerMode ? 'none' : '#090D14'}
+                                stroke={isTonerMode ? 'none' : isTentedVia ? '#0B2E1B' : '#090D14'}
                                 strokeWidth="0.15"
                               />
                             )}
                             <circle
                               cx={p.xMm}
                               cy={p.yMm}
-                              r={isTonerMode ? 0.325 : p.drillMm / 2}
-                              fill={isTonerMode ? '#FFFFFF' : '#05070B'}
+                              r={isTonerMode ? 0.325 : renderDrill / 2}
+                              fill={isTonerMode ? '#FFFFFF' : isTentedVia ? maskTheme.boardFill : '#05070B'}
                             />
                           </g>
                         );
                       })}
                   </g>
 
-                  {/* Rev 8.3 Heavy Etch-Safe Copper Cartouche ("KOSKY" + "JP-8 Synth - Rev 8.3") */}
-                  {isRev83 && (isTonerMode || isMirrored || showSilkscreen || showBottomCopper) && (() => {
-                    const useMirroredCopper = isTonerMode || isMirrored || !showSilkscreen;
+                  {/* Rev 8.3 Subtle Embossed Copper Relief Cartouche ("KOSKY" + "JP-8 Synth - Rev 8.3") */}
+                  {(isTonerMode || isMirrored || showSilkscreen || showBottomCopper || showTopCopper) && (() => {
+                    const useMirroredCopper = isTonerMode || isMirrored;
                     const logo = useMirroredCopper ? rev83CopperLogoMirrored : rev83CopperLogoNormal;
-                    const strokeColor = isTonerMode
-                      ? '#000000'
-                      : isMirrored || !showSilkscreen
-                        ? solderMask === 'RAW_COPPER'
-                          ? '#FBBF24'
-                          : maskTheme.copperColor
-                        : solderMask === 'RAW_COPPER'
-                          ? '#FDE68A'
-                          : '#FDE047';
-                    return (
-                      <g
-                        data-testid="rev83-kosky-copper-logo"
-                        data-mirrored={useMirroredCopper ? 'true' : 'false'}
-                        opacity={isTonerMode ? 1 : 0.96}
-                      >
-                        <title>
-                          KOSKY · JP-8 Synth - Rev 8.3 (Cobre grosso 0.62–1.10mm p/ corrosão em percloreto; já espelhado no fotolito!)
-                        </title>
+
+                    // Subtle embossed copper-under-solder-mask palette (no bright silkscreen ink!)
+                    const reliefPalette =
+                      solderMask === 'CLASSIC_GREEN'
+                        ? { shadow: '#072716', main: '#1C7846', highlight: '#4ADE80', opacity: 0.72 }
+                        : solderMask === 'MATTE_BLACK'
+                          ? { shadow: '#07090E', main: '#252F42', highlight: '#64748B', opacity: 0.78 }
+                          : { shadow: '#2E1608', main: '#D97706', highlight: '#FDE68A', opacity: 0.9 };
+
+                    const renderLogoStrokes = (stroke: string, dx = 0, dy = 0, strokeOpacity = 1) => (
+                      <g transform={dx !== 0 || dy !== 0 ? `translate(${dx} ${dy})` : undefined} opacity={strokeOpacity}>
                         <rect
                           x={logo.cartouche.xMm}
                           y={logo.cartouche.yMm}
@@ -2387,7 +2488,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                           rx={logo.cartouche.rxMm}
                           ry={logo.cartouche.rxMm}
                           fill="none"
-                          stroke={strokeColor}
+                          stroke={stroke}
                           strokeWidth={logo.cartouche.strokeWidthMm}
                         />
                         {logo.strokes
@@ -2397,7 +2498,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               key={st.id}
                               points={st.points.map((pt) => `${pt.xMm},${pt.yMm}`).join(' ')}
                               fill="none"
-                              stroke={strokeColor}
+                              stroke={stroke}
                               strokeWidth={st.widthMm}
                               strokeLinecap="round"
                               strokeLinejoin="round"
@@ -2405,25 +2506,31 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                           ))}
                       </g>
                     );
+
+                    return (
+                      <g
+                        data-testid="rev83-kosky-copper-logo"
+                        data-mirrored={useMirroredCopper ? 'true' : 'false'}
+                        data-finish={isTonerMode ? 'TONER_BW' : 'COPPER_RELIEF_UNDER_MASK'}
+                      >
+                        <title>
+                          {isTonerMode
+                            ? 'KOSKY · JP-8 Synth - Rev 8.4 (Cobre grosso 0.62–1.10mm p/ corrosão em percloreto; espelhado no fotolito)'
+                            : 'KOSKY · JP-8 Synth - Rev 8.4 (Relevo sutil de cobre sob a máscara anti-solda — sem abertura de máscara nem serigrafia)'}
+                        </title>
+                        {isTonerMode ? (
+                          renderLogoStrokes('#000000', 0, 0, 1)
+                        ) : (
+                          <>
+                            {renderLogoStrokes(reliefPalette.shadow, 0.22, 0.26, 0.7)}
+                            {renderLogoStrokes(reliefPalette.highlight, -0.14, -0.14, 0.28)}
+                            {renderLogoStrokes(reliefPalette.main, 0, 0, reliefPalette.opacity)}
+                          </>
+                        )}
+                      </g>
+                    );
                   })()}
 
-                  {/* Bottom-Right Board Silkscreen / Copper Signature (Rev 8.2 preserved intact) */}
-                  {!isRev83 && (showSilkscreen || isTonerMode) && (
-                    <text
-                      x="148.0"
-                      y="146.0"
-                      textAnchor="middle"
-                      fontFamily="monospace"
-                      fontSize={isTonerMode ? '2.2' : '1.85'}
-                      fontWeight={isTonerMode ? 'bold' : 'normal'}
-                      fill={isTonerMode ? '#000000' : '#CBD5E1'}
-                      opacity={isTonerMode ? 1 : 0.92}
-                    >
-                      {isTonerMode
-                        ? 'JP-8 REV 8.2 · MÃE 1 FACE'
-                        : 'JP-8 TEENSY 4.1 · REV 8.2 · 1 FACE (B.Cu)'}
-                    </text>
-                  )}
                 </g>
               </svg>
             )}
@@ -2520,14 +2627,18 @@ export const JP8CustomPcbDesigner: React.FC = () => {
               </div>
               <div className="flex items-center justify-between px-2 py-1 rounded bg-orange-950/40 border border-orange-500/40 text-orange-200">
                 <span>
-                  {isRev83
-                    ? `U2 MCP (16/16) + 8× EC11 + ${mainJumpers.length} Jumpers`
-                    : `U2 MCP23017 + ${mainJumpers.length} Jumpers + Barras Fêmea`}
+                  {isDoubleSided
+                    ? 'U2 MCP (16/16) + 8× EC11 · 0 Jumpers (F.Cu PTH)'
+                    : `U2 MCP (16/16) + 8× EC11 + ${mainJumpers.length} Jumpers`}
                 </span>
                 <span>0 – 8.5 mm</span>
               </div>
               <div className="flex items-center justify-between px-2 py-1 rounded bg-sky-950/50 border border-sky-500/40 text-sky-200">
-                <span>Placa Mãe 1 Face B.Cu ({isRev83 ? 'Rev 8.3' : 'Rev 8.2'})</span>
+                <span>
+                  {isDoubleSided
+                    ? 'Placa Mãe 2 Faces PTH (F.Cu + B.Cu · Rev 8.4)'
+                    : 'Placa Mãe 1 Face B.Cu (Rev 8.4)'}
+                </span>
                 <span>1.6 mm</span>
               </div>
             </div>
@@ -2573,30 +2684,39 @@ export const JP8CustomPcbDesigner: React.FC = () => {
               <span>
                 {isSubboard
                   ? 'DRC Placa Filha Botões (76×38 mm)'
-                  : `DRC Placa Mãe ${isRev83 ? 'Rev 8.3' : 'Rev 8.2'} (${mainSpec.widthMm.toFixed(0)}×${mainSpec.heightMm.toFixed(0)} mm)`}
+                  : `DRC Placa Mãe Rev 8.4 (${mainSpec.widthMm.toFixed(0)}×${mainSpec.heightMm.toFixed(0)} mm)`}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-1.5 text-xs font-mono tabular-nums">
               <div className="p-2 rounded bg-slate-900 border border-slate-800">
                 <div className="text-[10px] text-slate-400">Cruzamentos / Curtos</div>
                 <div className="text-emerald-400 font-semibold">
-                  {activeDrc.sameLayerCrossings.length + activeDrc.foreignPadCollisions.length} erros
+                  {activeDrc.sameLayerCrossings.length +
+                    activeDrc.foreignPadCollisions.length +
+                    (isDoubleSided && !isSubboard ? doubleSidedDrc.crossings + doubleSidedDrc.violations.length : 0)}{' '}
+                  erros
                 </div>
               </div>
               <div className="p-2 rounded bg-slate-900 border border-slate-800">
                 <div className="text-[10px] text-slate-400">Jumpers / Vias</div>
                 <div className="text-slate-100 font-semibold">
-                  {activeDrc.totalJumpers} fios / 0 vias
+                  {isDoubleSided
+                    ? isSubboard
+                      ? '0 fios / PTH'
+                      : `0 fios / ${doubleSidedRouting.vias.length} vias`
+                    : `${activeDrc.totalJumpers} fios / 0 vias`}
                 </div>
               </div>
               <div className="p-2 rounded bg-slate-900 border border-slate-800">
-                <div className="text-[10px] text-slate-400">Trilha / Ilha Mín.</div>
+                <div className="text-[10px] text-slate-400">Trilhas (Min–Máx)</div>
                 <div className="text-slate-100 font-semibold">
-                  {isSubboard ? '0.65 / 2.00 mm' : '0.55 / 1.85 mm'}
+                  {isSubboard ? '1.60–2.80 mm' : '0.85–2.80 mm'}
                 </div>
               </div>
               <div className="p-2 rounded bg-slate-900 border border-slate-800">
-                <div className="text-[10px] text-slate-400">Dimensões (1 Face)</div>
+                <div className="text-[10px] text-slate-400">
+                  Dimensões ({isDoubleSided ? '2 Faces PTH' : '1 Face'})
+                </div>
                 <div className="text-slate-100 font-semibold">
                   {activeSpec.widthMm.toFixed(0)} × {activeSpec.heightMm.toFixed(0)} mm
                 </div>
@@ -2606,9 +2726,21 @@ export const JP8CustomPcbDesigner: React.FC = () => {
         </aside>
       </div>
 
-      {/* Bottom Engineering Specifications Tabs (Jumpers / BOM / Netlist / Toner Transfer Guide) */}
+      {/* Bottom Engineering Specifications Tabs (Fábrica TEC-CI Gerber / Jumpers / BOM / Netlist / Toner Guide) */}
       <div className="border-t border-slate-800 bg-[#090C14]">
         <div className="px-5 border-b border-slate-800 flex flex-wrap items-center gap-6 text-xs">
+          <button
+            type="button"
+            data-testid="tab-fab-gerber"
+            onClick={() => setActiveSpecTab('FAB_GERBER')}
+            className={`py-3 font-semibold border-b-2 transition-colors cursor-pointer ${
+              activeSpecTab === 'FAB_GERBER'
+                ? 'border-emerald-400 text-emerald-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Fábrica / TEC-CI (Gerber .ZIP · 1 &amp; 2 Faces)
+          </button>
           <button
             type="button"
             onClick={() => setActiveSpecTab('JUMPERS')}
@@ -2618,7 +2750,9 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            Mapa dos {mainJumpers.length} Jumpers (Placa Mãe · Botões: 0)
+            {isDoubleSided
+              ? `Rotas F.Cu (${doubleSidedRouting.topTraces.length} trilhas · 0 Jumpers)`
+              : `Mapa dos ${mainJumpers.length} Jumpers (Placa Mãe · Botões: 0)`}
           </button>
           <button
             type="button"
@@ -2656,6 +2790,148 @@ export const JP8CustomPcbDesigner: React.FC = () => {
         </div>
 
         <div className="p-5 overflow-x-auto">
+          {activeSpecTab === 'FAB_GERBER' && (
+            <div className="space-y-5 text-xs" data-testid="panel-fab-gerber">
+              {/* 4 One-Click Factory .ZIP Packages (1 Face & 2 Faces PTH for Mainboard & Daughterboard) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                {(
+                  [
+                    {
+                      board: 'MAIN' as PcbFabBoardTarget,
+                      mode: 'SINGLE_SIDED' as PcbFabLayerMode,
+                      title: `Placa Mãe · 1 Face Simples`,
+                      subtitle: `${mainSpec.widthMm.toFixed(0)}×${mainSpec.heightMm.toFixed(0)} mm · B.Cu + Máscara + Legenda + ${mainJumpers.length} Jumpers`,
+                      badge: '1 FACE',
+                      accent: 'border-emerald-500/40 hover:border-emerald-400',
+                      btnBg: 'bg-emerald-400 hover:bg-emerald-300 text-slate-950',
+                      testId: 'btn-dl-gerber-main-1f',
+                    },
+                    {
+                      board: 'MAIN' as PcbFabBoardTarget,
+                      mode: 'DOUBLE_SIDED_PTH' as PcbFabLayerMode,
+                      title: `Placa Mãe · 2 Faces PTH`,
+                      subtitle: `${mainSpec.widthMm.toFixed(0)}×${mainSpec.heightMm.toFixed(0)} mm · F.Cu + B.Cu · 0 Jumpers · ${doubleSidedRouting.vias.length} vias tentadas`,
+                      badge: '2 FACES · 0 JMP',
+                      accent: 'border-rose-500/40 hover:border-rose-400',
+                      btnBg: 'bg-rose-400 hover:bg-rose-300 text-slate-950',
+                      testId: 'btn-dl-gerber-main-2f',
+                    },
+                    {
+                      board: 'BUTTON_SUB' as PcbFabBoardTarget,
+                      mode: 'SINGLE_SIDED' as PcbFabLayerMode,
+                      title: 'Placa Filha Botões · 1 Face',
+                      subtitle: '76×38 mm · B.Cu + Máscara + Legenda · 0 Jumpers',
+                      badge: '1 FACE',
+                      accent: 'border-slate-700 hover:border-emerald-400/60',
+                      btnBg: 'bg-slate-200 hover:bg-white text-slate-950',
+                      testId: 'btn-dl-gerber-sub-1f',
+                    },
+                    {
+                      board: 'BUTTON_SUB' as PcbFabBoardTarget,
+                      mode: 'DOUBLE_SIDED_PTH' as PcbFabLayerMode,
+                      title: 'Placa Filha Botões · 2 Faces PTH',
+                      subtitle: '76×38 mm · F.Cu + B.Cu PTH (solda dupla) · 0 Jumpers',
+                      badge: '2 FACES PTH',
+                      accent: 'border-slate-700 hover:border-rose-400/60',
+                      btnBg: 'bg-slate-200 hover:bg-white text-slate-950',
+                      testId: 'btn-dl-gerber-sub-2f',
+                    },
+                  ] as const
+                ).map((card) => (
+                  <div
+                    key={card.testId}
+                    className={`p-3.5 rounded-lg bg-slate-900/70 border ${card.accent} flex flex-col justify-between gap-3 transition-colors`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-100">{card.title}</span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-200">
+                          {card.badge}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-snug">{card.subtitle}</p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={card.testId}
+                      onClick={() => handleExportGerberZip(card.board, card.mode)}
+                      className={`w-full px-3 py-1.5 rounded-md font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${card.btnBg}`}
+                    >
+                      <Package className="w-3.5 h-3.5" />
+                      Baixar .ZIP (TEC-CI)
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Two-column DFM Compliance & Active ZIP Manifest */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded-lg bg-slate-900/60 border border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-emerald-300">
+                      Conformidade DFM — TEC-CI (tec-ci.com.br) &amp; Padrão Industrial
+                    </span>
+                    <span className="font-mono text-[11px] text-emerald-400">RS-274X · MM 4.6</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums">
+                    <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
+                      <div className="text-slate-400">Trilha Mínima</div>
+                      <div className="text-emerald-300 font-semibold">
+                        {activeSpec.minTrackMm.toFixed(2)} mm (TEC-CI ≥ {TECCI_DFM_CAPABILITY.minTrackMm.toFixed(2)})
+                      </div>
+                    </div>
+                    <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
+                      <div className="text-slate-400">Isolação Mínima</div>
+                      <div className="text-emerald-300 font-semibold">
+                        {activeSpec.minClearanceMm.toFixed(2)} mm (TEC-CI ≥ {TECCI_DFM_CAPABILITY.minClearanceMm.toFixed(2)})
+                      </div>
+                    </div>
+                    <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
+                      <div className="text-slate-400">Brocas Excellon (passo 0,05)</div>
+                      <div className="text-emerald-300 font-semibold">
+                        ≥ {Math.min(...activeGerberPackage.drillSummary.map((d) => d.diameterMm)).toFixed(2)} mm (TEC-CI ≥ {TECCI_DFM_CAPABILITY.minDrillMm.toFixed(2)})
+                      </div>
+                    </div>
+                    <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
+                      <div className="text-slate-400">Serigrafia (.GTO)</div>
+                      <div className="text-emerald-300 font-semibold">
+                        {SILKSCREEN_STROKE_MM.toFixed(2)} mm (TEC-CI 0,25–0,40)
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    <span className="text-amber-300 font-semibold">Acabamento Logo KOSKY (Relevo Sutil):</span>{' '}
+                    gravado na camada de cobre ({isDoubleSided ? '.GTL + .GBL' : '.GBL'}) <strong className="text-slate-100">sem abertura na máscara anti-solda</strong>{' '}
+                    e sem tinta branca por cima, criando relevo metálico sutil sob o verniz ({fabMaskColorName}). A instrução de não abrir janela sobre o logo vai explícita no{' '}
+                    <code className="font-mono text-emerald-300">LEIA-ME.txt</code>.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-lg bg-slate-900/60 border border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-100">
+                      Conteúdo do .ZIP Ativo ({activeGerberPackage.boardLabelPt})
+                    </span>
+                    <span className="font-mono text-[11px] text-amber-300">
+                      {activeGerberPackage.files.length} arquivos · {isDoubleSided ? '2 Faces PTH' : '1 Face'}
+                    </span>
+                  </div>
+                  <div className="space-y-1 font-mono text-[11px]">
+                    {activeGerberPackage.files.map((f) => (
+                      <div
+                        key={f.filename}
+                        className="flex items-center justify-between gap-2 py-1 border-b border-slate-800/70 last:border-b-0"
+                      >
+                        <span className="text-sky-300 truncate">{f.filename}</span>
+                        <span className="text-slate-400 text-right shrink-0">{f.layerCode}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeSpecTab === 'JUMPERS' && (
             <table className="w-full text-left text-xs border-collapse">
               <thead>
@@ -2762,7 +3038,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
               <div className="p-3.5 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
                 <div className="font-semibold text-amber-300">1. PDF A4 1:1 Pronto para Imprimir (ou SVG)</div>
                 <p className="text-slate-300 leading-relaxed">
-                  Clique em <span className="text-slate-100 font-medium">PDF A4 1:1 ({isRev83 ? '8.3' : '8.2'})</span> para baixar o pacote
+                  Clique em <span className="text-slate-100 font-medium">PDF A4 1:1 (8.4)</span> para baixar o pacote
                   vetorial de 2 páginas em escala exata (<code className="font-mono text-amber-300">Pág. 1</code>: Fotolito B&amp;W{' '}
                   <code className="font-mono text-amber-300">{mainSpec.widthMm.toFixed(0)}×{mainSpec.heightMm.toFixed(0)} mm</code> +{' '}
                   <code className="font-mono text-emerald-300">76×38 mm</code> + réguas X/Y;{' '}
@@ -2773,36 +3049,22 @@ export const JP8CustomPcbDesigner: React.FC = () => {
               </div>
               <div className="p-3.5 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
                 <div className="font-semibold text-emerald-300">
-                  {isRev83 ? '2. Encoders EC11 + USB-C Externa (Sem Micro-USB)' : '2. Pulo do Gato: Pinos Macho na Face Simples'}
+                  2. Encoders EC11 + USB-C 6P BOB-15100 (Alinhada com P2)
                 </div>
-                {isRev83 ? (
-                  <p className="text-slate-300 leading-relaxed">
-                    Os <span className="text-teal-200 font-medium">8 encoders EC11</span> têm rotação (A/B) direto na Teensy e os 8 push-buttons nos pinos livres{' '}
-                    <code className="font-mono text-amber-300">GPA0..GPA7</code> da MCP23017. Para substituir a Micro-USB da Teensy pela porta traseira{' '}
-                    <code className="font-mono text-orange-300">J_USBC</code>, solde apenas 2 fios curtos de{' '}
-                    <code className="font-mono text-orange-300">P_USB_DM / P_USB_DP</code> nos test-pads D- e D+ embaixo da Teensy 4.1 (VBUS +5V e GND já vêm pela placa!).
-                  </p>
-                ) : (
-                  <p className="text-slate-300 leading-relaxed">
-                    Na <span className="text-emerald-200 font-medium">Placa Filha dos 8 Botões (1 face)</span>, insira as duas
-                    barras de pinos macho <code className="font-mono text-amber-300">1×5 (P_BTN_L e P_BTN_R)</code> pelo{' '}
-                    <span className="text-slate-100 font-medium">lado de cima (dos botões)</span> de modo que a ponta longa dos
-                    pinos atravesse para baixo pelo lado cobreado! Assim o plástico fica por cima e você solda direto nas ilhas{' '}
-                    <code className="font-mono text-sky-300">B.Cu</code> com total firmeza e alinhamento perfeito em{' '}
-                    <code className="font-mono text-emerald-300">J_BTN_L / J_BTN_R</code>!
-                  </p>
-                )}
+                <p className="text-slate-300 leading-relaxed">
+                  Os <span className="text-teal-200 font-medium">8 encoders EC11</span> têm rotação (A/B) direto na Teensy e os 8 push-buttons nos pinos livres{' '}
+                  <code className="font-mono text-amber-300">GPA0..GPA7</code> da MCP23017. A porta traseira{' '}
+                  <code className="font-mono text-orange-300">J_USBC</code> usa a plaquinha vermelha 6 pinos padrão{' '}
+                  <code className="font-mono text-orange-300">SparkFun BOB-15100</code> (com resistores <code className="font-mono text-slate-100">512</code> de 5,1 kΩ em CC1/CC2), rente ao P2 do DAC. Solde apenas 2 fios curtos de{' '}
+                  <code className="font-mono text-orange-300">P_USB_DP / P_USB_DM</code> nos test-pads D+ e D- embaixo da Teensy 4.1 (VBUS +5V e GND já vêm pela placa!).
+                </p>
               </div>
               <div className="p-3.5 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
                 <div className="font-semibold text-sky-300">3. Furação &amp; Ordem de Montagem</div>
                 <p className="text-slate-300 leading-relaxed">
                   Fure com broca <code className="font-mono text-sky-300">0.9 mm</code> (CI, resistores, barras fêmea/macho),{' '}
                   <code className="font-mono text-sky-300">1.1 mm</code> (chaves, encoders EC11 e P2 traseiros),{' '}
-                  {isRev83 && (
-                    <>
-                      <code className="font-mono text-teal-300">1.9 mm</code> (abas laterais dos EC11) e{' '}
-                    </>
-                  )}
+                  <code className="font-mono text-teal-300">1.9 mm</code> (abas laterais dos EC11) e{' '}
                   <code className="font-mono text-sky-300">3.2 mm</code> (cantos M3). Na Placa Mãe solde os{' '}
                   <code className="font-mono text-orange-300">{mainJumpers.length} jumpers retos</code> primeiro, depois passivos, soquetes DIP e
                   barras fêmea (<code className="font-mono text-slate-100">+8.5 mm</code>). Encaixe TFT, Teensy, DAC e a Placa Filha dos Botões!

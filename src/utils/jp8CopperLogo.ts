@@ -4,12 +4,12 @@
  */
 
 /**
- * Heavy Copper-Etch Vector Cartouche & Typography Engine for JP-8 Synth Rev 8.3 (200 x 150 mm FR-4).
+ * Heavy Copper-Etch Vector Cartouche & Typography Engine for JP-8 Synth Rev 8.4 (200 x 150 mm FR-4).
  *
  * Engineered specifically for DIY thermal-transfer + ferric chloride (percloreto de ferro) etching:
  * - Rounded-corner cartouche border: 1.05 mm solid copper stroke (rx = 2.0 mm)
  * - Bold "KOSKY" inscription inside cartouche: 1.10 mm solid copper stroke (rounded caps & joins)
- * - Bold "JP-8 Synth - Rev 8.3" subtitle below cartouche: 0.62 mm solid copper stroke (thicker than 0.55 mm traces)
+ * - Bold "JP-8 Synth - Rev 8.4" subtitle below cartouche: 0.62 mm solid copper stroke (thicker than 0.55 mm traces)
  * - Positioned in the dedicated lower-left unobstructed copper showcase zone (x = 13.7..57.1 mm, y = 130.3..146.9 mm)
  *   with > 2.3 mm clearance from all traces, pads, and M3 mounting holes.
  * - Supports mirroredX = true for B.Cu toner-transfer photoliths (reads normally left-to-right on etched copper!)
@@ -255,6 +255,28 @@ const BOLD_VECTOR_GLYPHS: Readonly<Record<string, GlyphSpec>> = {
       ],
     ],
   },
+  '4': {
+    widthRatio: 0.54,
+    strokes: [
+      [
+        [0.74, 1.0],
+        [0.74, 0.0],
+        [0.04, 0.68],
+        [0.98, 0.68],
+      ],
+    ],
+  },
+  '4': {
+    widthRatio: 0.54,
+    strokes: [
+      [
+        [0.74, 1.0],
+        [0.74, 0.0],
+        [0.04, 0.68],
+        [0.98, 0.68],
+      ],
+    ],
+  },
   '-': {
     widthRatio: 0.36,
     strokes: [
@@ -420,10 +442,10 @@ function layoutTextStrokes(
 }
 
 export const REV83_COPPER_LOGO_BRAND = 'KOSKY';
-export const REV83_COPPER_LOGO_SUBTITLE = 'JP-8 Synth - Rev 8.3';
+export const REV83_COPPER_LOGO_SUBTITLE = 'JP-8 Synth - Rev 8.4';
 
 /**
- * Build the complete etch-safe heavy copper logo geometry for Rev 8.3 (200 x 150 mm).
+ * Build the complete etch-safe heavy copper logo geometry for Rev 8.4 (200 x 150 mm).
  *
  * - mirroredX = true  -> B.Cu copper orientation (mirrored on top-down photolith so it reads
  *                        100% normally left-to-right on the etched copper side after toner transfer!)
@@ -470,7 +492,7 @@ export function buildRev83CopperLogo(options?: { mirroredX?: boolean }): CopperL
     'LOGO_KOSKY'
   );
 
-  // Bold "JP-8 Synth - Rev 8.3" directly below cartouche (3.4 mm tall, 0.62 mm heavy copper stroke -> 24.4 mil!)
+  // Bold "JP-8 Synth - Rev 8.4" directly below cartouche (3.4 mm tall, 0.62 mm heavy copper stroke -> 24.4 mil!)
   const subtitleStrokes = layoutTextStrokes(
     REV83_COPPER_LOGO_SUBTITLE,
     centerXMm,
@@ -529,7 +551,7 @@ export function buildRev83CopperLogo(options?: { mirroredX?: boolean }): CopperL
   };
 }
 
-/** Render the heavy copper cartouche + KOSKY + JP-8 Synth - Rev 8.3 into standalone SVG markup. */
+/** Render the heavy copper cartouche + KOSKY + JP-8 Synth - Rev 8.4 into standalone SVG markup. */
 export function renderRev83CopperLogoSvg(options: {
   strokeColor: string;
   mirroredX: boolean;
@@ -550,7 +572,7 @@ export function renderRev83CopperLogoSvg(options: {
   }
 
   const idAttr = options.groupId ? ` id="${options.groupId}"` : '';
-  return `  <g${idAttr} data-brand="KOSKY" data-subtitle="JP-8 Synth - Rev 8.3" data-mirrored="${options.mirroredX}">\n${elements.join('\n')}\n  </g>`;
+  return `  <g${idAttr} data-brand="KOSKY" data-subtitle="JP-8 Synth - Rev 8.4" data-mirrored="${options.mirroredX}">\n${elements.join('\n')}\n  </g>`;
 }
 
 /** Render the heavy copper logo directly onto KiCad B.Cu layer as thick graphic line segments. */

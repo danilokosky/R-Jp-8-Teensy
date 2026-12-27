@@ -149,7 +149,7 @@ export default function App() {
 
       {/* Main Content Container */}
       <main id="top" className="flex-1 max-w-[1380px] w-full mx-auto px-6 py-8 space-y-12">
-        {/* Featured Section: Rev 8.2 Single-Sided Toner-Transfer PCB (Mainboard 180x150mm + Raised Button Daughterboard 76x38mm) */}
+        {/* Featured Section: Rev 8.4 Modular PCB (Mainboard 200x150mm + Raised Button Daughterboard 76x38mm) */}
         <JP8CustomPcbDesigner />
 
         {/* Section: Official Technical Report on TFT ILI9341 Stabilization & Pin-by-Pin GY-PCM5102A DAC + Android OTG Audio Audit */}

@@ -60,7 +60,7 @@ export const JP8TftReportAndDacDiagnostics: React.FC<Props> = ({ onPlayTestChord
           <div>
             <div className="flex items-center flex-wrap gap-2">
               <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
-                REV 8.2 · PLACA MÃE 180×150MM + PLACA FILHA 8 BOTÕES (1 FACE B.Cu)
+                REV 8.4 · PLACA MÃE 200×150MM + PLACA FILHA 8 BOTÕES (1 &amp; 2 FACES)
               </span>
               <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
                 DIAGNÓSTICO DE BANCADA · MIDI TRS + DAC PCM5102A + TFT ILI9341

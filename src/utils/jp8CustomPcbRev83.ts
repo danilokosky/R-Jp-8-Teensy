@@ -4,29 +4,16 @@
  */
 
 /**
- * Roland Jupiter-8 Teensy 4.1 — Single-Sided Toner-Transfer PCB Engine (Rev 8.3 — 8 Encoders EC11 + Pedais + USB-C)
+ * Roland Jupiter-8 Teensy 4.1 — Modular PCB Engine (Rev 8.4 — 200.0 × 150.0 mm FR-4 · 8 Encoders EC11 + Pedais + USB-C BOB-15100)
  *
- * Keeps Rev 8.2 (jp8CustomPcbEngine.ts) 100% intact for revision history while expanding the exact same
- * 180.0 x 150.0 mm single-sided (1-Layer B.Cu ONLY, 0 plated vias) DIY toner-transfer board with:
- *
+ * Baseline active Mainboard architecture (paired with the 76.0 × 38.0 mm Raised Button Daughterboard):
  * 1. 8× Universal Infinite Rotary Encoders (EC11 with push-switch, 5-pin + 2 grounded mounting tabs):
- *    - Left column (ENC1..ENC4 / K1..K4): centered horizontally at x = 23.5 mm (exact midpoint 0..47 mm)
- *    - Right column (ENC5..ENC8 / K5..K8): centered horizontally at x = 156.5 mm (exact midpoint 133..180 mm)
- *    - Vertically centered around y = 75.0 mm (board & TFT vertical center): y = 39.0, 63.0, 87.0, 111.0 mm (24.0 mm pitch)
- *    - Hybrid architecture:
- *      - All 16 rotation quadrature signals (A/B) wire directly to 16 Teensy 4.1 GPIOs (fast interrupt decoding)
- *      - All 8 encoder push switches (SW) wire directly to U2 MCP23017-E/SP free Port A pins (GPA0..GPA7, Pins 21..28)
- *      - Leaves 11 Teensy 4.1 GPIOs free (Pin 1 TX1, 14/A0, 15/A1, 24..28, 39..41) for future expansions!
- *
- * 2. All External Ports Aligned on the Top Rear Edge (y = 0..3.5 mm, pointing North):
- *    - J_MIDI (3.5 mm TRS Type-A MIDI IN)
- *    - J_USBC (External USB-C 4-pin breakout VBUS/GND/D-/D+ replacing Teensy's Micro-USB; 0 GPIOs consumed)
- *    - U3 GY-PCM5102A (Stereo Audio Out 3.5 mm P2)
- *    - J_EXP (Expression Pedal 3.5 mm TRS -> Teensy Pin 38 / A14 12-bit ADC + 3.3V + GND)
- *    - J_SUS (Sustain Pedal 3.5 mm TS/TRS -> Teensy Pin 33 INPUT_PULLUP + GND)
- *
- * 3. Preserves exact Rev 8.2 central TFT (90x75mm), U2 MCP23017 under TFT, U1 Teensy 4.1, U3 DAC, and
- *    the exact same 76x38mm raised 8-button daughterboard (J_BTN_L / J_BTN_R).
+ *    - Left column (ENC1..ENC4 / K1..K4): x = 33.5 mm | Right column (ENC5..ENC8 / K5..K8): x = 166.5 mm
+ *    - Vertically centered around y = 75.0 mm: y = 39.0, 63.0, 87.0, 111.0 mm (24.0 mm pitch)
+ *    - 16 rotation quadrature signals (A/B) direct to Teensy 4.1 GPIOs + 8 push switches to MCP23017 GPA0..GPA7
+ * 2. All External Ports Aligned on Top Rear Edge (y = 0 mm, P2 & USB-C protruding ~2.2–2.4 mm flush for enclosure):
+ *    - J_MIDI (JST-XH 3P), J_USBC (Red 6-pin BOB-15100 USB-C), U3 GY-PCM5102A (32×17mm real KiCad footprint, Audio P2), J_EXP (JST-XH 3P), J_SUS (JST-XH 3P)
+ * 3. Central 2.8" SPI TFT (100×75mm), U2 MCP23017 under TFT, U1 Teensy 4.1, and 76×38mm Raised Button Daughterboard.
  */
 
 import {
@@ -34,6 +21,7 @@ import {
   BUTTON_SUBBOARD_TRACES,
   TACTILE_BUTTON_SPECS,
   buildButtonSubboardPads,
+  maximizePhenolicCopperTraces,
   renderTonerBoardElementsSvg,
   runSingleSidedDrc,
   type CustomPcbBomItem,
@@ -55,7 +43,7 @@ import {
   renderRev83CopperLogoSvg,
 } from './jp8CopperLogo.ts';
 
-export type PcbRevisionId = 'REV_8_3' | 'REV_8_2';
+export type PcbRevisionId = 'REV_8_3';
 
 export interface EncoderPcbSpec {
   readonly refDes: string;
@@ -78,14 +66,14 @@ export const REV83_BUTTON_SUBBOARD_ORIGIN_ON_MAIN = { xMm: 62.0, yMm: 105.0 } as
 const shiftRev83X = (x: number): number => Number((x + REV83_SHIFT_X_MM).toFixed(2));
 
 export const REV83_PCB_SPEC: CustomPcbSpec = {
-  name: 'JP-8 TEENSY 4.1 FACE SIMPLES (REV 8.3 · 20×15cm FR-4 · 8 ENCODERS + PEDAIS + USB-C)',
-  revision: 'REV 8.3 · 200×150 mm (20×15 cm) · 1 FACE (B.Cu) · 8× EC11 + EXP + SUS + USB-C',
+  name: 'JP-8 TEENSY 4.1 FACE SIMPLES (REV 8.4 · 20×15cm FR-4 · 8 ENCODERS + PEDAIS + USB-C 6P)',
+  revision: 'REV 8.4 · 200×150 mm (20×15 cm) · 1 FACE (B.Cu) · 8× EC11 + EXP + SUS + USB-C BOB-15100',
   widthMm: 200.0,
   heightMm: 150.0,
   thicknessMm: 1.6,
   layers: 1,
   copperOz: 1.0,
-  minTrackMm: 0.55,
+  minTrackMm: 0.85,
   minClearanceMm: 0.4,
   mountingHoles: [
     { id: 'MH1', xMm: 6.0, yMm: 6.0, drillMm: 3.2, padMm: 6.0 },
@@ -225,32 +213,33 @@ export const REV83_ENCODER_SPECS: ReadonlyArray<EncoderPcbSpec> = RAW_REV83_ENCO
 }));
 
 /**
- * 22 Short Straight Top-Side Wire Jumpers (Pontes de Fio no Lado dos Componentes).
+ * 23 Short Straight Top-Side Wire Jumpers (Pontes de Fio no Lado dos Componentes).
  * All 16 encoder rotation traces & all 8 encoder push traces run 100% flat in B.Cu with 0 signal jumpers!
  */
 const RAW_REV83_JUMPERS: ReadonlyArray<CustomPcbJumper> = [
   { id: 'JMP1', netId: 'TFT_SCK', group: 'SPI_TFT', x1Mm: 127.0, y1Mm: 68.64, x2Mm: 127.0, y2Mm: 76.26, lengthMm: 7.62, labelPt: 'JMP1 (TFT SCK · 7.62mm)', crossesNotePt: 'Pula trilha TFT_MISO sob a tela TFT' },
   { id: 'JMP2', netId: 'TFT_DC', group: 'SPI_TFT', x1Mm: 117.0, y1Mm: 81.34, x2Mm: 122.08, y2Mm: 81.34, lengthMm: 5.08, labelPt: 'JMP2 (TFT DC · 5.08mm)', crossesNotePt: 'Pula trilha TFT_CS sob a tela TFT' },
   { id: 'JMP3', netId: 'TFT_RST', group: 'SPI_TFT', x1Mm: 114.5, y1Mm: 83.88, x2Mm: 122.12, y2Mm: 83.88, lengthMm: 7.62, labelPt: 'JMP3 (TFT RESET · 7.62mm)', crossesNotePt: 'Pula trilha TFT_CS sob a tela TFT' },
-  { id: 'JMP4', netId: 'I2S_DIN', group: 'I2S_AUDIO', x1Mm: 124.5, y1Mm: 40.9, x2Mm: 129.58, y2Mm: 40.9, lengthMm: 5.08, labelPt: 'JMP4 (I2S DIN · 5.08mm)', crossesNotePt: 'Pula trilha TFT_SCK à direita da Teensy' },
-  { id: 'JMP5', netId: 'I2S_DIN', group: 'I2S_AUDIO', x1Mm: 133.2, y1Mm: 40.9, x2Mm: 133.2, y2Mm: 24.42, lengthMm: 16.48, labelPt: 'JMP5 (I2S DIN · 16.48mm)', crossesNotePt: 'Pula feixe ENC5/6 + SUS_SW + I2S_LCK/BCK até o DAC' },
-  { id: 'JMP6', netId: 'TFT_SCK', group: 'SPI_TFT', x1Mm: 127.0, y1Mm: 39.3, x2Mm: 127.0, y2Mm: 48.8, lengthMm: 9.5, labelPt: 'JMP6 (TFT SCK · 9.50mm)', crossesNotePt: 'Pula feixe ENC7/8 à direita da Teensy' },
+  { id: 'JMP4', netId: 'I2S_DIN', group: 'I2S_AUDIO', x1Mm: 125.6, y1Mm: 41.75, x2Mm: 130.68, y2Mm: 41.75, lengthMm: 5.08, labelPt: 'JMP4 (I2S DIN · 5.08mm)', crossesNotePt: 'Pula trilha TFT_SCK à direita da Teensy' },
+  { id: 'JMP5', netId: 'I2S_DIN', group: 'I2S_AUDIO', x1Mm: 133.2, y1Mm: 41.75, x2Mm: 133.2, y2Mm: 24.42, lengthMm: 17.33, labelPt: 'JMP5 (I2S DIN · 17.33mm)', crossesNotePt: 'Pula feixe ENC5/6 + SUS_SW + I2S_LCK/BCK até o DAC' },
+  { id: 'JMP6', netId: 'TFT_SCK', group: 'SPI_TFT', x1Mm: 128.0, y1Mm: 39.52, x2Mm: 128.0, y2Mm: 52.3, lengthMm: 12.78, labelPt: 'JMP6 (TFT SCK · 12.78mm)', crossesNotePt: 'Pula feixe ENC7/8 e +3.3V à direita da Teensy' },
   { id: 'JMP7', netId: 'VCC_3V3', group: 'POWER_3V3', x1Mm: 124.5, y1Mm: 50.0, x2Mm: 129.58, y2Mm: 50.0, lengthMm: 5.08, labelPt: 'JMP7 (+3.3V · 5.08mm)', crossesNotePt: 'Pula TFT_SCK levando +3.3V à tela, R7 e MCP23017' },
-  { id: 'JMP8', netId: 'VCC_3V3', group: 'POWER_3V3', x1Mm: 65.86, y1Mm: 27.3, x2Mm: 65.86, y2Mm: 22.22, lengthMm: 5.08, labelPt: 'JMP8 (+3.3V DAC/MIDI/EXP · 5.08mm)', crossesNotePt: 'Pula MCP_INTA levando +3.3V ao DAC, 6N138 e J_EXP' },
+  { id: 'JMP8', netId: 'VIN_USB', group: 'EXPANSION_IO', x1Mm: 60.78, y1Mm: 21.8, x2Mm: 66.5, y2Mm: 21.8, lengthMm: 5.72, labelPt: 'JMP8 (USB-C VBUS +5V · 5.72mm)', crossesNotePt: 'Pula descida GND da USB-C levando +5V (VBUS) direto ao VIN da Teensy' },
   { id: 'JMP9', netId: 'GND', group: 'GND_PLANE', x1Mm: 126.5, y1Mm: 93.2, x2Mm: 126.5, y2Mm: 98.28, lengthMm: 5.08, labelPt: 'JMP9 (GND Tela · 5.08mm)', crossesNotePt: 'Pula barramento +3.3V conectando J2 GND ao retorno GND' },
   { id: 'JMP10', netId: 'GND', group: 'GND_PLANE', x1Mm: 96.34, y1Mm: 93.5, x2Mm: 96.34, y2Mm: 98.58, lengthMm: 5.08, labelPt: 'JMP10 (GND MCP · 5.08mm)', crossesNotePt: 'Pula barramento +3.3V levando VSS/C5 do MCP ao GND' },
-  { id: 'JMP11', netId: 'GND', group: 'GND_PLANE', x1Mm: 96.34, y1Mm: 34.4, x2Mm: 96.34, y2Mm: 25.5, lengthMm: 8.9, labelPt: 'JMP11 (GND Teensy↔DAC · 8.90mm)', crossesNotePt: 'Pula I2S_BCK/LCK unindo GND_T2 ao barramento GND do DAC' },
+  { id: 'JMP11', netId: 'GND', group: 'GND_PLANE', x1Mm: 96.34, y1Mm: 34.4, x2Mm: 96.34, y2Mm: 25.0, lengthMm: 9.4, labelPt: 'JMP11 (GND Teensy↔DAC · 9.40mm)', crossesNotePt: 'Pula I2S_BCK/LCK unindo GND_T2 à barra GND do DAC' },
   { id: 'JMP12', netId: 'I2C_SCL', group: 'I2C_PANEL', x1Mm: 107.0, y1Mm: 62.2, x2Mm: 112.08, y2Mm: 62.2, lengthMm: 5.08, labelPt: 'JMP12 (I2C SCL · 5.08mm)', crossesNotePt: 'Pula trilha I2C_SDA sob a tela TFT' },
-  { id: 'JMP13', netId: 'MCP_INTA', group: 'I2C_PANEL', x1Mm: 57.6, y1Mm: 24.5, x2Mm: 66.5, y2Mm: 24.5, lengthMm: 8.9, labelPt: 'JMP13 (MCP INTA · 8.90mm)', crossesNotePt: 'Pula trilhas USB-C VBUS e GND rumo à Teensy' },
+  { id: 'JMP13', netId: 'MCP_INTA', group: 'I2C_PANEL', x1Mm: 57.0, y1Mm: 27.6, x2Mm: 68.5, y2Mm: 27.6, lengthMm: 11.5, labelPt: 'JMP13 (MCP INTA · 11.50mm)', crossesNotePt: 'Pula trilhas VIN_USB, GND e +3.3V acima da Teensy' },
   { id: 'JMP14', netId: 'MCP_INTA', group: 'I2C_PANEL', x1Mm: 50.8, y1Mm: 31.0, x2Mm: 50.8, y2Mm: 58.6, lengthMm: 27.6, labelPt: 'JMP14 (MCP INTA · 27.60mm)', crossesNotePt: 'Pula feixe completo ENC1..ENC4 + MIDI_RX à esquerda da Teensy' },
-  { id: 'JMP15', netId: 'I2C_SCL', group: 'I2C_PANEL', x1Mm: 53.5, y1Mm: 34.8, x2Mm: 53.5, y2Mm: 58.6, lengthMm: 23.8, labelPt: 'JMP15 (I2C SCL · 23.80mm)', crossesNotePt: 'Pula ENC1_B, ENC2_A..ENC4_B + MIDI_RX à esquerda da Teensy' },
-  { id: 'JMP16', netId: 'I2C_SDA', group: 'I2C_PANEL', x1Mm: 56.2, y1Mm: 36.6, x2Mm: 56.2, y2Mm: 58.6, lengthMm: 22.0, labelPt: 'JMP16 (I2C SDA · 22.00mm)', crossesNotePt: 'Pula ENC1_B, ENC2_A..ENC4_B + MIDI_RX à esquerda da Teensy' },
+  { id: 'JMP15', netId: 'I2C_SCL', group: 'I2C_PANEL', x1Mm: 53.5, y1Mm: 35.15, x2Mm: 53.5, y2Mm: 58.6, lengthMm: 23.45, labelPt: 'JMP15 (I2C SCL · 23.45mm)', crossesNotePt: 'Pula ENC1_B, ENC2_A..ENC4_B + MIDI_RX à esquerda da Teensy' },
+  { id: 'JMP16', netId: 'I2C_SDA', group: 'I2C_PANEL', x1Mm: 56.2, y1Mm: 37.15, x2Mm: 56.2, y2Mm: 58.6, lengthMm: 21.45, labelPt: 'JMP16 (I2C SDA · 21.45mm)', crossesNotePt: 'Pula ENC1_B, ENC2_A..ENC4_B + MIDI_RX à esquerda da Teensy' },
   { id: 'JMP17', netId: 'MIDI_RX_TTL', group: 'MIDI_OPT', x1Mm: 47.8, y1Mm: 33.0, x2Mm: 47.8, y2Mm: 45.2, lengthMm: 12.2, labelPt: 'JMP17 (MIDI RX · 12.20mm)', crossesNotePt: 'Pula ENC1_A, ENC1_B e ENC2_A levando MIDI RX ao Pino 0' },
-  { id: 'JMP18', netId: 'EXP_ADC', group: 'EXPANSION_IO', x1Mm: 140.46, y1Mm: 38.4, x2Mm: 140.46, y2Mm: 26.8, lengthMm: 11.6, labelPt: 'JMP18 (Pedal Expressão A14 · 11.60mm)', crossesNotePt: 'Pula feixe ENC5/6 + SUS_SW levando A14 ao conector JST-XH J_EXP' },
+  { id: 'JMP18', netId: 'EXP_ADC', group: 'EXPANSION_IO', x1Mm: 140.46, y1Mm: 37.55, x2Mm: 140.46, y2Mm: 26.8, lengthMm: 10.75, labelPt: 'JMP18 (Pedal Expressão A14 · 10.75mm)', crossesNotePt: 'Pula feixe ENC5/6 + SUS_SW levando A14 ao conector JST-XH J_EXP' },
   { id: 'JMP19', netId: 'GND', group: 'GND_PLANE', x1Mm: 126.5, y1Mm: 129.08, x2Mm: 126.5, y2Mm: 139.24, lengthMm: 10.16, labelPt: 'JMP19 (GND Botões Dir. · 10.16mm)', crossesNotePt: 'Pula feixe Push ENC5..ENC8 levando GND (J_BTN_R/J2/MCP) à espinha inferior' },
   { id: 'JMP20', netId: 'GND', group: 'GND_PLANE', x1Mm: 61.5, y1Mm: 129.08, x2Mm: 61.5, y2Mm: 139.24, lengthMm: 10.16, labelPt: 'JMP20 (GND Botões Esq. · 10.16mm)', crossesNotePt: 'Pula feixe Push ENC5..ENC8 levando GND de J_BTN_L à espinha inferior' },
-  { id: 'JMP21', netId: 'VCC_3V3', group: 'POWER_3V3', x1Mm: 58.2, y1Mm: 8.3, x2Mm: 68.36, y2Mm: 8.3, lengthMm: 10.16, labelPt: 'JMP21 (+3.3V MIDI · 10.16mm)', crossesNotePt: 'Pula trilhas GND/VBUS acima de J_USBC levando +3.3V ao 6N138' },
-  { id: 'JMP22', netId: 'GND', group: 'GND_PLANE', x1Mm: 96.34, y1Mm: 5.5, x2Mm: 96.34, y2Mm: 10.84, lengthMm: 5.34, labelPt: 'JMP22 (Anel GND Topo↔DAC · 5.34mm)', crossesNotePt: 'Pula +3.3V superior fechando o anel GND completo da placa' },
+  { id: 'JMP21', netId: 'VCC_3V3', group: 'POWER_3V3', x1Mm: 51.8, y1Mm: 2.5, x2Mm: 51.8, y2Mm: 7.8, lengthMm: 5.3, labelPt: 'JMP21 (+3.3V MIDI · 5.30mm)', crossesNotePt: 'Pula o anel GND superior levando +3.3V ao 6N138 e R5' },
+  { id: 'JMP22', netId: 'VCC_3V3', group: 'POWER_3V3', x1Mm: 78.0, y1Mm: 2.5, x2Mm: 78.0, y2Mm: 7.8, lengthMm: 5.3, labelPt: 'JMP22 (+3.3V Topo DAC/MIDI/EXP · 5.30mm)', crossesNotePt: 'Pula o anel GND superior levando +3.3V da Teensy ao barramento traseiro' },
+  { id: 'JMP23', netId: 'VCC_3V3', group: 'POWER_3V3', x1Mm: 143.0, y1Mm: 2.5, x2Mm: 143.0, y2Mm: 7.8, lengthMm: 5.3, labelPt: 'JMP23 (+3.3V J_EXP Ring · 5.30mm)', crossesNotePt: 'Pula o anel GND superior levando +3.3V ao Pino 2 (Ring) de J_EXP' },
 ];
 
 export const REV83_JUMPERS: ReadonlyArray<CustomPcbJumper> = RAW_REV83_JUMPERS.map((jmp) => ({
@@ -273,7 +262,7 @@ const RAW_REV83_PCB_COMPONENTS: ReadonlyArray<CustomPcbComponent> = [
     heightMm: 50.0,
     group: 'SPI_TFT',
     pinSummaryPt: 'J2 (Direita, BAIXO→CIMA): 1:VCC(base) · 2:GND · 3:CS(10) · 4:RST(8) · 5:DC(9) · 6:MOSI(11) · 7:SCK(13) · 8:LED(47Ω) · 9:MISO(12)',
-    notesPt: 'Mesma posição relativa e pinagem da Rev 8.2 — compatível com o firmware atual.',
+    notesPt: 'Centralização exata na placa 200×150 mm com pinagem SPI 100% compatível com o firmware atual.',
   },
   {
     refDes: 'ENC_L',
@@ -337,30 +326,30 @@ const RAW_REV83_PCB_COMPONENTS: ReadonlyArray<CustomPcbComponent> = [
   },
   {
     refDes: 'J_USBC',
-    titlePt: 'Porta USB-C Traseira Externa (Substitui a Micro-USB da Teensy!)',
-    partNumber: 'Breakout USB-C 4 Pinos c/ Resistores CC 5.1kΩ (VBUS/GND/D-/D+)',
-    packageType: 'Header 1×4 2.54mm (Face Traseira) + Pads P_USB_DM / P_USB_DP',
-    mountingNotePt: 'Alinhada na borda traseira (y=3.5mm, apontando Norte) logo acima de VIN/GND da Teensy 4.1',
+    titlePt: 'Porta USB-C Traseira 6 Pinos (SparkFun BOB-15100 · Alinhada com o P2!)',
+    partNumber: 'Breakout USB-C 6 Pinos Vermelho (BOB-15100 · 22.1×14.0mm · Resistores 512 / 5.1kΩ Integrados)',
+    packageType: 'Header 1×6 2.54mm (CC2, D+, D-, CC1, GND, VBUS) + Pads P_USB_DP / P_USB_DM',
+    mountingNotePt: 'Borda rente a y=0mm (boca metálica projetada ~2.2mm para fora, alinhada na mesma linha traseira do P2 do DAC!)',
     elevationLayer: 'BOARD_SURFACE',
-    xMm: 57.5,
-    yMm: 3.5,
-    widthMm: 14.0,
-    heightMm: 10.5,
+    xMm: 53.54,
+    yMm: 0.0,
+    widthMm: 22.1,
+    heightMm: 12.3,
     group: 'EXPANSION_IO',
-    pinSummaryPt: '1:VBUS(→Teensy VIN) · 2:GND(→Teensy GND) · 3:D-(→Pad P_USB_DM) · 4:D+(→Pad P_USB_DP)',
-    notesPt: 'Solde 2 fiozinhos curtos de P_USB_DM e P_USB_DP até os test-pads D- e D+ embaixo da Teensy 4.1 (0 GPIOs gastos!).',
+    pinSummaryPt: 'Esq→Dir (boca Norte): 1:CC2(5.1kΩ onboard) · 2:D+(→P_USB_DP) · 3:D-(→P_USB_DM) · 4:CC1(5.1kΩ) · 5:GND · 6:VBUS(→VIN)',
+    notesPt: 'Modelo vermelho 6 pinos (SparkFun BOB-15100) com 2 resistores 5.1kΩ (512) na própria placa — funciona em cabo USB-C→USB-C!',
   },
   {
     refDes: 'J_EXP',
     titlePt: 'Conector Pedal de Expressão — JST-XH 3 Vias (Passo 2.54 mm)',
     partNumber: 'JST-XH 3P Macho (B3B-XH-A / S3B-XH-A 90°) + Chicote p/ Jack P2/P10 Painel',
     packageType: 'JST-XH 1×3 Polarizado (Passo 2.54 mm · Furo 1.00 mm · Ilha 2.10 mm)',
-    mountingNotePt: 'Alinhado na borda traseira (y=3.5mm, saída Norte) ao lado do DAC e do Sustain — zero fios soldados direto na placa!',
+    mountingNotePt: 'Alinhado na borda traseira (saída Norte) ao lado do DAC e do Sustain — zero fios soldados direto na placa!',
     elevationLayer: 'BOARD_SURFACE',
     xMm: 138.0,
-    yMm: 3.5,
+    yMm: 8.2,
     widthMm: 10.0,
-    heightMm: 10.0,
+    heightMm: 5.8,
     group: 'EXPANSION_IO',
     pinSummaryPt: '1:T(quadrado)=EXP_ADC → Teensy Pino 38 (A14) · 2:R=+3.3V · 3:S=GND (passo exato 2.54 mm)',
     notesPt: 'Aceita chicote JST-XH 3 vias crimpado indo até qualquer jack P2 ou P10 de painel (compatível também com KK-254 e Dupont).',
@@ -370,42 +359,42 @@ const RAW_REV83_PCB_COMPONENTS: ReadonlyArray<CustomPcbComponent> = [
     titlePt: 'Conector Pedal Sustain — JST-XH 3 Vias (Passo 2.54 mm)',
     partNumber: 'JST-XH 3P Macho (B3B-XH-A / S3B-XH-A 90°) + Chicote p/ Jack P2/P10 Painel',
     packageType: 'JST-XH 1×3 Polarizado (Passo 2.54 mm · Furo 1.00 mm · Ilha 2.10 mm)',
-    mountingNotePt: 'Alinhado na borda traseira (y=3.5mm, saída Norte) ao lado da Expressão — destaque rápido sem ferro de solda!',
+    mountingNotePt: 'Alinhado na borda traseira (saída Norte) ao lado da Expressão — destaque rápido sem ferro de solda!',
     elevationLayer: 'BOARD_SURFACE',
     xMm: 154.0,
-    yMm: 3.5,
+    yMm: 8.2,
     widthMm: 10.0,
-    heightMm: 10.0,
+    heightMm: 5.8,
     group: 'EXPANSION_IO',
     pinSummaryPt: '1:T(quadrado)=SUS_SW → Teensy Pino 33 (INPUT_PULLUP) · 2:R=NC · 3:S=GND (passo exato 2.54 mm)',
     notesPt: 'Pluga o chicote JST-XH 3 vias do jack de painel Sustain (TS ou TRS); polaridade NA/NF detectada automaticamente no boot.',
   },
   {
     refDes: 'U3',
-    titlePt: 'DAC I2S Estéreo GY-PCM5102A (PCB Roxa · Face Traseira)',
-    partNumber: 'GY-PCM5102A (TI PCM5102A 32-bit/384kHz)',
-    packageType: 'Barra Fêmea 1×6 (Dir.) + 1×9 (Base) · Altura 8.5 mm',
-    mountingNotePt: 'Posição idêntica à Rev 8.2 na face traseira (P2 apontando Norte) entre USB-C e os Pedais',
+    titlePt: 'DAC I2S Estéreo GY-PCM5102A (PCB Roxa 32×17mm · P2 Projetado p/ Fora)',
+    partNumber: 'GY-PCM5102A (TI PCM5102A 32-bit/384kHz · Footprint Real KiCad 32.0×17.0mm)',
+    packageType: 'Barra Fêmea 1×6 (Dir. VIN..SCK) + 1×9 (Base ΔY=+0.64mm / ΔX=-6.35mm)',
+    mountingNotePt: 'Puxado até a borda traseira (y=0.5mm) para o colar do P2 projetar ~2.4mm para fora, alinhado à boca USB-C!',
     elevationLayer: 'ELEVATED_FEMALE_HEADER',
-    xMm: 98.5,
-    yMm: 3.5,
-    widthMm: 31.5,
-    heightMm: 21.8,
+    xMm: 98.0,
+    yMm: 0.5,
+    widthMm: 32.0,
+    heightMm: 17.0,
     group: 'I2S_AUDIO',
-    pinSummaryPt: 'Dir. 1×6: VIN(3.3V), GND, LCK(20), DIN(7), BCK(21), SCK(GND) | Base 1×9: 3(XSMT)=5(A3V3) · 1,2,4=GND',
-    notesPt: 'Mantém 100% da grade exata 2.54mm e straps em B.Cu da Rev 8.2.',
+    pinSummaryPt: 'Dir. 1×6: VIN(3.3V), GND, LCK(20), DIN(7), BCK(21), SCK(GND) | Base 1×9 (real): 3(XSMT)=5(A3V3) · 1,2,4=GND',
+    notesPt: 'Footprint 100% fiel ao módulo roxo real (sub-grade +0.64mm / -6.35mm verificada no KiCad e na foto real).',
   },
   {
     refDes: 'J_MIDI',
     titlePt: 'Conector MIDI IN TRS Tipo-A — JST-XH 3 Vias (Passo 2.54 mm)',
     partNumber: 'JST-XH 3P Macho (B3B-XH-A / S3B-XH-A 90°) + Chicote p/ Jack P2/DIN-5 Painel',
     packageType: 'JST-XH 1×3 Polarizado (Passo 2.54 mm · Furo 1.00 mm · Ilha 2.10 mm)',
-    mountingNotePt: 'Alinhado na borda traseira esquerda (y=3.5mm, saída Norte) logo acima do 6N138 — totalmente destacável',
+    mountingNotePt: 'Alinhado na traseira esquerda (corpo real JST-XH 10×5.8mm @ y=8.2..14.0mm) logo acima do 6N138 — destacável',
     elevationLayer: 'BOARD_SURFACE',
     xMm: 34.0,
-    yMm: 3.5,
+    yMm: 8.2,
     widthMm: 10.0,
-    heightMm: 10.0,
+    heightMm: 5.8,
     group: 'MIDI_OPT',
     pinSummaryPt: '1:S=GND · 2:R=DIN 4 (→R4 220Ω→6N138 Pin 2) · 3:T(quadrado)=DIN 5 (→6N138 Pin 3) · passo 2.54 mm',
     notesPt: 'Liga o chicote JST-XH 3 vias ao jack P2 TRS de painel (ou DIN-5) na traseira do gabinete sem soldar fio direto na placa.',
@@ -427,10 +416,10 @@ const RAW_REV83_PCB_COMPONENTS: ReadonlyArray<CustomPcbComponent> = [
   },
   {
     refDes: 'SW_BANK',
-    titlePt: 'Placa Filha dos 8 Botões (76×38 mm · Mesma da Rev 8.2!)',
+    titlePt: 'Placa Filha dos 8 Botões (76×38 mm · Suspensa +8.5 mm)',
     partNumber: '2× Barra Fêmea 1×5 (Mãe) + 2× Barra Macho 1×5 (Filha) + 8× Tátil 12×12mm',
     packageType: 'Encaixe Bilateral Fêmea/Macho (+8.5mm · 0 Jumpers na Filha!)',
-    mountingNotePt: '100% compatível com a placa filha 76×38mm da Rev 8.2 — encaixe direto em J_BTN_L e J_BTN_R',
+    mountingNotePt: 'Placa filha modular 76×38mm (0 jumpers) com encaixe direto em J_BTN_L e J_BTN_R no mesmo plano da TFT',
     elevationLayer: 'ELEVATED_FEMALE_HEADER',
     xMm: 52.0,
     yMm: 105.0,
@@ -438,7 +427,7 @@ const RAW_REV83_PCB_COMPONENTS: ReadonlyArray<CustomPcbComponent> = [
     heightMm: 38.0,
     group: 'BUTTONS',
     pinSummaryPt: 'J_BTN_L (1→5): GPB0..3, GND | J_BTN_R (1→5): GPB7..4, GND',
-    notesPt: 'Nenhuma modificação necessária na placa filha de botões: funciona perfeitamente na Rev 8.2 e na Rev 8.3.',
+    notesPt: 'Placa filha dedicada de 8 botões táteis 12×12mm encaixada bilateralmente sobre a placa mãe.',
   },
 ];
 
@@ -451,7 +440,7 @@ export const REV83_PCB_COMPONENTS: ReadonlyArray<CustomPcbComponent> = RAW_REV83
 export function buildRev83PcbPads(): CustomPcbPad[] {
   const pads: CustomPcbPad[] = [];
 
-  // 1. U1: Teensy 4.1 (2x24 Female Headers, exact Rev 8.2 coordinates, Rev 8.3 expanded nets!)
+  // 1. U1: Teensy 4.1 (2x24 Female Headers, Rev 8.3 expanded nets)
   const tX0 = 60.78;
   const tYTop = 31.26;
   const tYBot = 46.5;
@@ -705,7 +694,8 @@ export function buildRev83PcbPads(): CustomPcbPad[] {
     });
   });
 
-  // 5. U3: Purple GY-PCM5102A DAC (exact Rev 8.2 coordinates)
+  // 5. U3: Purple GY-PCM5102A DAC (Rev 8.4 — Flush Rear Edge y = 0.5 mm, P2 barrel protrudes ~2.4 mm north;
+  //    exact real KiCad GY-PCM5102 footprint: 1x9 row at SCK + 0.64 mm (y = 15.84) & 1:FLT at SCK - 6.35 mm (x = 121.65)!)
   [
     { num: 'VIN', name: 'VIN(3.3V)', net: 'VCC_3V3', grp: 'POWER_3V3' as PcbNetGroup },
     { num: 'GND', name: 'GND', net: 'GND', grp: 'GND_PLANE' as PcbNetGroup },
@@ -720,7 +710,7 @@ export function buildRev83PcbPads(): CustomPcbPad[] {
       pinNumber: p.num,
       pinName: p.name,
       xMm: 128.0,
-      yMm: Number((8.3 + idx * 2.54).toFixed(2)),
+      yMm: Number((2.5 + idx * 2.54).toFixed(2)),
       drillMm: 0.9,
       padDiameterMm: 1.9,
       shape: p.num === 'VIN' ? 'rect' : 'circle',
@@ -745,8 +735,8 @@ export function buildRev83PcbPads(): CustomPcbPad[] {
       refDes: 'U3',
       pinNumber: p.num,
       pinName: p.name,
-      xMm: Number((102.6 + idx * 2.54).toFixed(2)),
-      yMm: 23.54,
+      xMm: Number((101.33 + idx * 2.54).toFixed(2)),
+      yMm: 15.84,
       drillMm: 0.9,
       padDiameterMm: 1.9,
       shape: p.num === 'A3V3' || p.num === 'FLT' ? 'rect' : 'circle',
@@ -802,12 +792,16 @@ export function buildRev83PcbPads(): CustomPcbPad[] {
     });
   });
 
-  // 8. J_USBC: Rear External USB-C Breakout (VBUS, GND, D-, D+) + Dedicated Teensy D-/D+ Wire Pads!
+  // 8. J_USBC: Red 6-Pin SparkFun BOB-15100 USB-C Breakout (22.1×14.0mm, onboard 5.1kΩ CC1/CC2)
+  //    Top-down orientation with USB-C mouth pointing NORTH (protruding ~2.2mm past y=0, flush with DAC P2!):
+  //    Left -> Right: 1:CC2 · 2:D+ · 3:D- · 4:CC1 · 5:GND · 6:VBUS
   [
-    { num: '1', name: 'VBUS_5V', x: 60.78, y: 12.0, net: 'VIN_USB', grp: 'EXPANSION_IO' as PcbNetGroup },
-    { num: '2', name: 'GND', x: 63.32, y: 12.0, net: 'GND', grp: 'GND_PLANE' as PcbNetGroup },
-    { num: '3', name: 'USB_DM', x: 65.86, y: 12.0, net: 'USB_DM', grp: 'EXPANSION_IO' as PcbNetGroup },
-    { num: '4', name: 'USB_DP', x: 68.4, y: 12.0, net: 'USB_DP', grp: 'EXPANSION_IO' as PcbNetGroup },
+    { num: '1', name: 'CC2(5.1kΩ)', x: 58.24, y: 10.5, net: 'NC_USBC_CC2', grp: 'EXPANSION_IO' as PcbNetGroup },
+    { num: '2', name: 'USB_DP(D+)', x: 60.78, y: 10.5, net: 'USB_DP', grp: 'EXPANSION_IO' as PcbNetGroup },
+    { num: '3', name: 'USB_DM(D-)', x: 63.32, y: 10.5, net: 'USB_DM', grp: 'EXPANSION_IO' as PcbNetGroup },
+    { num: '4', name: 'CC1(5.1kΩ)', x: 65.86, y: 10.5, net: 'NC_USBC_CC1', grp: 'EXPANSION_IO' as PcbNetGroup },
+    { num: '5', name: 'GND', x: 68.4, y: 10.5, net: 'GND', grp: 'GND_PLANE' as PcbNetGroup },
+    { num: '6', name: 'VBUS_5V', x: 70.94, y: 10.5, net: 'VIN_USB', grp: 'EXPANSION_IO' as PcbNetGroup },
   ].forEach((p) => {
     pads.push({
       id: `J_USBC_${p.num}`,
@@ -818,15 +812,15 @@ export function buildRev83PcbPads(): CustomPcbPad[] {
       yMm: p.y,
       drillMm: 0.95,
       padDiameterMm: 2.0,
-      shape: p.num === '1' ? 'rect' : 'circle',
+      shape: p.num === '6' ? 'rect' : 'circle',
       netId: p.net,
       group: p.grp,
     });
   });
 
   [
-    { id: 'P_USB_DM', num: 'DM', name: 'TEENSY_D-', x: 65.86, y: 17.5, net: 'USB_DM' },
-    { id: 'P_USB_DP', num: 'DP', name: 'TEENSY_D+', x: 68.4, y: 17.5, net: 'USB_DP' },
+    { id: 'P_USB_DP', num: 'DP', name: 'TEENSY_D+', x: 60.78, y: 15.8, net: 'USB_DP' },
+    { id: 'P_USB_DM', num: 'DM', name: 'TEENSY_D-', x: 63.32, y: 15.8, net: 'USB_DM' },
   ].forEach((p) => {
     pads.push({
       id: p.id,
@@ -1061,10 +1055,26 @@ export function buildRev83PcbPads(): CustomPcbPad[] {
     });
   });
 
-  return pads.map((p) => ({
-    ...p,
-    xMm: shiftRev83X(p.xMm),
-  }));
+  // Phenolic / ferric-chloride heavy-duty pad reinforcement:
+  // 2.54mm DIP/header pads -> 2.00mm (0.54mm pad-to-pad clearance); EC11 2.50mm pads -> 1.95mm (0.55mm clearance);
+  // JST-XH/jacks -> 2.10mm; EC11 mounting tabs -> 3.20mm.
+  return pads.map((p) => {
+    let reinforcedDia = p.padDiameterMm;
+    if (p.padDiameterMm >= 2.8) {
+      reinforcedDia = 3.2;
+    } else if (p.padDiameterMm >= 2.1) {
+      reinforcedDia = 2.1;
+    } else if (p.padDiameterMm >= 1.9) {
+      reinforcedDia = 2.0;
+    } else {
+      reinforcedDia = 1.95;
+    }
+    return {
+      ...p,
+      padDiameterMm: reinforcedDia,
+      xMm: shiftRev83X(p.xMm),
+    };
+  });
 }
 
 export const REV83_PCB_VIAS: ReadonlyArray<CustomPcbVia> = [];
@@ -1216,8 +1226,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Dados SPI MOSI direto para J2 Pino 6 em B.Cu.',
     points: [
       { xMm: 91.26, yMm: 46.5 },
-      { xMm: 91.26, yMm: 53.7 },
-      { xMm: 122.0, yMm: 53.7 },
+      { xMm: 91.26, yMm: 53.6 },
+      { xMm: 122.0, yMm: 53.6 },
       { xMm: 122.0, yMm: 78.8 },
       { xMm: 130.5, yMm: 78.8 },
     ],
@@ -1232,8 +1242,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Chip Select SPI direto para J2 Pino 3 em B.Cu.',
     points: [
       { xMm: 88.72, yMm: 46.5 },
-      { xMm: 88.72, yMm: 55.4 },
-      { xMm: 119.5, yMm: 55.4 },
+      { xMm: 88.72, yMm: 55.2 },
+      { xMm: 119.5, yMm: 55.2 },
       { xMm: 119.5, yMm: 86.42 },
       { xMm: 130.5, yMm: 86.42 },
     ],
@@ -1248,8 +1258,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Data/Command saindo da Teensy Pino 9 até JMP2.',
     points: [
       { xMm: 86.18, yMm: 46.5 },
-      { xMm: 86.18, yMm: 57.1 },
-      { xMm: 117.0, yMm: 57.1 },
+      { xMm: 86.18, yMm: 56.8 },
+      { xMm: 117.0, yMm: 56.8 },
       { xMm: 117.0, yMm: 81.34 },
     ],
   },
@@ -1276,8 +1286,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Sinal RESET saindo da Teensy Pino 8 até JMP3.',
     points: [
       { xMm: 83.64, yMm: 46.5 },
-      { xMm: 83.64, yMm: 58.8 },
-      { xMm: 114.5, yMm: 58.8 },
+      { xMm: 83.64, yMm: 58.4 },
+      { xMm: 114.5, yMm: 58.4 },
       { xMm: 114.5, yMm: 83.88 },
     ],
   },
@@ -1304,8 +1314,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Clock SPI saindo pelo corredor interno da Teensy até JMP6.',
     points: [
       { xMm: 93.8, yMm: 31.26 },
-      { xMm: 93.8, yMm: 39.3 },
-      { xMm: 127.0, yMm: 39.3 },
+      { xMm: 93.8, yMm: 39.52 },
+      { xMm: 128.0, yMm: 39.52 },
     ],
   },
   {
@@ -1317,7 +1327,9 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'TFT SCK (JMP6_B → JMP1_A)',
     descriptionPt: 'Descida de TFT SCK após JMP6 até JMP1 sob a tela.',
     points: [
-      { xMm: 127.0, yMm: 48.8 },
+      { xMm: 128.0, yMm: 52.3 },
+      { xMm: 128.0, yMm: 54.5 },
+      { xMm: 127.0, yMm: 54.5 },
       { xMm: 127.0, yMm: 68.64 },
     ],
   },
@@ -1361,8 +1373,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Clock I2C saindo da Teensy Pino 19 até o jumper vertical JMP15.',
     points: [
       { xMm: 78.56, yMm: 31.26 },
-      { xMm: 78.56, yMm: 34.8 },
-      { xMm: 53.5, yMm: 34.8 },
+      { xMm: 78.56, yMm: 35.15 },
+      { xMm: 53.5, yMm: 35.15 },
     ],
   },
   {
@@ -1405,8 +1417,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Dados I2C saindo da Teensy Pino 18 até o jumper vertical JMP16.',
     points: [
       { xMm: 81.1, yMm: 31.26 },
-      { xMm: 81.1, yMm: 36.6 },
-      { xMm: 56.2, yMm: 36.6 },
+      { xMm: 81.1, yMm: 37.15 },
+      { xMm: 56.2, yMm: 37.15 },
     ],
   },
   {
@@ -1419,8 +1431,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Chegada de I2C SDA após JMP16 direto ao Pino 13 do MCP23017 e pull-up R10.',
     points: [
       { xMm: 56.2, yMm: 58.6 },
-      { xMm: 56.2, yMm: 60.5 },
-      { xMm: 109.5, yMm: 60.5 },
+      { xMm: 56.2, yMm: 60.15 },
+      { xMm: 109.5, yMm: 60.15 },
       { xMm: 109.5, yMm: 86.2 },
       { xMm: 103.96, yMm: 86.2 },
     ],
@@ -1448,8 +1460,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Saída da interrupção MCP_INTA (Pino 22) até JMP13.',
     points: [
       { xMm: 70.94, yMm: 31.26 },
-      { xMm: 70.94, yMm: 24.5 },
-      { xMm: 66.5, yMm: 24.5 },
+      { xMm: 70.94, yMm: 27.6 },
+      { xMm: 68.5, yMm: 27.6 },
     ],
   },
   {
@@ -1459,10 +1471,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     layer: 'B.Cu',
     widthMm: 0.55,
     labelPt: 'MCP INTA (JMP13_A → JMP14_A)',
-    descriptionPt: 'Continuação de MCP_INTA após pular USB-C até o jumper vertical JMP14.',
+    descriptionPt: 'Continuação de MCP_INTA após pular USB-C/+3.3V até o jumper vertical JMP14.',
     points: [
-      { xMm: 57.6, yMm: 24.5 },
-      { xMm: 50.8, yMm: 24.5 },
+      { xMm: 57.0, yMm: 27.6 },
+      { xMm: 50.8, yMm: 27.6 },
       { xMm: 50.8, yMm: 31.0 },
     ],
   },
@@ -1476,14 +1488,14 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Chegada de MCP_INTA após JMP14 direto no Pino 20 do MCP23017.',
     points: [
       { xMm: 50.8, yMm: 58.6 },
-      { xMm: 50.8, yMm: 63.8 },
-      { xMm: 93.8, yMm: 63.8 },
+      { xMm: 50.8, yMm: 63.75 },
+      { xMm: 93.8, yMm: 63.75 },
       { xMm: 93.8, yMm: 76.38 },
     ],
   },
 
   // =========================================================================
-  // 4. DIGITAL AUDIO I2S (Teensy -> Purple GY-PCM5102A DAC)
+  // 4. DIGITAL AUDIO I2S (Teensy -> Purple GY-PCM5102A DAC · Real KiCad Rev 8.4)
   // =========================================================================
   {
     id: 'R83_TR_I2S_BCK',
@@ -1495,10 +1507,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Bit Clock I2S da Teensy Pino 21 direto ao header direito 1×6 do DAC.',
     points: [
       { xMm: 73.48, yMm: 31.26 },
-      { xMm: 73.48, yMm: 27.2 },
-      { xMm: 131.0, yMm: 27.2 },
-      { xMm: 131.0, yMm: 18.46 },
-      { xMm: 128.0, yMm: 18.46 },
+      { xMm: 73.48, yMm: 27.7 },
+      { xMm: 131.0, yMm: 27.7 },
+      { xMm: 131.0, yMm: 12.66 },
+      { xMm: 128.0, yMm: 12.66 },
     ],
   },
   {
@@ -1511,10 +1523,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Word Select I2S da Teensy Pino 20 direto ao header direito 1×6 do DAC.',
     points: [
       { xMm: 76.02, yMm: 31.26 },
-      { xMm: 76.02, yMm: 28.8 },
-      { xMm: 135.8, yMm: 28.8 },
-      { xMm: 135.8, yMm: 13.38 },
-      { xMm: 128.0, yMm: 13.38 },
+      { xMm: 76.02, yMm: 29.15 },
+      { xMm: 135.8, yMm: 29.15 },
+      { xMm: 135.8, yMm: 7.58 },
+      { xMm: 128.0, yMm: 7.58 },
     ],
   },
   {
@@ -1527,8 +1539,12 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Dados PCM I2S saindo da Teensy Pino 7 pelo vão interno até JMP4.',
     points: [
       { xMm: 81.1, yMm: 46.5 },
-      { xMm: 81.1, yMm: 40.9 },
-      { xMm: 124.5, yMm: 40.9 },
+      { xMm: 81.1, yMm: 42.1 },
+      { xMm: 109.0, yMm: 42.1 },
+      { xMm: 109.0, yMm: 40.81 },
+      { xMm: 124.95, yMm: 40.81 },
+      { xMm: 124.95, yMm: 41.75 },
+      { xMm: 125.6, yMm: 41.75 },
     ],
   },
   {
@@ -1540,8 +1556,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'I2S DATA (JMP4_B → JMP5_A)',
     descriptionPt: 'Trecho intermediário de I2S DATA ligando JMP4 a JMP5.',
     points: [
-      { xMm: 129.58, yMm: 40.9 },
-      { xMm: 133.2, yMm: 40.9 },
+      { xMm: 130.68, yMm: 41.75 },
+      { xMm: 133.2, yMm: 41.75 },
     ],
   },
   {
@@ -1554,8 +1570,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Chegada dos dados PCM I2S ao pino DIN do DAC GY-PCM5102A.',
     points: [
       { xMm: 133.2, yMm: 24.42 },
-      { xMm: 133.2, yMm: 15.92 },
-      { xMm: 128.0, yMm: 15.92 },
+      { xMm: 133.2, yMm: 10.12 },
+      { xMm: 128.0, yMm: 10.12 },
     ],
   },
   {
@@ -1565,12 +1581,12 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     layer: 'B.Cu',
     widthMm: 0.6,
     labelPt: 'DAC Unmute: Pino 3 (XSMT) ↔ Pino 5 (A3V3)',
-    descriptionPt: 'Ponte direta em B.Cu ligando XSMT ao A3V3 do DAC.',
+    descriptionPt: 'Ponte direta em B.Cu ligando XSMT ao A3V3 do DAC (sub-grade real y=15.84mm).',
     points: [
-      { xMm: 112.76, yMm: 23.54 },
-      { xMm: 112.76, yMm: 20.5 },
-      { xMm: 117.84, yMm: 20.5 },
-      { xMm: 117.84, yMm: 23.54 },
+      { xMm: 111.49, yMm: 15.84 },
+      { xMm: 111.49, yMm: 12.5 },
+      { xMm: 116.57, yMm: 12.5 },
+      { xMm: 116.57, yMm: 15.84 },
     ],
   },
 
@@ -1630,8 +1646,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Tip (DIN Pin 5) direto ao diodo D1 e catodo (Pino 3) do 6N138.',
     points: [
       { xMm: 41.54, yMm: 11.5 },
-      { xMm: 41.54, yMm: 13.4 },
-      { xMm: 38.34, yMm: 13.4 },
+      { xMm: 41.54, yMm: 13.7 },
+      { xMm: 38.34, yMm: 13.7 },
       { xMm: 38.34, yMm: 15.2 },
       { xMm: 38.34, yMm: 19.0 },
     ],
@@ -1674,26 +1690,53 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Chegada limpa de MIDI RX1 após JMP17 passando sob os jumpers I2C direto ao Pino 0 da Teensy.',
     points: [
       { xMm: 47.8, yMm: 45.2 },
-      { xMm: 47.8, yMm: 48.2 },
-      { xMm: 63.32, yMm: 48.2 },
+      { xMm: 47.8, yMm: 48.4 },
+      { xMm: 63.32, yMm: 48.4 },
       { xMm: 63.32, yMm: 46.5 },
     ],
   },
 
   // =========================================================================
-  // 6. REAR EXPANSION PORTS: USB-C + EXPRESSION PEDAL (A14) + SUSTAIN PEDAL (D33)
+  // 6. REAR EXPANSION PORTS: USB-C 6P (BOB-15100) + EXPRESSION PEDAL (A14) + SUSTAIN PEDAL (D33)
   // =========================================================================
   {
-    id: 'R83_TR_USBC_VBUS',
+    id: 'R83_TR_USBC_VBUS_1',
     netId: 'VIN_USB',
     group: 'EXPANSION_IO',
     layer: 'B.Cu',
     widthMm: 0.85,
-    labelPt: 'USB-C VBUS +5V (J_USBC.1 → Teensy VIN)',
-    descriptionPt: 'Alimentação reforçada +5V (0.85mm) da porta USB-C traseira direto para VIN da Teensy 4.1.',
+    labelPt: 'USB-C VBUS +5V (J_USBC.6 → JMP8_B)',
+    descriptionPt: 'Alimentação reforçada +5V da porta USB-C 6 pinos (BOB-15100) até JMP8.',
     points: [
-      { xMm: 60.78, yMm: 12.0 },
+      { xMm: 70.94, yMm: 10.5 },
+      { xMm: 70.94, yMm: 21.8 },
+      { xMm: 66.5, yMm: 21.8 },
+    ],
+  },
+  {
+    id: 'R83_TR_USBC_VBUS_2',
+    netId: 'VIN_USB',
+    group: 'EXPANSION_IO',
+    layer: 'B.Cu',
+    widthMm: 0.85,
+    labelPt: 'USB-C VBUS +5V (JMP8_A → Teensy VIN)',
+    descriptionPt: 'Chegada reforçada +5V após JMP8 direto ao pino VIN da Teensy 4.1.',
+    points: [
+      { xMm: 60.78, yMm: 21.8 },
       { xMm: 60.78, yMm: 31.26 },
+    ],
+  },
+  {
+    id: 'R83_TR_USBC_DP',
+    netId: 'USB_DP',
+    group: 'EXPANSION_IO',
+    layer: 'B.Cu',
+    widthMm: 0.55,
+    labelPt: 'USB-C D+ (J_USBC.2 → Pad P_USB_DP)',
+    descriptionPt: 'Par diferencial USB D+ reto até o pad dedicado de solda próximo à Teensy.',
+    points: [
+      { xMm: 60.78, yMm: 10.5 },
+      { xMm: 60.78, yMm: 15.8 },
     ],
   },
   {
@@ -1703,23 +1746,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     layer: 'B.Cu',
     widthMm: 0.55,
     labelPt: 'USB-C D- (J_USBC.3 → Pad P_USB_DM)',
-    descriptionPt: 'Par diferencial USB D- curto até o pad dedicado de solda próximo à Teensy.',
+    descriptionPt: 'Par diferencial USB D- casado em comprimento até o pad dedicado próximo à Teensy.',
     points: [
-      { xMm: 65.86, yMm: 12.0 },
-      { xMm: 65.86, yMm: 17.5 },
-    ],
-  },
-  {
-    id: 'R83_TR_USBC_DP',
-    netId: 'USB_DP',
-    group: 'EXPANSION_IO',
-    layer: 'B.Cu',
-    widthMm: 0.55,
-    labelPt: 'USB-C D+ (J_USBC.4 → Pad P_USB_DP)',
-    descriptionPt: 'Par diferencial USB D+ casado em comprimento até o pad dedicado próximo à Teensy.',
-    points: [
-      { xMm: 68.4, yMm: 12.0 },
-      { xMm: 68.4, yMm: 17.5 },
+      { xMm: 63.32, yMm: 10.5 },
+      { xMm: 63.32, yMm: 15.8 },
     ],
   },
   {
@@ -1732,7 +1762,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Trilha direta sem jumpers da Teensy Pino 33 (INPUT_PULLUP) até a ponta do jack traseiro J_SUS.',
     points: [
       { xMm: 119.2, yMm: 31.26 },
-      { xMm: 152.5, yMm: 31.26 },
+      { xMm: 119.2, yMm: 30.45 },
+      { xMm: 152.5, yMm: 30.45 },
       { xMm: 152.5, yMm: 15.0 },
       { xMm: 156.46, yMm: 15.0 },
       { xMm: 156.46, yMm: 11.5 },
@@ -1748,10 +1779,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Entrada analógica 12-bit (A14) saindo da Teensy até o jumper JMP18.',
     points: [
       { xMm: 106.5, yMm: 31.26 },
-      { xMm: 106.5, yMm: 37.7 },
-      { xMm: 135.5, yMm: 37.7 },
-      { xMm: 135.5, yMm: 38.4 },
-      { xMm: 140.46, yMm: 38.4 },
+      { xMm: 106.5, yMm: 38.24 },
+      { xMm: 126.17, yMm: 38.24 },
+      { xMm: 126.17, yMm: 37.55 },
+      { xMm: 140.46, yMm: 37.55 },
     ],
   },
   {
@@ -1782,8 +1813,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     points: [
       { xMm: 31.0, yMm: 36.5 },
       { xMm: 51.6, yMm: 36.5 },
-      { xMm: 51.6, yMm: 33.0 },
-      { xMm: 68.4, yMm: 33.0 },
+      { xMm: 51.6, yMm: 33.15 },
+      { xMm: 68.4, yMm: 33.15 },
       { xMm: 68.4, yMm: 31.26 },
     ],
   },
@@ -1798,8 +1829,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     points: [
       { xMm: 31.0, yMm: 41.5 },
       { xMm: 58.0, yMm: 41.5 },
-      { xMm: 58.0, yMm: 38.4 },
-      { xMm: 83.64, yMm: 38.4 },
+      { xMm: 58.0, yMm: 38.7 },
+      { xMm: 83.64, yMm: 38.7 },
       { xMm: 83.64, yMm: 31.26 },
     ],
   },
@@ -1813,15 +1844,15 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase A do encoder K2 subindo pelo corredor esquerdo direto ao Pino 16 da Teensy.',
     points: [
       { xMm: 31.0, yMm: 60.5 },
-      { xMm: 36.0, yMm: 60.5 },
-      { xMm: 36.0, yMm: 43.2 },
+      { xMm: 33.4, yMm: 60.5 },
+      { xMm: 33.4, yMm: 43.2 },
       { xMm: 59.5, yMm: 43.2 },
-      { xMm: 59.5, yMm: 40.0 },
-      { xMm: 86.18, yMm: 40.0 },
+      { xMm: 59.5, yMm: 40.2 },
+      { xMm: 86.18, yMm: 40.2 },
       { xMm: 86.18, yMm: 31.26 },
     ],
   },
-  // Exact monotonic planar fan-in: ENC2_B(37.6) -> y=49.8 -> Pin 2(68.40) ... ENC4_B(44.0) -> y=56.2 -> Pin 6(78.56)
+  // Exact monotonic planar fan-in: ENC2_B(35.1) -> y=49.8 -> Pin 2(68.40) ... ENC4_B(41.9) -> y=56.2 -> Pin 6(78.56)
   {
     id: 'R83_TR_ENC2_B',
     netId: 'ENC2_B',
@@ -1832,8 +1863,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase B do encoder K2 direto ao Pino 2 da Teensy (passando sob JMP14..16).',
     points: [
       { xMm: 31.0, yMm: 65.5 },
-      { xMm: 37.6, yMm: 65.5 },
-      { xMm: 37.6, yMm: 49.8 },
+      { xMm: 35.1, yMm: 65.5 },
+      { xMm: 35.1, yMm: 49.8 },
       { xMm: 68.4, yMm: 49.8 },
       { xMm: 68.4, yMm: 46.5 },
     ],
@@ -1848,8 +1879,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase A do encoder K3 direto ao Pino 3 da Teensy.',
     points: [
       { xMm: 31.0, yMm: 84.5 },
-      { xMm: 39.2, yMm: 84.5 },
-      { xMm: 39.2, yMm: 51.4 },
+      { xMm: 36.8, yMm: 84.5 },
+      { xMm: 36.8, yMm: 51.4 },
       { xMm: 70.94, yMm: 51.4 },
       { xMm: 70.94, yMm: 46.5 },
     ],
@@ -1864,8 +1895,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase B do encoder K3 direto ao Pino 4 da Teensy.',
     points: [
       { xMm: 31.0, yMm: 89.5 },
-      { xMm: 40.8, yMm: 89.5 },
-      { xMm: 40.8, yMm: 53.0 },
+      { xMm: 38.5, yMm: 89.5 },
+      { xMm: 38.5, yMm: 53.0 },
       { xMm: 73.48, yMm: 53.0 },
       { xMm: 73.48, yMm: 46.5 },
     ],
@@ -1880,8 +1911,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase A do encoder K4 direto ao Pino 5 da Teensy.',
     points: [
       { xMm: 31.0, yMm: 108.5 },
-      { xMm: 42.4, yMm: 108.5 },
-      { xMm: 42.4, yMm: 54.6 },
+      { xMm: 40.2, yMm: 108.5 },
+      { xMm: 40.2, yMm: 54.6 },
       { xMm: 76.02, yMm: 54.6 },
       { xMm: 76.02, yMm: 46.5 },
     ],
@@ -1896,8 +1927,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase B do encoder K4 direto ao Pino 6 da Teensy.',
     points: [
       { xMm: 31.0, yMm: 113.5 },
-      { xMm: 44.0, yMm: 113.5 },
-      { xMm: 44.0, yMm: 56.2 },
+      { xMm: 41.9, yMm: 113.5 },
+      { xMm: 41.9, yMm: 56.2 },
       { xMm: 78.56, yMm: 56.2 },
       { xMm: 78.56, yMm: 46.5 },
     ],
@@ -1916,8 +1947,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase A do encoder K5 direto ao Pino 34 da Teensy 4.1.',
     points: [
       { xMm: 116.66, yMm: 31.26 },
-      { xMm: 116.66, yMm: 32.9 },
-      { xMm: 147.4, yMm: 32.9 },
+      { xMm: 116.66, yMm: 33.1 },
+      { xMm: 121.05, yMm: 33.1 },
+      { xMm: 121.05, yMm: 31.75 },
+      { xMm: 147.4, yMm: 31.75 },
       { xMm: 147.4, yMm: 36.5 },
       { xMm: 149.0, yMm: 36.5 },
     ],
@@ -1932,8 +1965,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase B do encoder K5 direto ao Pino 35 da Teensy 4.1.',
     points: [
       { xMm: 114.12, yMm: 31.26 },
-      { xMm: 114.12, yMm: 34.1 },
-      { xMm: 145.9, yMm: 34.1 },
+      { xMm: 114.12, yMm: 34.38 },
+      { xMm: 122.33, yMm: 34.38 },
+      { xMm: 122.33, yMm: 33.05 },
+      { xMm: 145.9, yMm: 33.05 },
       { xMm: 145.9, yMm: 41.5 },
       { xMm: 149.0, yMm: 41.5 },
     ],
@@ -1948,8 +1983,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase A do encoder K6 direto ao Pino 36 da Teensy 4.1.',
     points: [
       { xMm: 111.58, yMm: 31.26 },
-      { xMm: 111.58, yMm: 35.3 },
-      { xMm: 144.4, yMm: 35.3 },
+      { xMm: 111.58, yMm: 35.67 },
+      { xMm: 123.61, yMm: 35.67 },
+      { xMm: 123.61, yMm: 34.35 },
+      { xMm: 144.4, yMm: 34.35 },
       { xMm: 144.4, yMm: 60.5 },
       { xMm: 149.0, yMm: 60.5 },
     ],
@@ -1964,8 +2001,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase B do encoder K6 direto ao Pino 37 da Teensy 4.1.',
     points: [
       { xMm: 109.04, yMm: 31.26 },
-      { xMm: 109.04, yMm: 36.5 },
-      { xMm: 142.9, yMm: 36.5 },
+      { xMm: 109.04, yMm: 36.95 },
+      { xMm: 124.89, yMm: 36.95 },
+      { xMm: 124.89, yMm: 35.65 },
+      { xMm: 142.9, yMm: 35.65 },
       { xMm: 142.9, yMm: 65.5 },
       { xMm: 149.0, yMm: 65.5 },
     ],
@@ -1980,8 +2019,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase A do encoder K7 direto ao Pino 29 da Teensy 4.1.',
     points: [
       { xMm: 111.58, yMm: 46.5 },
-      { xMm: 111.58, yMm: 42.55 },
-      { xMm: 141.4, yMm: 42.55 },
+      { xMm: 111.58, yMm: 42.1 },
+      { xMm: 123.65, yMm: 42.1 },
+      { xMm: 123.65, yMm: 43.65 },
+      { xMm: 141.4, yMm: 43.65 },
       { xMm: 141.4, yMm: 84.5 },
       { xMm: 149.0, yMm: 84.5 },
     ],
@@ -1996,8 +2037,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase B do encoder K7 direto ao Pino 30 da Teensy 4.1.',
     points: [
       { xMm: 114.12, yMm: 46.5 },
-      { xMm: 114.12, yMm: 43.75 },
-      { xMm: 139.9, yMm: 43.75 },
+      { xMm: 114.12, yMm: 43.38 },
+      { xMm: 122.35, yMm: 43.38 },
+      { xMm: 122.35, yMm: 44.95 },
+      { xMm: 139.9, yMm: 44.95 },
       { xMm: 139.9, yMm: 89.5 },
       { xMm: 149.0, yMm: 89.5 },
     ],
@@ -2012,8 +2055,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase A do encoder K8 direto ao Pino 31 da Teensy 4.1.',
     points: [
       { xMm: 116.66, yMm: 46.5 },
-      { xMm: 116.66, yMm: 44.95 },
-      { xMm: 138.4, yMm: 44.95 },
+      { xMm: 116.66, yMm: 44.66 },
+      { xMm: 121.05, yMm: 44.66 },
+      { xMm: 121.05, yMm: 46.25 },
+      { xMm: 138.4, yMm: 46.25 },
       { xMm: 138.4, yMm: 108.5 },
       { xMm: 149.0, yMm: 108.5 },
     ],
@@ -2028,8 +2073,9 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Fase B do encoder K8 saindo reto da extremidade direita da Teensy direto ao K8.',
     points: [
       { xMm: 119.2, yMm: 46.5 },
-      { xMm: 136.8, yMm: 46.5 },
-      { xMm: 136.8, yMm: 113.5 },
+      { xMm: 119.2, yMm: 47.55 },
+      { xMm: 137.05, yMm: 47.55 },
+      { xMm: 137.05, yMm: 113.5 },
       { xMm: 149.0, yMm: 113.5 },
     ],
   },
@@ -2049,13 +2095,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Botão push do encoder K4 direto ao Pino 21 (GPA0) do MCP23017.',
     points: [
       { xMm: 16.5, yMm: 113.5 },
-      { xMm: 11.6, yMm: 113.5 },
-      { xMm: 11.6, yMm: 122.0 },
-      { xMm: 45.6, yMm: 122.0 },
-      { xMm: 45.6, yMm: 104.5 },
-      { xMm: 53.0, yMm: 104.5 },
-      { xMm: 53.0, yMm: 65.4 },
-      { xMm: 91.26, yMm: 65.4 },
+      { xMm: 12.2, yMm: 113.5 },
+      { xMm: 12.2, yMm: 121.0 },
+      { xMm: 43.6, yMm: 121.0 },
+      { xMm: 43.6, yMm: 101.6 },
+      { xMm: 52.5, yMm: 101.6 },
+      { xMm: 52.5, yMm: 65.25 },
+      { xMm: 91.26, yMm: 65.25 },
       { xMm: 91.26, yMm: 76.38 },
     ],
   },
@@ -2069,13 +2115,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Botão push do encoder K3 direto ao Pino 22 (GPA1) do MCP23017.',
     points: [
       { xMm: 16.5, yMm: 89.5 },
-      { xMm: 9.9, yMm: 89.5 },
-      { xMm: 9.9, yMm: 123.8 },
-      { xMm: 46.9, yMm: 123.8 },
-      { xMm: 46.9, yMm: 106.0 },
-      { xMm: 54.5, yMm: 106.0 },
-      { xMm: 54.5, yMm: 66.9 },
-      { xMm: 88.72, yMm: 66.9 },
+      { xMm: 9.8, yMm: 89.5 },
+      { xMm: 9.8, yMm: 123.0 },
+      { xMm: 45.3, yMm: 123.0 },
+      { xMm: 45.3, yMm: 103.6 },
+      { xMm: 54.4, yMm: 103.6 },
+      { xMm: 54.4, yMm: 66.75 },
+      { xMm: 88.72, yMm: 66.75 },
       { xMm: 88.72, yMm: 76.38 },
     ],
   },
@@ -2089,13 +2135,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Botão push do encoder K2 direto ao Pino 23 (GPA2) do MCP23017.',
     points: [
       { xMm: 16.5, yMm: 65.5 },
-      { xMm: 8.2, yMm: 65.5 },
-      { xMm: 8.2, yMm: 125.6 },
-      { xMm: 48.2, yMm: 125.6 },
-      { xMm: 48.2, yMm: 107.5 },
-      { xMm: 56.0, yMm: 107.5 },
-      { xMm: 56.0, yMm: 68.4 },
-      { xMm: 86.18, yMm: 68.4 },
+      { xMm: 7.4, yMm: 65.5 },
+      { xMm: 7.4, yMm: 125.0 },
+      { xMm: 47.0, yMm: 125.0 },
+      { xMm: 47.0, yMm: 105.6 },
+      { xMm: 56.3, yMm: 105.6 },
+      { xMm: 56.3, yMm: 68.25 },
+      { xMm: 86.18, yMm: 68.25 },
       { xMm: 86.18, yMm: 76.38 },
     ],
   },
@@ -2109,13 +2155,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Botão push do encoder K1 descendo pela borda esquerda direto ao Pino 24 (GPA3) do MCP23017.',
     points: [
       { xMm: 16.5, yMm: 41.5 },
-      { xMm: 6.5, yMm: 41.5 },
-      { xMm: 6.5, yMm: 127.4 },
-      { xMm: 49.5, yMm: 127.4 },
-      { xMm: 49.5, yMm: 109.0 },
-      { xMm: 57.5, yMm: 109.0 },
-      { xMm: 57.5, yMm: 69.9 },
-      { xMm: 83.64, yMm: 69.9 },
+      { xMm: 5.0, yMm: 41.5 },
+      { xMm: 5.0, yMm: 127.0 },
+      { xMm: 48.7, yMm: 127.0 },
+      { xMm: 48.7, yMm: 107.6 },
+      { xMm: 58.2, yMm: 107.6 },
+      { xMm: 58.2, yMm: 69.75 },
+      { xMm: 83.64, yMm: 69.75 },
       { xMm: 83.64, yMm: 76.38 },
     ],
   },
@@ -2129,13 +2175,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Botão push do encoder K5 contornando por baixo de J_BTN_L/R direto ao Pino 25 (GPA4) do MCP23017.',
     points: [
       { xMm: 163.5, yMm: 41.5 },
-      { xMm: 171.6, yMm: 41.5 },
-      { xMm: 171.6, yMm: 136.6 },
-      { xMm: 50.8, yMm: 136.6 },
-      { xMm: 50.8, yMm: 110.5 },
-      { xMm: 59.0, yMm: 110.5 },
-      { xMm: 59.0, yMm: 71.4 },
-      { xMm: 81.1, yMm: 71.4 },
+      { xMm: 174.4, yMm: 41.5 },
+      { xMm: 174.4, yMm: 136.6 },
+      { xMm: 50.4, yMm: 136.6 },
+      { xMm: 50.4, yMm: 109.6 },
+      { xMm: 60.1, yMm: 109.6 },
+      { xMm: 60.1, yMm: 71.25 },
+      { xMm: 81.1, yMm: 71.25 },
       { xMm: 81.1, yMm: 76.38 },
     ],
   },
@@ -2149,13 +2195,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Botão push do encoder K6 direto ao Pino 26 (GPA5) do MCP23017.',
     points: [
       { xMm: 163.5, yMm: 65.5 },
-      { xMm: 169.9, yMm: 65.5 },
-      { xMm: 169.9, yMm: 134.9 },
+      { xMm: 172.0, yMm: 65.5 },
+      { xMm: 172.0, yMm: 134.9 },
       { xMm: 52.1, yMm: 134.9 },
-      { xMm: 52.1, yMm: 112.0 },
-      { xMm: 60.5, yMm: 112.0 },
-      { xMm: 60.5, yMm: 72.9 },
-      { xMm: 78.56, yMm: 72.9 },
+      { xMm: 52.1, yMm: 111.6 },
+      { xMm: 62.0, yMm: 111.6 },
+      { xMm: 62.0, yMm: 72.75 },
+      { xMm: 78.56, yMm: 72.75 },
       { xMm: 78.56, yMm: 76.38 },
     ],
   },
@@ -2169,13 +2215,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Botão push do encoder K7 direto ao Pino 27 (GPA6) do MCP23017.',
     points: [
       { xMm: 163.5, yMm: 89.5 },
-      { xMm: 168.2, yMm: 89.5 },
-      { xMm: 168.2, yMm: 133.2 },
-      { xMm: 53.4, yMm: 133.2 },
-      { xMm: 53.4, yMm: 113.5 },
-      { xMm: 62.0, yMm: 113.5 },
-      { xMm: 62.0, yMm: 74.4 },
-      { xMm: 76.02, yMm: 74.4 },
+      { xMm: 169.6, yMm: 89.5 },
+      { xMm: 169.6, yMm: 133.2 },
+      { xMm: 53.8, yMm: 133.2 },
+      { xMm: 53.8, yMm: 113.6 },
+      { xMm: 63.9, yMm: 113.6 },
+      { xMm: 63.9, yMm: 74.25 },
+      { xMm: 76.02, yMm: 74.25 },
       { xMm: 76.02, yMm: 76.38 },
     ],
   },
@@ -2189,12 +2235,12 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Botão push do encoder K8 direto ao Pino 28 (GPA7) do MCP23017.',
     points: [
       { xMm: 163.5, yMm: 113.5 },
-      { xMm: 166.5, yMm: 113.5 },
-      { xMm: 166.5, yMm: 131.5 },
-      { xMm: 54.7, yMm: 131.5 },
-      { xMm: 54.7, yMm: 115.0 },
-      { xMm: 63.5, yMm: 115.0 },
-      { xMm: 63.5, yMm: 76.38 },
+      { xMm: 167.2, yMm: 113.5 },
+      { xMm: 167.2, yMm: 131.5 },
+      { xMm: 55.5, yMm: 131.5 },
+      { xMm: 55.5, yMm: 115.6 },
+      { xMm: 65.8, yMm: 115.6 },
+      { xMm: 65.8, yMm: 76.38 },
       { xMm: 73.48, yMm: 76.38 },
     ],
   },
@@ -2226,10 +2272,10 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     descriptionPt: 'Tronco +3.3V (0.80mm) descendo em x=135.2mm (livre de R7_2) para alimentar LED, tela, pull-ups I2C e MCP23017.',
     points: [
       { xMm: 129.58, yMm: 50.0 },
-      { xMm: 135.2, yMm: 50.0 },
-      { xMm: 135.2, yMm: 81.34 },
-      { xMm: 135.2, yMm: 91.5 },
-      { xMm: 135.2, yMm: 96.0 },
+      { xMm: 135.4, yMm: 50.0 },
+      { xMm: 135.4, yMm: 81.34 },
+      { xMm: 135.4, yMm: 91.5 },
+      { xMm: 135.4, yMm: 96.0 },
       { xMm: 103.96, yMm: 96.0 },
       { xMm: 101.42, yMm: 96.0 },
       { xMm: 93.8, yMm: 96.0 },
@@ -2249,7 +2295,7 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: '+3.3V → R7 (47Ω Backlight LED)',
     descriptionPt: 'Derivação curta +3.3V para o terminal 1 de R7 (47Ω).',
     points: [
-      { xMm: 135.2, yMm: 81.34 },
+      { xMm: 135.4, yMm: 81.34 },
       { xMm: 133.2, yMm: 81.34 },
     ],
   },
@@ -2262,7 +2308,7 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: '+3.3V → J2 Pin 1 (TFT VCC)',
     descriptionPt: 'Derivação direta +3.3V para o Pino 1 (VCC) da tela TFT.',
     points: [
-      { xMm: 135.2, yMm: 91.5 },
+      { xMm: 135.4, yMm: 91.5 },
       { xMm: 130.5, yMm: 91.5 },
     ],
   },
@@ -2272,11 +2318,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     group: 'POWER_3V3',
     layer: 'B.Cu',
     widthMm: 0.8,
-    labelPt: '+3.3V DAC/MIDI/EXP (Teensy 3V3_T → JMP8_A)',
-    descriptionPt: 'Alimentação dedicada saindo do pino 3V3 superior da Teensy até JMP8.',
+    labelPt: '+3.3V Traseiro (Teensy 3V3_T → JMP22_B)',
+    descriptionPt: 'Alimentação dedicada saindo do pino 3V3 superior da Teensy passando sob JMP13 até JMP22.',
     points: [
       { xMm: 65.86, yMm: 31.26 },
-      { xMm: 65.86, yMm: 27.3 },
+      { xMm: 65.86, yMm: 24.8 },
+      { xMm: 78.0, yMm: 24.8 },
+      { xMm: 78.0, yMm: 7.8 },
     ],
   },
   {
@@ -2285,16 +2333,13 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     group: 'POWER_3V3',
     layer: 'B.Cu',
     widthMm: 0.8,
-    labelPt: '+3.3V Traseiro (JMP8_B → JMP21_B + DAC VIN + J_EXP Ring)',
-    descriptionPt: 'Barramento superior +3.3V (0.80mm) alimentando DAC GY-PCM5102A, Ring do Pedal de Expressão e JMP21.',
+    labelPt: '+3.3V Traseiro (JMP21_A ↔ JMP22_A ↔ DAC VIN ↔ JMP23_A)',
+    descriptionPt: 'Barramento superior +3.3V em y=2.50mm ligando direto ao DAC VIN, MIDI (JMP21) e J_EXP Ring (JMP23).',
     points: [
-      { xMm: 65.86, yMm: 22.22 },
-      { xMm: 72.0, yMm: 22.22 },
-      { xMm: 72.0, yMm: 8.3 },
-      { xMm: 68.36, yMm: 8.3 },
-      { xMm: 128.0, yMm: 8.3 },
-      { xMm: 143.0, yMm: 8.3 },
-      { xMm: 143.0, yMm: 11.5 },
+      { xMm: 51.8, yMm: 2.5 },
+      { xMm: 78.0, yMm: 2.5 },
+      { xMm: 128.0, yMm: 2.5 },
+      { xMm: 143.0, yMm: 2.5 },
     ],
   },
   {
@@ -2303,15 +2348,27 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     group: 'POWER_3V3',
     layer: 'B.Cu',
     widthMm: 0.8,
-    labelPt: '+3.3V MIDI (JMP21_A → R5 470Ω + 6N138 Pin 8)',
+    labelPt: '+3.3V MIDI (JMP21_B → R5 470Ω + 6N138 Pin 8)',
     descriptionPt: 'Chegada +3.3V após JMP21 alimentando R5 (470Ω) e o Pino 8 do 6N138.',
     points: [
-      { xMm: 58.2, yMm: 8.3 },
-      { xMm: 53.0, yMm: 8.3 },
-      { xMm: 53.0, yMm: 22.8 },
+      { xMm: 51.8, yMm: 7.8 },
+      { xMm: 51.8, yMm: 22.8 },
       { xMm: 47.8, yMm: 22.8 },
       { xMm: 47.8, yMm: 26.62 },
       { xMm: 43.42, yMm: 26.62 },
+    ],
+  },
+  {
+    id: 'R83_TR_3V3_JEXP',
+    netId: 'VCC_3V3',
+    group: 'POWER_3V3',
+    layer: 'B.Cu',
+    widthMm: 0.8,
+    labelPt: '+3.3V Expressão (JMP23_B → J_EXP Pin 2 Ring)',
+    descriptionPt: 'Chegada +3.3V após JMP23 direto ao Pino 2 (Ring) do conector JST-XH J_EXP.',
+    points: [
+      { xMm: 143.0, yMm: 7.8 },
+      { xMm: 143.0, yMm: 11.5 },
     ],
   },
 
@@ -2375,19 +2432,19 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
       { xMm: 33.26, yMm: 30.2 },
     ],
   },
-  // Clean Top Perimeter GND Rail (y = 3.5 mm) uniting Left Spine, J_USBC GND, JMP22->DAC, J_EXP, J_SUS & Right Spine!
+  // Clean Top Perimeter GND Rail (y = 5.04 mm) uniting Left Spine, J_USBC GND, U3_GND DIRECTLY, J_EXP, J_SUS & Right Spine!
   {
     id: 'R83_TR_GND_TOP_PERIMETER',
     netId: 'GND',
     group: 'GND_PLANE',
     layer: 'B.Cu',
     widthMm: 0.85,
-    labelPt: 'Anel GND Perimetral Superior (K1..K4 ↔ USB-C ↔ DAC ↔ Pedais ↔ K5..K8)',
-    descriptionPt: 'Trilha perimetral superior GND (0.85mm) em y=3.5mm unindo todas as portas traseiras e ambas as alas de encoders.',
+    labelPt: 'Anel GND Perimetral Superior (K1..K4 ↔ USB-C ↔ DAC GND ↔ Pedais ↔ K5..K8)',
+    descriptionPt: 'Trilha perimetral superior GND em y=5.04mm passando direto por U3_GND e unindo todas as portas traseiras sem jumpers.',
     points: [
       { xMm: 23.5, yMm: 11.5 },
-      { xMm: 23.5, yMm: 3.5 },
-      { xMm: 161.54, yMm: 3.5 },
+      { xMm: 23.5, yMm: 5.04 },
+      { xMm: 161.54, yMm: 5.04 },
       { xMm: 161.54, yMm: 11.5 },
     ],
   },
@@ -2397,38 +2454,14 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     group: 'GND_PLANE',
     layer: 'B.Cu',
     widthMm: 0.85,
-    labelPt: 'GND Traseiro → J_USBC.2 → Teensy GND_T1',
-    descriptionPt: 'Descida reta de GND (x=63.32mm) ligando o anel superior ao pino 2 da USB-C e ao GND_T1 da Teensy.',
+    labelPt: 'GND Traseiro → J_USBC.5 (GND) → Teensy GND_T1',
+    descriptionPt: 'Descida GND ligando o anel superior ao pino 5 (GND) da USB-C BOB-15100 e ao GND_T1 da Teensy.',
     points: [
-      { xMm: 63.32, yMm: 3.5 },
-      { xMm: 63.32, yMm: 12.0 },
+      { xMm: 68.4, yMm: 5.04 },
+      { xMm: 68.4, yMm: 10.5 },
+      { xMm: 68.4, yMm: 19.0 },
+      { xMm: 63.32, yMm: 19.0 },
       { xMm: 63.32, yMm: 31.26 },
-    ],
-  },
-  {
-    id: 'R83_TR_GND_JMP22_TOP',
-    netId: 'GND',
-    group: 'GND_PLANE',
-    layer: 'B.Cu',
-    widthMm: 0.8,
-    labelPt: 'Anel GND Superior → JMP22_A',
-    descriptionPt: 'Derivação curta do anel GND superior para o jumper JMP22.',
-    points: [
-      { xMm: 96.34, yMm: 3.5 },
-      { xMm: 96.34, yMm: 5.5 },
-    ],
-  },
-  {
-    id: 'R83_TR_GND_JMP22_DAC',
-    netId: 'GND',
-    group: 'GND_PLANE',
-    layer: 'B.Cu',
-    widthMm: 0.8,
-    labelPt: 'JMP22_B → Barra GND DAC',
-    descriptionPt: 'Chegada de JMP22 direto na barra GND do DAC GY-PCM5102A.',
-    points: [
-      { xMm: 96.34, yMm: 10.84 },
-      { xMm: 99.8, yMm: 10.84 },
     ],
   },
   {
@@ -2440,7 +2473,7 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'GND Pedal Expressão (J_EXP Sleeve → Anel Superior)',
     descriptionPt: 'Aterramento curto do Sleeve do jack J_EXP direto no anel superior GND.',
     points: [
-      { xMm: 145.54, yMm: 3.5 },
+      { xMm: 145.54, yMm: 5.04 },
       { xMm: 145.54, yMm: 11.5 },
     ],
   },
@@ -2490,7 +2523,7 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     },
   ]),
 
-  // Bottom Perimeter GND Spine (y = 139.24 mm) -> Right Outer Edge (x = 175.5 mm) -> J_SUS Sleeve
+  // Bottom Perimeter GND Spine (y = 139.24 mm) -> Right Outer Edge (x = 178.5 mm, shifted 188.5 mm) -> J_SUS Sleeve
   {
     id: 'R83_TR_GND_BOTTOM_PERIMETER',
     netId: 'GND',
@@ -2498,12 +2531,12 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     layer: 'B.Cu',
     widthMm: 0.85,
     labelPt: 'Espinha GND Inferior + Borda Direita (JMP20 ↔ JMP19 ↔ J_SUS)',
-    descriptionPt: 'Fecha o anel GND inferior (y=139.24mm) subindo pela borda externa direita (x=175.5mm) até o anel superior.',
+    descriptionPt: 'Fecha o anel GND inferior (y=139.24mm) subindo pela borda externa direita (x=188.5mm) até o anel superior.',
     points: [
       { xMm: 61.5, yMm: 139.24 },
       { xMm: 126.5, yMm: 139.24 },
-      { xMm: 175.5, yMm: 139.24 },
-      { xMm: 175.5, yMm: 11.5 },
+      { xMm: 178.5, yMm: 139.24 },
+      { xMm: 178.5, yMm: 11.5 },
       { xMm: 161.54, yMm: 11.5 },
     ],
   },
@@ -2568,7 +2601,7 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
       { xMm: 98.88, yMm: 93.5 },
     ],
   },
-  // DAC GND Bar & Straps (1, 2, 4 -> G + SCK + GND) + Teensy GND_T2 via JMP11
+  // DAC GND Bar & Straps (1, 2, 4 -> G + SCK + GND) + Teensy GND_T2 via JMP11 (Rev 8.4 real KiCad coordinates)
   {
     id: 'R83_TR_GND_DAC_BAR',
     netId: 'GND',
@@ -2576,13 +2609,12 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     layer: 'B.Cu',
     widthMm: 0.7,
     labelPt: 'GND DAC: Pinos 1(FLT), 2(DEMP), 4(FMT) ↔ G (AGND/GND/SCK)',
-    descriptionPt: 'Barra GND na placa ligando FLT/DEMP/FMT ao AGND, GND e SCK do DAC GY-PCM5102A.',
+    descriptionPt: 'Barra GND na placa ligando anel superior, FLT/DEMP/FMT, AGND e SCK do DAC GY-PCM5102A.',
     points: [
-      { xMm: 128.0, yMm: 10.84 },
-      { xMm: 99.8, yMm: 10.84 },
-      { xMm: 99.8, yMm: 25.5 },
-      { xMm: 128.0, yMm: 25.5 },
-      { xMm: 128.0, yMm: 21.0 },
+      { xMm: 98.5, yMm: 5.04 },
+      { xMm: 98.5, yMm: 18.8 },
+      { xMm: 128.0, yMm: 18.8 },
+      { xMm: 128.0, yMm: 15.2 },
     ],
   },
   {
@@ -2594,8 +2626,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'DAC G (Pin 8 AGND) → Barra GND',
     descriptionPt: 'Ligação curta do pino G (entre L e R) à barra GND do DAC.',
     points: [
-      { xMm: 105.14, yMm: 23.54 },
-      { xMm: 105.14, yMm: 25.5 },
+      { xMm: 103.87, yMm: 15.84 },
+      { xMm: 103.87, yMm: 18.8 },
     ],
   },
   {
@@ -2607,8 +2639,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'DAC G (Pin 6 AGND) → Barra GND',
     descriptionPt: 'Pino G principal do DAC unido à barra GND.',
     points: [
-      { xMm: 110.22, yMm: 23.54 },
-      { xMm: 110.22, yMm: 25.5 },
+      { xMm: 108.95, yMm: 15.84 },
+      { xMm: 108.95, yMm: 18.8 },
     ],
   },
   {
@@ -2620,8 +2652,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'DAC Pino 4 (FMT) → G (GND)',
     descriptionPt: 'Fixa o formato padrão I2S do PCM5102A.',
     points: [
-      { xMm: 115.3, yMm: 23.54 },
-      { xMm: 115.3, yMm: 25.5 },
+      { xMm: 114.03, yMm: 15.84 },
+      { xMm: 114.03, yMm: 18.8 },
     ],
   },
   {
@@ -2633,8 +2665,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'DAC Pino 2 (DEMP) → G (GND)',
     descriptionPt: 'Desabilita de-emphasis do PCM5102A.',
     points: [
-      { xMm: 120.38, yMm: 23.54 },
-      { xMm: 120.38, yMm: 25.5 },
+      { xMm: 119.11, yMm: 15.84 },
+      { xMm: 119.11, yMm: 18.8 },
     ],
   },
   {
@@ -2646,8 +2678,8 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'DAC Pino 1 (FLT) → G (GND)',
     descriptionPt: 'Seleciona filtro de latência normal do PCM5102A.',
     points: [
-      { xMm: 122.92, yMm: 23.54 },
-      { xMm: 122.92, yMm: 25.5 },
+      { xMm: 121.65, yMm: 15.84 },
+      { xMm: 121.65, yMm: 18.8 },
     ],
   },
   {
@@ -2672,35 +2704,58 @@ const RAW_REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = [
     labelPt: 'GND JMP11_B → Barra GND DAC',
     descriptionPt: 'Chegada de JMP11 na barra GND do DAC.',
     points: [
-      { xMm: 96.34, yMm: 25.5 },
-      { xMm: 99.8, yMm: 25.5 },
+      { xMm: 96.34, yMm: 25.0 },
+      { xMm: 96.34, yMm: 18.8 },
+      { xMm: 98.5, yMm: 18.8 },
     ],
   },
 ];
 
-export const REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = RAW_REV83_PCB_TRACES.map((tr) => ({
+// Heavy-duty phenolic / ferric-chloride toner-transfer copper width engine:
+// Starts from validated base widths (0.85 mm min on the 10-track Teensy interior) and symmetrically maximizes
+// every single trace in 0.05 mm steps up to 1.80 mm (signals), 2.20 mm (+3.3V/+5V power), and 2.80 mm (GND spines),
+// strictly respecting >= 0.45 mm edge-to-edge clearance on all widened corridors (>= 0.40 mm everywhere),
+// >= 0.65 mm to M3 mounting holes, >= 1.20 mm to board edges, and >= 2.05 mm to the KOSKY B.Cu copper logo.
+const REV83_BASE_PHENOLIC_TRACES: ReadonlyArray<CustomPcbTrace> = RAW_REV83_PCB_TRACES.map((tr) => ({
   ...tr,
+  widthMm: 0.85,
   points: tr.points.map((pt) => ({
     xMm: shiftRev83X(pt.xMm),
     yMm: pt.yMm,
   })),
 }));
 
-// --- Complete Bill of Materials (BOM — Rev 8.3) ---
+export const REV83_PCB_TRACES: ReadonlyArray<CustomPcbTrace> = maximizePhenolicCopperTraces({
+  spec: REV83_PCB_SPEC,
+  pads: buildRev83PcbPads(),
+  traces: REV83_BASE_PHENOLIC_TRACES,
+  maxSignalWidthMm: 1.8,
+  maxPowerWidthMm: 2.2,
+  maxGndWidthMm: 2.8,
+  minTraceClearanceMm: 0.45,
+  minPadClearanceMm: 0.45,
+  minHoleClearanceMm: 0.65,
+  minEdgeClearanceMm: 1.2,
+  stepMm: 0.05,
+  keepoutStrokes: buildRev83CopperLogo({ mirroredX: true }).strokes,
+  minKeepoutClearanceMm: 2.05,
+});
+
+// --- Complete Bill of Materials (BOM — Rev 8.4) ---
 export const REV83_PCB_BOM: ReadonlyArray<CustomPcbBomItem> = [
-  { item: 1, refDes: 'PCB_MAIN', qty: 1, value: 'Placa Mãe FR-4 Face Simples 200×150mm (20×15 cm · Rev 8.3)', footprint: '1-Layer B.Cu (1.6mm, 1oz)', purposePt: 'Tamanho comercial exato 15×20 cm FR-4 (transferência térmica ou perfurada · 0 vias)' },
-  { item: 2, refDes: 'PCB_BTN', qty: 1, value: 'Placa Filha dos Botões Face Simples 76×38mm (Igual Rev 8.2)', footprint: '1-Layer B.Cu (0 jumpers!)', purposePt: 'Mesma placa filha elevada +8.5mm para os 8 botões frontais' },
+  { item: 1, refDes: 'PCB_MAIN', qty: 1, value: 'Placa Mãe Fenolite/FR-4 Face Simples 200×150mm (20×15 cm · Rev 8.4)', footprint: '1-Layer B.Cu (Trilhas 0.85–2.80mm)', purposePt: 'Corrosão em percloreto de ferro / transferência térmica máxima (média ≥1.55mm · folga ≥0.40mm · 0 vias)' },
+  { item: 2, refDes: 'PCB_BTN', qty: 1, value: 'Placa Filha dos Botões Face Simples 76×38mm (Rev 8.4)', footprint: '1-Layer B.Cu (Trilhas 1.60–2.80mm · 0 JMP)', purposePt: 'Placa filha modular elevada +8.5mm com trilhas super-grossas para fenolite/percloreto' },
   { item: 3, refDes: 'ENC1..ENC8', qty: 8, value: 'Encoder Rotativo EC11 c/ Push-Button (5 Terminais)', footprint: 'Universal EC11 (5 pinos + 2 abas)', purposePt: '8 knobs infinitos (4 esq. + 4 dir.): rotação na Teensy + push na MCP23017' },
   { item: 4, refDes: 'KNOB1..8', qty: 8, value: 'Capas/Knobs 15mm p/ Eixo Estriado 6mm ou Parafuso', footprint: 'Ø15mm (Passo 24mm)', purposePt: 'Acabamento limpo no painel frontal' },
-  { item: 5, refDes: 'J_USBC', qty: 1, value: 'Módulo Breakout USB-C 4 Pinos c/ Resistores CC 5.1kΩ', footprint: '1×4 2.54mm (Face Traseira)', purposePt: 'Porta USB-C externa substituindo a Micro-USB da Teensy (0 GPIOs gastos)' },
+  { item: 5, refDes: 'J_USBC', qty: 1, value: 'Módulo Breakout USB-C 6 Pinos Vermelho (SparkFun BOB-15100 · 5.1kΩ onboard)', footprint: '1×6 2.54mm (22.1×14.0mm · Borda Traseira)', purposePt: 'USB-C externo alinhado ao P2 do DAC (CC2, D+, D-, CC1, GND, VBUS · funciona em cabo C-C!)' },
   { item: 6, refDes: 'J_EXP, J_SUS', qty: 2, value: '2× Conector JST-XH 3 Vias (2.54mm) c/ Cabo + Jacks P2/P10 Painel', footprint: 'JST-XH 1×3 (2.54mm · Ø1.0mm)', purposePt: 'Chicotes destacáveis traseiros p/ Pedal Expressão (A14) e Sustain (Pino 33)' },
   { item: 7, refDes: 'J_MIDI, U4', qty: 2, value: 'Conector JST-XH 3 Vias (2.54mm) + Optoacoplador 6N138 (DIP-8)', footprint: 'JST-XH 1×3 + DIP-8 (Traseira)', purposePt: 'Chicote destacável p/ Jack MIDI P2/DIN-5 de painel com isolamento galvânico' },
   { item: 8, refDes: 'U1', qty: 1, value: 'Teensy 4.1 + 2× Barra Fêmea 1×24 (8.5mm)', footprint: '2×24 Female Header 2.54mm', purposePt: 'DSP 600 MHz + leitura direta dos 8 encoders + 11 GPIOs livres p/ futuro' },
   { item: 9, refDes: 'U5', qty: 1, value: 'Tela 2.8" SPI TFT ILI9341 + Barras Fêmea 1×14 e 1×4', footprint: 'J2(Dir.) + J4(Esq.) · Centro', purposePt: 'Display centralizado (100×75mm) entre as duas colunas de encoders' },
   { item: 10, refDes: 'U2', qty: 1, value: 'MCP23017-E/SP + Soquete DIP-28 Estreito (16/16 I/Os usados)', footprint: 'DIP-28 Narrow 7.62mm (Sob TFT)', purposePt: 'GPB0..7 lê os 8 botões frontais e GPA0..7 lê os 8 push-buttons dos encoders' },
-  { item: 11, refDes: 'U3', qty: 1, value: 'Módulo DAC GY-PCM5102A + Barras Fêmea 1×6 e 1×9', footprint: 'Roxo 31×21mm (Face Traseira)', purposePt: 'Saída de áudio estéreo I2S 32-bit na face traseira' },
+  { item: 11, refDes: 'U3', qty: 1, value: 'Módulo DAC GY-PCM5102A + Barras Fêmea 1×6 e 1×9', footprint: 'Roxo Real 32×17mm (P2 p/ fora)', purposePt: 'Saída de áudio estéreo I2S 32-bit com colar P2 projetado ~2.4mm na traseira' },
   { item: 12, refDes: 'J_BTN, SW1..8', qty: 12, value: '2× Barra Fêmea 1×5 + 2× Macho 1×5 + 8× Tátil 12×12mm c/ Capas', footprint: 'Pitch 2.54mm + THT 12×12mm', purposePt: 'Conjunto modular elevado dos 8 botões coloridos' },
-  { item: 13, refDes: 'JMP1..JMP22', qty: 22, value: 'Fio Rígido 22–24 AWG (22 pontes retas no lado dos componentes)', footprint: 'Top-Side Wire Jumpers', purposePt: '22 pontes simples substituindo a 2ª face (0 jumpers nos sinais dos encoders!)' },
+  { item: 13, refDes: 'JMP1..JMP23', qty: 23, value: 'Fio Rígido 22–24 AWG (23 pontes retas no lado dos componentes)', footprint: 'Top-Side Wire Jumpers', purposePt: '23 pontes simples substituindo a 2ª face (0 jumpers nos sinais dos encoders!)' },
   { item: 14, refDes: 'R4..R10, D1, C5', qty: 8, value: '3×4.7kΩ, 220Ω, 470Ω, 47Ω, 1N4148, Cerâmico 100nF', footprint: 'Axial 7.62mm + Radial 5.08mm', purposePt: 'Pull-ups I2C, proteção MIDI, backlight LED e desacoplamento do MCP23017' },
 ];
 
@@ -2714,7 +2769,7 @@ export function validateRev83PcbDrc(): CustomPcbDrcReport {
   );
 }
 
-// --- KiCad 7/8 Single-Sided (.kicad_pcb) Exporter for Rev 8.3 ---
+// --- KiCad 7/8 Single-Sided (.kicad_pcb) Exporter for Rev 8.4 ---
 export function generateRev83KicadPcbFile(): string {
   const pads = buildRev83PcbPads();
   const netNames = Array.from(new Set(['', ...pads.map((p) => p.netId), ...REV83_PCB_TRACES.map((t) => t.netId)]));
@@ -2722,7 +2777,7 @@ export function generateRev83KicadPcbFile(): string {
   netNames.forEach((n, idx) => netIndex.set(n, idx));
 
   const lines: string[] = [];
-  lines.push('(kicad_pcb (version 20221018) (generator jp8_teensy41_toner_transfer_rev8_3)');
+  lines.push('(kicad_pcb (version 20221018) (generator jp8_teensy41_toner_transfer_rev8_4)');
   lines.push('  (general (thickness 1.6))');
   lines.push('  (paper "A4")');
   lines.push('  (layers');
@@ -2753,7 +2808,7 @@ export function generateRev83KicadPcbFile(): string {
 
   byRef.forEach((refPads, refDes) => {
     const origin = refPads[0];
-    lines.push(`  (footprint "JP8_SingleSided_Rev83:${refDes}" (layer "B.Cu") (at ${origin.xMm} ${origin.yMm})`);
+    lines.push(`  (footprint "JP8_SingleSided_Rev84:${refDes}" (layer "B.Cu") (at ${origin.xMm} ${origin.yMm})`);
     lines.push(`    (fp_text reference "${refDes}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 1.2 1.2) (thickness 0.15))))`);
     refPads.forEach((p) => {
       const dx = Number((p.xMm - origin.xMm).toFixed(2));
@@ -2783,7 +2838,7 @@ export function generateRev83KicadPcbFile(): string {
     }
   });
 
-  // Heavy etch-safe copper logo (KOSKY cartouche + JP-8 Synth - Rev 8.3) on B.Cu (mirrored) & F.SilkS (normal)
+  // Heavy etch-safe copper logo (KOSKY cartouche + JP-8 Synth - Rev 8.4) on B.Cu (mirrored) & F.SilkS (normal)
   lines.push(...renderRev83CopperLogoKicadLines('B.Cu'));
   lines.push(...renderRev83CopperLogoKicadLines('F.SilkS'));
 
@@ -2791,7 +2846,7 @@ export function generateRev83KicadPcbFile(): string {
   return lines.join('\n');
 }
 
-// --- 1:1 Print-Ready B&W Toner-Transfer Photolith SVG Exporter (Rev 8.3 Mainboard) ---
+// --- 1:1 Print-Ready B&W Toner-Transfer Photolith SVG Exporter (Rev 8.4 Mainboard) ---
 export function generateRev83TonerTransferSvg1to1(): string {
   const pads = buildRev83PcbPads();
   const margin = 12;
@@ -2815,12 +2870,12 @@ export function generateRev83TonerTransferSvg1to1(): string {
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${totalW}mm" height="${totalH}mm" viewBox="${-margin} ${-margin} ${totalW} ${totalH}">
-  <!-- JP-8 Teensy 4.1 Single-Sided Toner-Transfer Photolith (Rev 8.3 — 200x150mm / 20x15cm FR-4) -->
+  <!-- JP-8 Teensy 4.1 Single-Sided Toner-Transfer Photolith (Rev 8.4 — 200x150mm / 20x15cm FR-4) -->
   <rect x="${-margin}" y="${-margin}" width="${totalW}" height="${totalH}" fill="#FFFFFF" />
 
   <g font-family="monospace" fill="#000000">
-    <text x="0" y="-6.5" font-size="2.8" font-weight="bold">FOTOLITO 1:1 TRANSFERÊNCIA TÉRMICA (PLACA MÃE REV 8.3 · B.Cu · 200×150mm / 20×15cm)</text>
-    <text x="0" y="-2.5" font-size="2.0">IMPRIMIR EM 100% · CARTUCHO KOSKY / JP-8 Synth - Rev 8.3 EM COBRE GROSSO (ESPELHADO P/ SAIR LEGÍVEL NA CORROSÃO)</text>
+    <text x="0" y="-6.5" font-size="2.8" font-weight="bold">FOTOLITO 1:1 FENOLITE/PERCLORETO (PLACA MÃE REV 8.4 · B.Cu · 200×150mm · TRILHAS 0.85–2.80mm)</text>
+    <text x="0" y="-2.5" font-size="2.0">IMPRIMIR EM 100% · FOLGA ≥0.40mm · CARTUCHO KOSKY / JP-8 Synth - Rev 8.4 ESPELHADO P/ SAIR LEGÍVEL NO COBRE</text>
   </g>
 
 ${boardBody}
@@ -2838,7 +2893,7 @@ ${copperLogoSvg}
 </svg>`;
 }
 
-// --- 1:1 Print-Ready COMBINED A4 Toner-Transfer Photolith SVG (Rev 8.3 Mainboard 200x150mm + Button Daughterboard) ---
+// --- 1:1 Print-Ready COMBINED A4 Toner-Transfer Photolith SVG (Rev 8.4 Mainboard 200x150mm + Button Daughterboard) ---
 export function generateRev83CombinedA4TonerSvg1to1(): string {
   const mainPads = buildRev83PcbPads();
   const subPads = buildButtonSubboardPads();
@@ -2868,28 +2923,28 @@ export function generateRev83CombinedA4TonerSvg1to1(): string {
     BUTTON_SUBBOARD_SPEC,
     subPads,
     BUTTON_SUBBOARD_TRACES,
-    'JP-8 BOTÕES · 0 JMP',
+    'JP-8 BOTÕES',
     36.4,
-    37.2,
-    1.4
+    36.2,
+    1.45
   );
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${sheetW}mm" height="${sheetH}mm" viewBox="0 0 ${sheetW} ${sheetH}">
-  <!-- JP-8 REV 8.3 COMBINED A4 TONER-TRANSFER PHOTOLITH (200x150mm / 20x15cm FR-4) -->
+  <!-- JP-8 REV 8.4 COMBINED A4 TONER-TRANSFER PHOTOLITH (200x150mm / 20x15cm FR-4) -->
   <rect x="0" y="0" width="${sheetW}" height="${sheetH}" fill="#FFFFFF" />
 
   <g font-family="monospace" fill="#000000">
-    <text x="5" y="7.2" font-size="2.75" font-weight="bold">FOTOLITO A4 1:1 REV 8.3 (200×150mm / 20×15cm) — PLACA MÃE + PLACA BOTÕES</text>
-    <text x="5" y="11.2" font-size="1.95">IMPRIMIR EM 100% EM FOLHA A4 · CARTUCHO KOSKY EM COBRE GROSSO (ESPELHADO NO PAPEL = LEGÍVEL NO COBRE!)</text>
+    <text x="5" y="7.2" font-size="2.7" font-weight="bold">FOTOLITO A4 1:1 REV 8.4 FENOLITE (200×150mm · TRILHAS 0.85–2.80mm) + FILHA (1.60–2.80mm)</text>
+    <text x="5" y="11.2" font-size="1.95">IMPRIMIR EM 100% EM FOLHA A4 · FOLGA ≥0.40mm · CARTUCHO KOSKY ESPELHADO NO PAPEL = LEGÍVEL NO COBRE!</text>
   </g>
 
-  <g id="Mainboard_Rev83_200x150" transform="translate(${mainOffsetX}, ${mainOffsetY})">
+  <g id="Mainboard_Rev84_200x150" transform="translate(${mainOffsetX}, ${mainOffsetY})">
 ${mainBody}
 ${copperLogoSvg}
   </g>
 
-  <text x="${subOffsetX}" y="${subOffsetY - 3.0}" font-family="monospace" font-size="2.2" font-weight="bold" fill="#000000">PLACA FILHA 8 BOTÕES (76×38mm · 0 JUMPERS · COMPATÍVEL REV 8.2/8.3)</text>
+  <text x="${subOffsetX}" y="${subOffsetY - 3.0}" font-family="monospace" font-size="2.2" font-weight="bold" fill="#000000">PLACA FILHA 8 BOTÕES (76×38mm · 0 JUMPERS · REV 8.4)</text>
   <g id="ButtonSubboard_76x38" transform="translate(${subOffsetX}, ${subOffsetY})">
 ${subBody}
   </g>
@@ -2906,7 +2961,7 @@ ${subBody}
 </svg>`;
 }
 
-// --- 1:1 Component-Side Assembly & 22-Jumper Map SVG Exporter for Rev 8.3 ---
+// --- 1:1 Component-Side Assembly & 23-Jumper Map SVG Exporter for Rev 8.4 ---
 export function generateRev83PcbSvg1to1(mask: SolderMaskColor): string {
   if (mask === 'TONER_BW') {
     return generateRev83TonerTransferSvg1to1();
@@ -2967,8 +3022,8 @@ ${badgeSvg}
   <g id="Silkscreen" fill="#F8FAFC" font-family="monospace" font-size="2.0">
 ${encSilk}
     <text x="49" y="7.5" text-anchor="middle">J_MIDI XH ▲</text>
-    <text x="74.5" y="7.5" text-anchor="middle">J_USBC ▲</text>
-    <text x="125" y="13.5" text-anchor="middle">U3 AUDIO P2 ▲</text>
+    <text x="74.6" y="6.8" text-anchor="middle">J_USBC 6P BOB-15100 ▲</text>
+    <text x="124" y="9.5" text-anchor="middle">U3 DAC P2 ▲</text>
     <text x="153" y="7.5" text-anchor="middle">J_EXP XH ▲</text>
     <text x="169" y="7.5" text-anchor="middle">J_SUS XH ▲</text>
     <text x="100" y="38.5" text-anchor="middle">U1 TEENSY 4.1 (11 GPIOs LIVRES)</text>
