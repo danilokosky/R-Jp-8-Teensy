@@ -8,9 +8,9 @@
  * Tailored for TEC-CI (tec-ci.com.br) and universal PCB fabs (Micropress, JLCPCB, PCBWay).
  *
  * Supports BOTH manufacturing modes for Mainboard (Rev 8.4) & Button Daughterboard (76 x 38 mm):
- * 1. SINGLE_SIDED (1 Face — B.Cu + Bottom Mask + Top Silkscreen with jumper guides + Outline + Drill)
- * 2. DOUBLE_SIDED_PTH (2 Faces Metalizadas PTH — 0 Jumpers! All 23 Rev 8.4 jumpers routed cleanly
- *    as DRC-verified F.Cu top copper tracks + 0.80 mm tented PTH vias)
+ * 1. SINGLE_SIDED (1 Face — B.Cu + Bottom Mask + Top Silkscreen with 20 non-crossing jumper guides + Outline + Single NPTH Drill)
+ * 2. DOUBLE_SIDED_PTH (2 Faces Metalizadas PTH — 0 Jumpers! All 20 Rev 8.4 jumpers routed cleanly
+ *    as straight, DRC-verified F.Cu top copper tracks + 0.80 mm tented PTH vias)
  *
  * Visual finish for the KOSKY / JP-8 Synth - Rev 8.4 cartouche:
  * - Subtle embossed copper relief under the solder mask ("relevo sutil debaixo da máscara"):
@@ -191,9 +191,7 @@ function segmentToSegmentDistance(
 
 // --- Double-Sided PTH Top Copper (F.Cu) Route Builder (0 Wire Jumpers!) ---
 /**
- * Converts all single-sided wire jumpers into planar, collision-free F.Cu top copper traces.
- * Resolves the wire-over-wire crossing present in Rev 8.4 single-sided mode:
- * - JMP6 (TFT_SCK) detours cleanly around JMP4_A and JMP7_A at x = 132.1 mm on F.Cu
+ * Converts all 20 single-sided non-crossing wire jumpers into straight, planar, collision-free F.Cu top copper traces.
  */
 export function buildDoubleSidedTopCopperRoutes(_revision: PcbRevisionId = 'REV_8_3'): {
   readonly topTraces: ReadonlyArray<DoubleSidedTopTrace>;
@@ -206,22 +204,12 @@ export function buildDoubleSidedTopCopperRoutes(_revision: PcbRevisionId = 'REV_
 
   for (const jmp of jumpers) {
     const isPowerOrGnd = jmp.netId === 'GND' || jmp.netId === 'VCC_3V3' || jmp.netId === 'VIN_USB';
-    const widthMm = isPowerOrGnd ? 1.1 : 0.85;
+    const widthMm = isPowerOrGnd ? 1.2 : 0.9;
 
-    let points: Array<{ xMm: number; yMm: number }> = [
+    const points: Array<{ xMm: number; yMm: number }> = [
       { xMm: jmp.x1Mm, yMm: jmp.y1Mm },
       { xMm: jmp.x2Mm, yMm: jmp.y2Mm },
     ];
-
-    if (jmp.id === 'JMP6') {
-      // Detour left of JMP4_A (135.6, 41.75) & JMP7_A (134.5, 50.0) in the wide-open corridor right of Teensy (129.2)
-      points = [
-        { xMm: jmp.x1Mm, yMm: jmp.y1Mm },
-        { xMm: 132.1, yMm: jmp.y1Mm },
-        { xMm: 132.1, yMm: jmp.y2Mm },
-        { xMm: jmp.x2Mm, yMm: jmp.y2Mm },
-      ];
-    }
 
     topTraces.push({
       id: `F_CU_${jmp.id}`,
@@ -791,15 +779,38 @@ function drawMainboardSilkscreen(
     if (!outlineRefs.has(comp.refDes)) continue;
     // Slight inset/offset for U5 TFT so box sits clean of pads; standard outline for modules/connectors
     if (comp.refDes === 'U1') {
-      // Teensy 4.1 inner silkscreen outline between top/bottom 24-pin headers
+      // Teensy 4.1 inner silkscreen outline between top/bottom 24-pin headers + USB orientation cue on left
       writer.drawRectOutline(comp.xMm + 0.4, comp.yMm + 3.2, comp.widthMm - 0.8, comp.heightMm - 6.4, SILKSCREEN_STROKE_MM);
-      for (const poly of vectorizeTextPolylines('U1 TEENSY 4.1', comp.xMm + comp.widthMm / 2, comp.yMm + comp.heightMm / 2, 2.2)) {
+      for (const poly of vectorizeTextPolylines('USB', comp.xMm + 4.8, comp.yMm + comp.heightMm / 2, 1.65)) {
+        writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
+      }
+      for (const poly of vectorizeTextPolylines('U1 TEENSY 4.1', comp.xMm + comp.widthMm / 2 + 2.0, comp.yMm + comp.heightMm / 2, 2.2)) {
         writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
       }
     } else if (comp.refDes === 'U2') {
-      // MCP23017 DIP-28 inner body outline between pin rows + Pin-1 notch on left
-      writer.drawRectOutline(comp.xMm + 1.0, comp.yMm + 2.8, comp.widthMm - 2.0, comp.heightMm - 5.6, SILKSCREEN_STROKE_MM);
-      for (const poly of vectorizeTextPolylines('U2 MCP23017', comp.xMm + comp.widthMm / 2, comp.yMm + comp.heightMm / 2, 1.75)) {
+      // MCP23017 DIP-28 inner body outline between pin rows + unmistakable Pin-1 notch on LEFT edge (Pin 1 bottom-left)
+      const bx = comp.xMm + 1.0;
+      const by = comp.yMm + 2.8;
+      const bw = comp.widthMm - 2.0;
+      const bh = comp.heightMm - 5.6;
+      const cy = by + bh / 2;
+      const nr = 1.25;
+      writer.drawPolyline(
+        [
+          { xMm: r2(bx), yMm: r2(cy - nr) },
+          { xMm: r2(bx), yMm: r2(by) },
+          { xMm: r2(bx + bw), yMm: r2(by) },
+          { xMm: r2(bx + bw), yMm: r2(by + bh) },
+          { xMm: r2(bx), yMm: r2(by + bh) },
+          { xMm: r2(bx), yMm: r2(cy + nr) },
+          { xMm: r2(bx + nr * 0.85), yMm: r2(cy + nr * 0.65) },
+          { xMm: r2(bx + nr * 1.15), yMm: r2(cy) },
+          { xMm: r2(bx + nr * 0.85), yMm: r2(cy - nr * 0.65) },
+          { xMm: r2(bx), yMm: r2(cy - nr) },
+        ],
+        SILKSCREEN_STROKE_MM
+      );
+      for (const poly of vectorizeTextPolylines('U2 MCP23017', comp.xMm + comp.widthMm / 2 + 0.8, comp.yMm + comp.heightMm / 2, 1.75)) {
         writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
       }
     } else if (comp.refDes === 'U3') {
@@ -809,8 +820,29 @@ function drawMainboardSilkscreen(
         writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
       }
     } else if (comp.refDes === 'U4') {
-      writer.drawRectOutline(comp.xMm + 0.6, comp.yMm + 2.2, comp.widthMm - 1.2, comp.heightMm - 4.4, SILKSCREEN_STROKE_MM);
-      for (const poly of vectorizeTextPolylines('U4 6N138', comp.xMm + comp.widthMm / 2, comp.yMm + comp.heightMm / 2, 1.35)) {
+      // 6N138 DIP-8 inner body outline (y=19.0 & y=26.62) + unmistakable Pin-1 notch on RIGHT edge (rotated 180°: Pin 1 top-right!)
+      const bx = comp.xMm + 0.6;
+      const by = comp.yMm + 3.0;
+      const bw = comp.widthMm - 1.2;
+      const bh = comp.heightMm - 6.0;
+      const cy = by + bh / 2;
+      const nr = 0.85;
+      writer.drawPolyline(
+        [
+          { xMm: r2(bx + bw), yMm: r2(cy - nr) },
+          { xMm: r2(bx + bw), yMm: r2(by) },
+          { xMm: r2(bx), yMm: r2(by) },
+          { xMm: r2(bx), yMm: r2(by + bh) },
+          { xMm: r2(bx + bw), yMm: r2(by + bh) },
+          { xMm: r2(bx + bw), yMm: r2(cy + nr) },
+          { xMm: r2(bx + bw - nr * 0.85), yMm: r2(cy + nr * 0.65) },
+          { xMm: r2(bx + bw - nr * 1.1), yMm: r2(cy) },
+          { xMm: r2(bx + bw - nr * 0.85), yMm: r2(cy - nr * 0.65) },
+          { xMm: r2(bx + bw), yMm: r2(cy - nr) },
+        ],
+        SILKSCREEN_STROKE_MM
+      );
+      for (const poly of vectorizeTextPolylines('U4 6N138', comp.xMm + comp.widthMm / 2 - 0.55, comp.yMm + comp.heightMm / 2, 1.05)) {
         writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
       }
     } else if (comp.refDes === 'U5') {
@@ -833,10 +865,15 @@ function drawMainboardSilkscreen(
       for (const poly of vectorizeTextPolylines('USBC 6P', comp.xMm + comp.widthMm / 2, 4.6, 1.55)) {
         writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
       }
+    } else if (comp.refDes === 'J_MIDI') {
+      // Rear JST-XH MIDI connector (pins @ y=11.50, mask top 10.35) -> label safely north at y=7.40
+      for (const poly of vectorizeTextPolylines('MIDI', comp.xMm + comp.widthMm / 2, 7.4, 1.2)) {
+        writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
+      }
     } else {
-      // Rear JST-XH connectors (J_MIDI, J_EXP, J_SUS: real 10x5.8mm wafer @ y=8.2..14.0mm) — label clear of y=11.5 pads & JMP23
+      // Rear JST-XH pedal connectors (J_EXP, J_SUS @ y=10.2..16.0, pins @ y=13.5, JMP20_B @ y=7.8) -> label @ y=10.6
       const label = comp.refDes.replace('J_', '');
-      for (const poly of vectorizeTextPolylines(label, comp.xMm + comp.widthMm / 2, comp.yMm + 1.3, 1.2)) {
+      for (const poly of vectorizeTextPolylines(label, comp.xMm + comp.widthMm / 2, 10.6, 1.15)) {
         writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
       }
     }
@@ -871,7 +908,7 @@ function drawMainboardSilkscreen(
     const dx = p2.xMm - p1.xMm;
     const dy = p2.yMm - p1.yMm;
     const dist = Math.hypot(dx, dy);
-    if (dist > 3.6) {
+    if (dist > 3.6 && ref !== 'C5') {
       const ux = dx / dist;
       const uy = dy / dist;
       const padClear = 1.65;
@@ -895,8 +932,15 @@ function drawMainboardSilkscreen(
         );
       }
     }
-    const labelOffX = Math.abs(dy) > Math.abs(dx) ? 2.4 : 0;
-    const labelOffY = Math.abs(dy) > Math.abs(dx) ? 0 : -2.2;
+    let labelOffX = Math.abs(dy) > Math.abs(dx) ? 2.4 : 0;
+    let labelOffY = Math.abs(dy) > Math.abs(dx) ? 0 : -2.2;
+    if (ref === 'R6') {
+      labelOffX = 0;
+      labelOffY = 2.4; // South of R6, clear of U4 bottom pin row at y=26.62
+    } else if (ref === 'D1') {
+      labelOffX = -7.8; // West of D1_1 (x=44.35, y=15.2), clear of J_MIDI (y=11.5) and U4 (y=19.0)
+      labelOffY = 0;
+    }
     for (const poly of vectorizeTextPolylines(ref, mx + labelOffX, my + labelOffY, 1.2)) {
       writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
     }
@@ -925,12 +969,25 @@ function drawMainboardSilkscreen(
 }
 
 function drawButtonSubboardSilkscreen(writer: GerberWriter): void {
-  // 8 Tactile Switch 12x12 mm square outlines & button labels centered safely inside each cap
+  // 8 Tactile Switch dual-footprint (12x12mm & 6x6mm) side guides & centered labels (100% clear of all 8 pad masks!)
   for (const sw of TACTILE_BUTTON_SPECS) {
-    // 10.6 x 10.6 mm inner outline (stays clear of corner pins)
-    writer.drawRectOutline(sw.subCx - 5.2, sw.subCy - 5.2, 10.4, 10.4, SILKSCREEN_STROKE_MM);
+    // Left & right vertical guide bars at subCx ± 5.6 mm (2.0 mm clear of pad mask edges at subCx ± 3.6 mm)
+    writer.drawPolyline(
+      [
+        { xMm: r2(sw.subCx - 5.6), yMm: r2(sw.subCy - 5.0) },
+        { xMm: r2(sw.subCx - 5.6), yMm: r2(sw.subCy + 5.0) },
+      ],
+      SILKSCREEN_STROKE_MM
+    );
+    writer.drawPolyline(
+      [
+        { xMm: r2(sw.subCx + 5.6), yMm: r2(sw.subCy - 5.0) },
+        { xMm: r2(sw.subCx + 5.6), yMm: r2(sw.subCy + 5.0) },
+      ],
+      SILKSCREEN_STROKE_MM
+    );
     const cleanLbl = sw.labelPt.replace('Á', 'A');
-    for (const poly of vectorizeTextPolylines(cleanLbl, sw.subCx, sw.subCy, 1.85)) {
+    for (const poly of vectorizeTextPolylines(cleanLbl, sw.subCx, sw.subCy, 1.55)) {
       writer.drawPolyline(poly, SILKSCREEN_STROKE_MM);
     }
   }
@@ -1024,7 +1081,10 @@ export function generateIndustrialGerberPackage(options: {
 
   files.push({
     filename: `${prefix}.GBL`,
-    rolePt: 'Cobre Inferior (B.Cu) + Relevo Sutil KOSKY sob a máscara',
+    rolePt:
+      boardTarget === 'MAIN'
+        ? 'Cobre Inferior (B.Cu) + Relevo Sutil KOSKY sob a máscara'
+        : 'Cobre Inferior (B.Cu) + Relevo Sutil JP-8 BOTOES sob a máscara',
     layerCode: 'B.Cu (.GBL)',
     content: gbl.toString(
       isDoubleSided ? 'Copper,L2,Bot' : 'Copper,L1,Bot',
@@ -1104,7 +1164,10 @@ export function generateIndustrialGerberPackage(options: {
   }
   files.push({
     filename: `${prefix}.GBS`,
-    rolePt: 'Máscara Anti-Solda Inferior (+0,10 mm/lado · Logo KOSKY coberto p/ relevo sutil)',
+    rolePt:
+      boardTarget === 'MAIN'
+        ? 'Máscara Anti-Solda Inferior (+0,10 mm/lado · Logo KOSKY coberto p/ relevo sutil)'
+        : 'Máscara Anti-Solda Inferior (+0,10 mm/lado · Logo JP-8 BOTOES coberto p/ relevo sutil)',
     layerCode: 'B.Mask (.GBS)',
     content: gbs.toString('Soldermask,Bot', `${prefix} - Bottom Solder Mask (B.Mask)`),
   });
@@ -1124,7 +1187,10 @@ export function generateIndustrialGerberPackage(options: {
     }
     files.push({
       filename: `${prefix}.GTS`,
-      rolePt: 'Máscara Anti-Solda Superior (+0,10 mm/lado · Vias tentadas + Logo KOSKY em relevo sutil)',
+      rolePt:
+      boardTarget === 'MAIN'
+        ? 'Máscara Anti-Solda Superior (+0,10 mm/lado · Vias tentadas + Logo KOSKY em relevo sutil)'
+        : 'Máscara Anti-Solda Superior (+0,10 mm/lado · Logo JP-8 BOTOES em relevo sutil)',
       layerCode: 'F.Mask (.GTS)',
       content: gts.toString('Soldermask,Top', `${prefix} - Top Solder Mask (F.Mask)`),
     });
@@ -1141,9 +1207,10 @@ export function generateIndustrialGerberPackage(options: {
   }
   files.push({
     filename: `${prefix}.GTO`,
-    rolePt: isDoubleSided
-      ? 'Legenda / Serigrafia Superior (traço 0,25 mm padrão TEC-CI · sem linhas de jumper)'
-      : `Legenda / Serigrafia Superior (traço 0,25 mm padrão TEC-CI · inclui guias dos ${jumpers.length} jumpers)`,
+    rolePt:
+      isDoubleSided || jumpers.length === 0
+        ? 'Legenda / Serigrafia Superior (traço 0,25 mm padrão TEC-CI · sem linhas de jumper)'
+        : `Legenda / Serigrafia Superior (traço 0,25 mm padrão TEC-CI · inclui guias dos ${jumpers.length} jumpers)`,
     layerCode: 'F.SilkS (.GTO)',
     content: gto.toString('Legend,Top', `${prefix} - Top Silkscreen (F.SilkS)`),
   });
@@ -1161,58 +1228,70 @@ export function generateIndustrialGerberPackage(options: {
   });
 
   // -------------------------------------------------------------------------
-  // 6. EXCELLON NC DRILL FILES (PTH + NPTH, Metric 0.05 mm TEC-CI Increments)
+  // 6. EXCELLON NC DRILL FILES (Metric 0.05 mm TEC-CI Increments)
+  //    - SINGLE_SIDED (1 Face): ONE unified non-plated -NPTH.DRL file (never -PTH.DRL!)
+  //    - DOUBLE_SIDED_PTH (2 Faces): -PTH.DRL (components + vias) + -NPTH.DRL (M3 holes)
   // -------------------------------------------------------------------------
-  const pthHits: DrillHit[] = componentPads.map((p) => ({
-    xMm: p.xMm,
-    yMm: p.yMm,
-    diameterMm: p.drillMm,
-  }));
+  const drillSummary: Array<{ tool: string; diameterMm: number; count: number; plated: boolean }> = [];
+
   if (isDoubleSided) {
+    const pthHits: DrillHit[] = componentPads.map((p) => ({
+      xMm: p.xMm,
+      yMm: p.yMm,
+      diameterMm: p.drillMm,
+    }));
     for (const via of doubleSidedRouting.vias) {
       pthHits.push({ xMm: via.xMm, yMm: via.yMm, diameterMm: via.drillMm });
     }
-  } else {
-    for (const p of jumperPads) {
-      pthHits.push({ xMm: p.xMm, yMm: p.yMm, diameterMm: p.drillMm });
-    }
-  }
-
-  const pthDrill = buildExcellonDrillFile(
-    pthHits,
-    spec.heightMm,
-    isDoubleSided
-      ? `${prefix} - Furos Metalizados (PTH) Componentes + Vias 0.80mm`
-      : `${prefix} - Furos de Componentes e Jumpers (Face Simples)`,
-    isDoubleSided
-  );
-
-  files.push({
-    filename: `${prefix}-PTH.DRL`,
-    rolePt: isDoubleSided
-      ? `Furação CNC Metalizada PTH (${pthHits.length} furos · brocas em passos de 0,05 mm)`
-      : `Furação CNC Componentes/Jumpers (${pthHits.length} furos · brocas em passos de 0,05 mm)`,
-    layerCode: 'Drill PTH (.DRL)',
-    content: pthDrill.content,
-  });
-
-  const drillSummary = [...pthDrill.tools];
-
-  if (spec.mountingHoles.length > 0) {
-    const npthHits: DrillHit[] = spec.mountingHoles.map((mh) => ({
-      xMm: mh.xMm,
-      yMm: mh.yMm,
-      diameterMm: mh.drillMm,
-    }));
-    const npthDrill = buildExcellonDrillFile(
-      npthHits,
+    const pthDrill = buildExcellonDrillFile(
+      pthHits,
       spec.heightMm,
-      `${prefix} - Furos de Fixacao M3 Nao Metalizados (NPTH)`,
+      `${prefix} - Furos Metalizados (PTH) Componentes + Vias 0.80mm`,
+      true
+    );
+    files.push({
+      filename: `${prefix}-PTH.DRL`,
+      rolePt: `Furação CNC Metalizada PTH (${pthHits.length} furos · brocas em passos de 0,05 mm)`,
+      layerCode: 'Drill PTH (.DRL)',
+      content: pthDrill.content,
+    });
+    drillSummary.push(...pthDrill.tools);
+
+    if (spec.mountingHoles.length > 0) {
+      const npthHits: DrillHit[] = spec.mountingHoles.map((mh) => ({
+        xMm: mh.xMm,
+        yMm: mh.yMm,
+        diameterMm: mh.drillMm,
+      }));
+      const npthDrill = buildExcellonDrillFile(
+        npthHits,
+        spec.heightMm,
+        `${prefix} - Furos de Fixacao M3 Nao Metalizados (NPTH)`,
+        false
+      );
+      files.push({
+        filename: `${prefix}-NPTH.DRL`,
+        rolePt: `Furação CNC Não Metalizada NPTH (${npthHits.length}× M3 Ø3,20 mm)`,
+        layerCode: 'Drill NPTH (.DRL)',
+        content: npthDrill.content,
+      });
+      drillSummary.push(...npthDrill.tools);
+    }
+  } else {
+    const singleSidedNpthHits: DrillHit[] = [
+      ...componentPads.map((p) => ({ xMm: p.xMm, yMm: p.yMm, diameterMm: p.drillMm })),
+      ...jumperPads.map((p) => ({ xMm: p.xMm, yMm: p.yMm, diameterMm: p.drillMm })),
+      ...spec.mountingHoles.map((mh) => ({ xMm: mh.xMm, yMm: mh.yMm, diameterMm: mh.drillMm })),
+    ];
+    const npthDrill = buildExcellonDrillFile(
+      singleSidedNpthHits,
+      spec.heightMm,
+      `${prefix} - Furacao Unificada Nao Metalizada (NPTH - Face Simples)`,
       false
     );
     files.push({
       filename: `${prefix}-NPTH.DRL`,
-      rolePt: `Furação CNC Não Metalizada NPTH (${npthHits.length}× M3 Ø3,20 mm)`,
+      rolePt: `Furação CNC Unificada Não Metalizada NPTH (${singleSidedNpthHits.length} furos · Face Simples · passos 0,05 mm)`,
       layerCode: 'Drill NPTH (.DRL)',
       content: npthDrill.content,
     });
@@ -1222,14 +1301,36 @@ export function generateIndustrialGerberPackage(options: {
   // -------------------------------------------------------------------------
   // 7. LEIA-ME.txt — Manufacturing Spec Sheet (TEC-CI Recommended Format)
   // -------------------------------------------------------------------------
+  const describeDrillPurpose = (diameterMm: number, plated: boolean): string => {
+    if (boardTarget === 'BUTTON_SUB') {
+      if (Math.abs(diameterMm - 1.05) < 0.01) return 'Barras macho 2,54mm (P_BTN_L / P_BTN_R)';
+      if (Math.abs(diameterMm - 1.15) < 0.01) return '8x Botoes tateis duplos 12x12 e 6x6mm (SW1..SW8)';
+      return 'Furos componentes';
+    }
+    if (Math.abs(diameterMm - 0.8) < 0.01 && plated) return '40x Vias PTH tentadas (substituem os 20 jumpers)';
+    if (Math.abs(diameterMm - 0.85) < 0.01) {
+      return isDoubleSided
+        ? 'CIs DIP (U2, U4) + Passivos (R4..R10, D1, C5)'
+        : 'CIs DIP (U2, U4) + Passivos (R4..R10, D1, C5) + 20 Jumpers';
+    }
+    if (Math.abs(diameterMm - 1.05) < 0.01) {
+      return 'Unificada: Headers 2,54mm (U1, U3, U5, J_BTN, J_USBC, JST-XH) + Pinos EC11';
+    }
+    if (Math.abs(diameterMm - 2.4) < 0.01) return 'Abas mecanicas laterais dos 8x Encoders EC11';
+    if (Math.abs(diameterMm - 3.2) < 0.01) return '4x Furos de fixacao M3 nos cantos (MH1..MH4)';
+    return 'Furos gerais';
+  };
+
   const drillTableLines = drillSummary.map(
     (t) =>
-      `  - ${t.tool}: Ø ${t.diameterMm.toFixed(2)} mm | ${String(t.count).padStart(3, ' ')} furos | ${
-        t.plated ? 'PTH (Metalizado)' : 'NPTH (Nao Metalizado)'
-      }`
+      `  - ${t.tool}: Ø ${t.diameterMm.toFixed(2)} mm | ${String(t.count).padStart(3, ' ')} furos | ${(t.plated
+        ? 'PTH (Metalizado)'
+        : 'NPTH (Nao Metal.)'
+      ).padEnd(17, ' ')} | ${describeDrillPurpose(t.diameterMm, t.plated)}`
   );
 
   const fileListLines = files.map((f) => `  - ${f.filename.padEnd(46, ' ')} -> ${f.rolePt}`);
+  const maskLayerNote = isDoubleSided ? '.GTS/.GBS' : '.GBS';
 
   const readmeLines: string[] = [
     '================================================================================',
@@ -1238,22 +1339,34 @@ export function generateIndustrialGerberPackage(options: {
     '',
     `Projeto:             Roland Jupiter-8 Teensy 4.1 Synth (Rev 8.4)`,
     `Placa:               ${boardTarget === 'MAIN' ? 'Placa Mae (Mainboard)' : 'Placa Filha 8 Botoes (Button Daughterboard)'}`,
-    `Tipo de Placa:       ${isDoubleSided ? 'DUPLA FACE COM FUROS METALIZADOS (2 Layers PTH - 0 Jumpers)' : `FACE SIMPLES (1 Layer B.Cu - ${jumpers.length} Jumpers por fio no topo)`}`,
-    `Dimensoes Finais:    ${spec.widthMm.toFixed(1)} x ${spec.heightMm.toFixed(1)} mm`,
+    `Tipo de Placa:       ${
+      isDoubleSided
+        ? 'DUPLA FACE COM FUROS METALIZADOS (2 Layers PTH - 0 Jumpers)'
+        : jumpers.length > 0
+          ? `FACE SIMPLES (1 Layer B.Cu - ${jumpers.length} Jumpers por fio no topo)`
+          : 'FACE SIMPLES (1 Layer B.Cu - roteamento direto, 0 Jumpers)'
+    }`,
+    `Dimensoes Finais:    ${spec.widthMm.toFixed(1)} x ${spec.heightMm.toFixed(1)} mm (arquivo .GKO = contorno real de corte mecanico)`,
     `Material / Laminado: FR-4 (Fibra de Vidro) - Espessura 1,6 mm`,
     `Espessura do Cobre:  1 oz (35 um)`,
-    `Mascara Anti-Solda:  ${maskColor} (${isDoubleSided ? 'Ambas as faces: Superior + Inferior' : 'Face Inferior / Solda'})`,
-    `Legenda/Serigrafia:  Branca na face superior (.GTO) - traco 0,25 mm`,
+    `Mascara Anti-Solda:  ${maskColor} (${isDoubleSided ? 'Ambas as faces: Superior .GTS + Inferior .GBS' : 'Face Inferior / Solda .GBS'})`,
+    `Legenda/Serigrafia:  Branca na face superior (.GTO) - traco 0,25 mm (zero sobreposicao em pads)`,
     `Acabamento Superf.:  HASL Lead-Free (ou ENIG, conforme escolha no orcamento)`,
-    `Teste Eletrico:      Recomendado (Flying Probe)`,
+    `Teste Eletrico:      ${
+      isDoubleSided
+        ? doubleSidedRouting.vias.length > 0
+          ? `Opcional (Flying Probe - util p/ validar metalizacao das ${doubleSidedRouting.vias.length} vias PTH ou lotes)`
+          : `Opcional / Dispensavel (trilhas >=${spec.minTrackMm.toFixed(2).replace('.', ',')}mm, folga >=${spec.minClearanceMm.toFixed(2).replace('.', ',')}mm e 0 vias PTH; util apenas em lotes)`
+        : `Opcional / Dispensavel em 1 Face (trilhas >=${spec.minTrackMm.toFixed(2).replace('.', ',')}mm e folga >=${spec.minClearanceMm.toFixed(2).replace('.', ',')}mm sem vias PTH)`
+    }`,
     '',
     '--------------------------------------------------------------------------------',
     'ACABAMENTO VISUAL DO LOGO (RELEVO SUTIL SOB A MASCARA)',
     '--------------------------------------------------------------------------------',
     boardTarget === 'MAIN'
       ? '  - O logo "KOSKY / JP-8 Synth - Rev 8.4" foi desenhado propositalmente na camada'
-      : '  - A inscricao "JP-8 BOTOES" foi desenhada propositalmente na camada de cobre',
-    `    de cobre (${isDoubleSided ? '.GTL superior + .GBL inferior' : '.GBL inferior'}) SEM abertura na mascara anti-solda (.GTS/.GBS)`,
+      : '  - A inscricao "JP-8 BOTOES" foi desenhada propositalmente na camada',
+    `    de cobre (${isDoubleSided ? '.GTL superior + .GBL inferior' : '.GBL inferior'}) SEM abertura na mascara anti-solda (${maskLayerNote})`,
     '    e SEM legenda branca por cima, para criar efeito de RELEVO SUTIL sob o verniz.',
     '  - NAO abrir janela de mascara de solda sobre o logo durante a revisao CAM.',
     ...(isDoubleSided && boardTarget === 'MAIN'
@@ -1269,6 +1382,8 @@ export function generateIndustrialGerberPackage(options: {
     '--------------------------------------------------------------------------------',
     `  - Formato Gerber:        RS-274X (Extended Gerber) | Unidade: Milimetros (4.6)`,
     `  - Formato Furacao:       Excellon NC Drill (METRIC,TZ) | Incremento: 0,05 mm`,
+    `  - Brocas Unificadas:     Apenas ${drillSummary.length} diametros (otimizado p/ minimo setup CNC)`,
+    `  - Contorno (.GKO):       Estritamente borda de corte (${spec.widthMm.toFixed(1)} x ${spec.heightMm.toFixed(1)} mm), sem moldura decorativa`,
     `  - Trilha Minima:         ${spec.minTrackMm.toFixed(2)} mm (TEC-CI minimo: 0,20 mm - APROVADO COM FOLGA)`,
     `  - Isolacao Minima:       ${spec.minClearanceMm.toFixed(2)} mm (TEC-CI minimo: 0,20 mm - APROVADO COM FOLGA)`,
     `  - Furo Minimo:           ${Math.min(...drillSummary.map((d) => d.diameterMm)).toFixed(2)} mm (TEC-CI minimo: 0,25 mm - APROVADO COM FOLGA)`,
@@ -1281,7 +1396,7 @@ export function generateIndustrialGerberPackage(options: {
     `  - ${'LEIA-ME.txt'.padEnd(46, ' ')} -> Este arquivo de especificacoes`,
     '',
     '--------------------------------------------------------------------------------',
-    'TABELA DE BROCAS (EXCELLON NC DRILL)',
+    'TABELA DE BROCAS UNIFICADA (EXCELLON NC DRILL)',
     '--------------------------------------------------------------------------------',
     ...drillTableLines,
     '',

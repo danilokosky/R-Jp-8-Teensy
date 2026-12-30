@@ -266,17 +266,6 @@ const BOLD_VECTOR_GLYPHS: Readonly<Record<string, GlyphSpec>> = {
       ],
     ],
   },
-  '4': {
-    widthRatio: 0.54,
-    strokes: [
-      [
-        [0.74, 1.0],
-        [0.74, 0.0],
-        [0.04, 0.68],
-        [0.98, 0.68],
-      ],
-    ],
-  },
   '-': {
     widthRatio: 0.36,
     strokes: [

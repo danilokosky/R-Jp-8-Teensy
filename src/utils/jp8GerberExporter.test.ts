@@ -20,20 +20,20 @@ test('Double-Sided PTH Top Copper (F.Cu) DRC passes with 0 crossings and safe cl
   assert.ok(drc.minTraceToTraceClearanceMm >= 0.4, `Rev 8.4 F.Cu trace-to-trace clearance ${drc.minTraceToTraceClearanceMm} < 0.40 mm`);
   assert.ok(drc.minTraceToPadClearanceMm >= 0.4, `Rev 8.4 F.Cu trace-to-pad clearance ${drc.minTraceToPadClearanceMm} < 0.40 mm`);
   assert.ok(drc.minTraceToEdgeClearanceMm >= 1.0, `Rev 8.4 F.Cu edge clearance ${drc.minTraceToEdgeClearanceMm} < 1.0 mm`);
-  assert.equal(drc.topTraceCount, 23);
-  assert.equal(drc.viaCount, 46);
+  assert.equal(drc.topTraceCount, 20);
+  assert.equal(drc.viaCount, 40);
   assert.ok(drc.minTraceToLogoClearanceMm >= 2.0, `Rev 8.4 F.Cu clearance to KOSKY logo ${drc.minTraceToLogoClearanceMm} < 2.0 mm`);
 });
 
-test('Rev 8.4 F.Cu top routing detours JMP6 cleanly around crossing pads and keeps horizontal JMP8 straight', () => {
+test('Rev 8.4 F.Cu top routing converts all 20 non-crossing jumpers into straight 2-point tracks', () => {
   const { topTraces } = buildDoubleSidedTopCopperRoutes('REV_8_3');
-  const jmp6 = topTraces.find((t) => t.sourceJumperId === 'JMP6');
-  const jmp8 = topTraces.find((t) => t.sourceJumperId === 'JMP8');
-  assert.ok(jmp6 && jmp6.points.length === 4, 'JMP6 must detour with 4 points around JMP4/JMP7');
-  assert.ok(jmp8 && jmp8.points.length === 2, 'JMP8 (horizontal VIN_USB) routes straight with 2 points on F.Cu');
+  assert.equal(topTraces.length, 20);
+  for (const tr of topTraces) {
+    assert.equal(tr.points.length, 2, `${tr.id} should route straight with 2 points on F.Cu`);
+  }
 });
 
-test('Single-Sided (1 Face) Gerber ZIP package contains exact TEC-CI layers without .GTL/.GTS', () => {
+test('Single-Sided (1 Face) Gerber ZIP package contains exact TEC-CI layers with ONE unified -NPTH.DRL and NO -PTH.DRL/.GTL/.GTS', () => {
   const pkg = generateIndustrialGerberPackage({
     revision: 'REV_8_3',
     boardTarget: 'MAIN',
@@ -51,13 +51,26 @@ test('Single-Sided (1 Face) Gerber ZIP package contains exact TEC-CI layers with
   assert.ok(names.some((n) => n.endsWith('.GBS')));
   assert.ok(names.some((n) => n.endsWith('.GTO')));
   assert.ok(names.some((n) => n.endsWith('.GKO')));
-  assert.ok(names.some((n) => n.endsWith('-PTH.DRL')));
   assert.ok(names.some((n) => n.endsWith('-NPTH.DRL')));
   assert.ok(names.includes('LEIA-ME.txt'));
 
-  // Strictly NO Top Copper or Top Solder Mask on 1-Face package
+  // Strictly NO -PTH.DRL, Top Copper, or Top Solder Mask on 1-Face package
+  assert.equal(names.some((n) => n.endsWith('-PTH.DRL')), false, '1-Face package must NEVER emit a -PTH.DRL file');
   assert.equal(names.some((n) => n.endsWith('.GTL')), false);
   assert.equal(names.some((n) => n.endsWith('.GTS')), false);
+
+  const npth = pkg.files.find((f) => f.filename.endsWith('-NPTH.DRL'))!;
+  assert.ok(npth.content.includes(';TYPE=NPTH'));
+  assert.ok(pkg.drillSummary.every((t) => !t.plated), 'All drill tools on 1-Face board must be non-plated (NPTH)');
+  assert.equal(pkg.drillSummary.length, 4, '1-Face Mainboard must use exactly 4 unified drill sizes');
+  assert.ok(pkg.drillSummary.some((t) => t.diameterMm === 0.85 && t.count === 92), 'Must include 92× 0.85mm DIP/passive/jumper drills');
+  assert.ok(pkg.drillSummary.some((t) => t.diameterMm === 1.05 && t.count === 148), 'Must include 148× 1.05mm unified header/EC11 pin drills');
+  assert.ok(pkg.drillSummary.some((t) => t.diameterMm === 2.4 && t.count === 16), 'Must include 16× 2.40mm EC11 tab drills');
+  assert.ok(pkg.drillSummary.some((t) => t.diameterMm === 3.2 && t.count === 4), 'Must include 4× 3.20mm M3 drills');
+  const readme1F = pkg.files.find((f) => f.filename === 'LEIA-ME.txt')!;
+  assert.ok(readme1F.content.includes('Apenas 4 diametros'));
+  assert.ok(readme1F.content.includes('Dispensavel em 1 Face'));
+  assert.ok(!readme1F.content.includes('.GTS/.GBS'), '1-Face LEIA-ME must not mention .GTS');
 
   // Verify valid PKZIP local header + EOCD signatures
   assert.equal(pkg.zipBytes[0], 0x50); // 'P'
@@ -112,7 +125,7 @@ test('Double-Sided PTH (2 Faces - 0 Jumpers) Gerber ZIP package contains full 2-
     assert.equal(t.diameterMm, snapDrillToStandardStep(t.diameterMm));
     assert.ok(t.diameterMm >= TECCI_DFM_CAPABILITY.minDrillMm);
   }
-  assert.ok(pkg.drillSummary.some((t) => t.diameterMm === DOUBLE_SIDED_VIA_DRILL_MM && t.plated && t.count === 46));
+  assert.ok(pkg.drillSummary.some((t) => t.diameterMm === DOUBLE_SIDED_VIA_DRILL_MM && t.plated && t.count === 40));
   assert.ok(pkg.drillSummary.some((t) => t.diameterMm === 3.2 && !t.plated && t.count === 4));
   assert.ok(pthDrl.content.includes('METRIC,TZ'));
   assert.ok(npthDrl.content.includes('METRIC,TZ'));
@@ -134,7 +147,7 @@ test('Double-Sided PTH (2 Faces - 0 Jumpers) Gerber ZIP package contains full 2-
   assert.ok(readme.content.includes('DUPLA FACE COM FUROS METALIZADOS'));
 });
 
-test('Button Daughterboard (76x38 mm) generates valid 1-Face and 2-Face Gerber ZIP packages', () => {
+test('Button Daughterboard (76x38 mm) generates valid 1-Face (unified NPTH) and 2-Face (PTH) Gerber ZIP packages', () => {
   for (const layerMode of ['SINGLE_SIDED', 'DOUBLE_SIDED_PTH'] as const) {
     const pkg = generateIndustrialGerberPackage({
       revision: 'REV_8_3',
@@ -145,8 +158,104 @@ test('Button Daughterboard (76x38 mm) generates valid 1-Face and 2-Face Gerber Z
     assert.equal(pkg.widthMm, 76);
     assert.equal(pkg.heightMm, 38);
     assert.equal(pkg.files.some((f) => f.filename.endsWith('.GTL')), layerMode === 'DOUBLE_SIDED_PTH');
-    assert.equal(pkg.files.some((f) => f.filename.endsWith('-NPTH.DRL')), false, 'Button subboard has no M3 NPTH holes');
+    if (layerMode === 'SINGLE_SIDED') {
+      assert.equal(pkg.files.some((f) => f.filename.endsWith('-NPTH.DRL')), true, '1-Face subboard must emit unified -NPTH.DRL');
+      assert.equal(pkg.files.some((f) => f.filename.endsWith('-PTH.DRL')), false, '1-Face subboard must NEVER emit -PTH.DRL');
+      assert.ok(pkg.drillSummary.some((t) => t.diameterMm === 1.15 && !t.plated && t.count === 64));
+    } else {
+      assert.equal(pkg.files.some((f) => f.filename.endsWith('-PTH.DRL')), true, '2-Face subboard must emit -PTH.DRL');
+      assert.equal(pkg.files.some((f) => f.filename.endsWith('-NPTH.DRL')), false, '2-Face subboard has no M3 NPTH holes');
+    }
     const gko = pkg.files.find((f) => f.filename.endsWith('.GKO'))!;
     assert.ok(gko.content.includes('X76000000Y38000000'));
+  }
+});
+
+test('Top Silkscreen (.GTO) has ZERO overlaps over solder mask openings (.GBS/.GTS) on Mainboard & Button Daughterboard', () => {
+  const parseMaskOpenings = (content: string) => {
+    const apertures = new Map<number, { type: 'C' | 'R'; r: number }>();
+    const openings: Array<{ x: number; y: number; r: number }> = [];
+    let cur = -1;
+    for (const raw of content.split(/\r?\n/)) {
+      const addM = raw.match(/^%ADD(\d+)([CR]),([\d.]+)(?:X([\d.]+))?\*%$/);
+      if (addM) {
+        const w = Number(addM[3]);
+        const h = addM[4] ? Number(addM[4]) : w;
+        apertures.set(Number(addM[1]), { type: addM[2] as 'C' | 'R', r: Math.max(w, h) / 2 });
+        continue;
+      }
+      const dM = raw.match(/^D(\d+)\*$/);
+      if (dM) {
+        cur = Number(dM[1]);
+        continue;
+      }
+      const fM = raw.match(/^X(-?\d+)Y(-?\d+)D03\*$/);
+      if (fM && apertures.has(cur)) {
+        openings.push({ x: Number(fM[1]) / 1e6, y: Number(fM[2]) / 1e6, r: apertures.get(cur)!.r });
+      }
+    }
+    return openings;
+  };
+
+  const parseSilkSegments = (content: string) => {
+    const apertures = new Map<number, number>();
+    const segs: Array<{ x1: number; y1: number; x2: number; y2: number; w: number }> = [];
+    let curW = 0.25;
+    let lx = 0;
+    let ly = 0;
+    for (const raw of content.split(/\r?\n/)) {
+      const addM = raw.match(/^%ADD(\d+)C,([\d.]+)\*%$/);
+      if (addM) {
+        apertures.set(Number(addM[1]), Number(addM[2]));
+        continue;
+      }
+      const dM = raw.match(/^D(\d+)\*$/);
+      if (dM) {
+        curW = apertures.get(Number(dM[1])) ?? 0.25;
+        continue;
+      }
+      const cM = raw.match(/^X(-?\d+)Y(-?\d+)D0([12])\*$/);
+      if (cM) {
+        const x = Number(cM[1]) / 1e6;
+        const y = Number(cM[2]) / 1e6;
+        if (cM[3] === '1') {
+          segs.push({ x1: lx, y1: ly, x2: x, y2: y, w: curW });
+        }
+        lx = x;
+        ly = y;
+      }
+    }
+    return segs;
+  };
+
+  const ptSeg = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    if (l2 === 0) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  };
+
+  for (const cfg of [
+    { boardTarget: 'MAIN' as const, layerMode: 'SINGLE_SIDED' as const },
+    { boardTarget: 'MAIN' as const, layerMode: 'DOUBLE_SIDED_PTH' as const },
+    { boardTarget: 'BUTTON_SUB' as const, layerMode: 'SINGLE_SIDED' as const },
+  ]) {
+    const pkg = generateIndustrialGerberPackage({ revision: 'REV_8_3', ...cfg });
+    const gto = pkg.files.find((f) => f.filename.endsWith('.GTO'))!;
+    const mask = pkg.files.find((f) => f.filename.endsWith('.GTS')) ?? pkg.files.find((f) => f.filename.endsWith('.GBS'))!;
+    const openings = parseMaskOpenings(mask.content);
+    const segs = parseSilkSegments(gto.content);
+    const hits: string[] = [];
+    for (const s of segs) {
+      for (const op of openings) {
+        const clr = ptSeg(op.x, op.y, s.x1, s.y1, s.x2, s.y2) - op.r - s.w / 2;
+        if (clr < -0.001) {
+          hits.push(`(${s.x1.toFixed(2)},${s.y1.toFixed(2)})->(${s.x2.toFixed(2)},${s.y2.toFixed(2)}) hits mask@(${op.x.toFixed(2)},${op.y.toFixed(2)}) clr=${clr.toFixed(2)}mm`);
+        }
+      }
+    }
+    assert.equal(hits.length, 0, `${cfg.boardTarget}/${cfg.layerMode} silkscreen overlaps mask: ${hits.slice(0, 8).join('; ')}`);
   }
 });

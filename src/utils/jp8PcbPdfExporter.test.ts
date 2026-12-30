@@ -83,7 +83,7 @@ test('Page 1 contains 1:1 Mainboard (200x150mm), Button Daughterboard (76x38mm),
   assert.ok(streamMatches[1][1].includes(`${cartouchePt} w`), 'Page 2 assembly must draw KOSKY cartouche reference');
 });
 
-test('Page 2 contains complete Rev 8.4 23-jumper workbench guide, 8x EC11 encoders, rear 6P BOB-15100 USB-C/pedals, and DAC configuration', () => {
+test('Page 2 contains complete Rev 8.4 20-jumper workbench guide, 8x EC11 encoders, rear 6P BOB-15100 USB-C/pedals, and DAC configuration', () => {
   const text = decoder.decode(generatePcbPrintReadyA4Pdf());
   assert.ok(text.includes('GUIA DE MONTAGEM 1:1'), 'Page 2 must include 1:1 assembly guide header');
   assert.ok(text.includes('REV 8.4'), 'PDF must identify Rev 8.4');
@@ -95,9 +95,10 @@ test('Page 2 contains complete Rev 8.4 23-jumper workbench guide, 8x EC11 encode
   assert.ok(text.includes('SUS'), 'Page 2 must label rear Sustain pedal port');
   assert.ok(text.includes('J_BTN_L') && text.includes('J_BTN_R'), 'Page 2 must include daughterboard headers');
 
-  for (let i = 1; i <= 23; i++) {
+  for (let i = 1; i <= 20; i++) {
     assert.ok(text.includes(`JMP${i}`), `Page 2 checklist must include JMP${i}`);
   }
+  assert.equal(text.includes('JMP21'), false, 'Page 2 checklist must not contain removed JMP21..23');
   for (let k = 1; k <= 8; k++) {
     assert.ok(text.includes(`K${k}`), `Page 2 map must include encoder K${k}`);
   }

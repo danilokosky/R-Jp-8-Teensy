@@ -5,7 +5,7 @@
  * - Exact millimeter-to-point scaling (1 mm = 72 / 25.4 = 2.8346456693 pt)
  * - Exact byte-accurate xref table
  * - Page 1: Pure Black & White 1:1 Toner-Transfer Photolith (Mainboard 200x150mm + Button Daughterboard 76x38mm + X/Y Calibration Rulers)
- * - Page 2: 1:1 Assembly, Pinout & 23-Jumper Workbench Map (same 1:1 scale so boards sit directly on the printed sheet)
+ * - Page 2: 1:1 Assembly, Pinout & 20-Jumper Workbench Map (same 1:1 scale so boards sit directly on the printed sheet)
  */
 
 import {
@@ -201,13 +201,15 @@ function renderTonerBoardPdfOps(
     ops.push('1 1 1 rg', `${pdfCirclePath(cx, cy, mh.drillMm / 2)}\nf`);
   }
 
-  // Copper-side signature (only when non-empty; Rev 8.3 uses the heavy vector KOSKY cartouche!)
+  // Copper-side signature (mirrored horizontally on toner sheet so it reads normal on etched copper!)
   if (signature.text.trim().length > 0) {
+    const cx = offsetX + signature.xMm;
+    const cy = offsetY + signature.yMm;
+    const fontSizePt = signature.fontSizeMm * MM_TO_PT;
+    const estWidthMm = signature.text.length * signature.fontSizeMm * 0.6;
+    const startX = cx + estWidthMm / 2;
     ops.push(
-      pdfTextCmd(signature.text, offsetX + signature.xMm, offsetY + signature.yMm, signature.fontSizeMm, {
-        bold: true,
-        align: 'center',
-      })
+      `0 0 0 rg\nBT /F1 ${fmt(fontSizePt)} Tf -1 0 0 1 ${px(startX)} ${py(cy)} Tm ${encodePdfWinAnsi(signature.text)} Tj ET`
     );
   }
 
@@ -266,16 +268,16 @@ function buildPage1TonerPhotolithStream(): string {
       { bold: true }
     ),
     pdfTextCmd(
-      'IMPRIMIR EM 100% (TAMANHO REAL / SEM AJUSTE) EM PAPEL COUCHE A LASER · TEXTO LEGIVEL = ESPELHAMENTO CORRETO!',
+      'IMPRIMIR EM 100% (SEM ESPELHAR NA IMPRESSORA) EM PAPEL COUCHE A LASER · KOSKY INVERTIDO NO PAPEL = LEGIVEL NO COBRE!',
       hdrX,
       15.8,
-      2.15
+      1.95
     ),
     pdfTextCmd(
-      `PLACA MAE 200x150mm (TRILHAS 0.85-2.80mm FENOLITE · ${jumperCount} JMP) + FILHA 76x38mm (1.60-2.80mm · 0 JMP)`,
+      `PLACA MAE 200x150mm (SINAL 0.90/0.75 · PWR 1.20 · GND 1.30mm · FOLGA >=0.45mm · ${jumperCount} JMP) + FILHA 76x38mm (0.90/1.30mm · 0 JMP)`,
       hdrX,
       20.0,
-      1.95,
+      1.85,
       { bold: true }
     )
   );
@@ -509,24 +511,24 @@ function buildPage2AssemblyGuideStream(): string {
     ops.push(pdfTextCmd(lbl, ox + 58.24 + idx * 2.54, mainY + 9.0, 0.95, { bold: true, align: 'center' }));
   });
 
-  // J_EXP JST-XH 3P (real 10x5.8mm wafer @ y=8.2..14.0mm, clear of JMP23!)
-  ops.push('0.8 0.35 0.0 RG', `${pm(0.35)} w`, pdfRectCmd(ox + 138.0, mainY + 8.2, 10.0, 5.8, 'S'));
-  ops.push(pdfRectCmd(ox + 140.3, mainY + 8.2, 5.4, 0.9, 'S'));
+  // J_EXP JST-XH 3P (real 10x5.8mm wafer @ y=10.2..16.0mm, 1.40mm clear of JMP20!)
+  ops.push('0.8 0.35 0.0 RG', `${pm(0.35)} w`, pdfRectCmd(ox + 138.0, mainY + 10.2, 10.0, 5.8, 'S'));
+  ops.push(pdfRectCmd(ox + 140.3, mainY + 10.2, 5.4, 0.9, 'S'));
   ops.push(
-    pdfTextCmd('EXP XH (A14)', ox + 143.0, mainY + 15.6, 1.05, { bold: true, align: 'center', rgb: [0.75, 0.3, 0.0] }),
-    pdfTextCmd('T', ox + 140.46, mainY + 10.1, 1.05, { bold: true, align: 'center' }),
-    pdfTextCmd('R', ox + 143.0, mainY + 10.1, 1.05, { bold: true, align: 'center' }),
-    pdfTextCmd('S', ox + 145.54, mainY + 10.1, 1.05, { bold: true, align: 'center' })
+    pdfTextCmd('EXP XH (A14)', ox + 143.0, mainY + 17.6, 1.05, { bold: true, align: 'center', rgb: [0.75, 0.3, 0.0] }),
+    pdfTextCmd('T', ox + 140.46, mainY + 12.1, 1.05, { bold: true, align: 'center' }),
+    pdfTextCmd('R', ox + 143.0, mainY + 12.1, 1.05, { bold: true, align: 'center' }),
+    pdfTextCmd('S', ox + 145.54, mainY + 12.1, 1.05, { bold: true, align: 'center' })
   );
 
-  // J_SUS JST-XH 3P (real 10x5.8mm wafer @ y=8.2..14.0mm)
-  ops.push('0.8 0.35 0.0 RG', `${pm(0.35)} w`, pdfRectCmd(ox + 154.0, mainY + 8.2, 10.0, 5.8, 'S'));
-  ops.push(pdfRectCmd(ox + 156.3, mainY + 8.2, 5.4, 0.9, 'S'));
+  // J_SUS JST-XH 3P (real 10x5.8mm wafer @ y=10.2..16.0mm)
+  ops.push('0.8 0.35 0.0 RG', `${pm(0.35)} w`, pdfRectCmd(ox + 154.0, mainY + 10.2, 10.0, 5.8, 'S'));
+  ops.push(pdfRectCmd(ox + 156.3, mainY + 10.2, 5.4, 0.9, 'S'));
   ops.push(
-    pdfTextCmd('SUS XH (D33)', ox + 159.0, mainY + 15.6, 1.05, { bold: true, align: 'center', rgb: [0.75, 0.3, 0.0] }),
-    pdfTextCmd('T', ox + 156.46, mainY + 10.1, 1.05, { bold: true, align: 'center' }),
-    pdfTextCmd('R', ox + 159.0, mainY + 10.1, 1.05, { bold: true, align: 'center' }),
-    pdfTextCmd('S', ox + 161.54, mainY + 10.1, 1.05, { bold: true, align: 'center' })
+    pdfTextCmd('SUS XH (D33)', ox + 159.0, mainY + 17.6, 1.05, { bold: true, align: 'center', rgb: [0.75, 0.3, 0.0] }),
+    pdfTextCmd('T', ox + 156.46, mainY + 12.1, 1.05, { bold: true, align: 'center' }),
+    pdfTextCmd('R', ox + 159.0, mainY + 12.1, 1.05, { bold: true, align: 'center' }),
+    pdfTextCmd('S', ox + 161.54, mainY + 12.1, 1.05, { bold: true, align: 'center' })
   );
 
   // 8× EC11 Rotary Encoders
@@ -590,7 +592,7 @@ function buildPage2AssemblyGuideStream(): string {
 
     if (isVertical) {
       labelY = (y1 + y2) / 2 + 0.5;
-      if (jmp.id === 'JMP1' || jmp.id === 'JMP14' || jmp.id === 'JMP17') {
+      if (jmp.id === 'JMP1' || jmp.id === 'JMP11' || jmp.id === 'JMP14') {
         labelX = x1 - 1.6;
         align = 'right';
       } else {

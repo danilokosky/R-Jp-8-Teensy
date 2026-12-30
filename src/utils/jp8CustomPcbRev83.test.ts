@@ -69,12 +69,37 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
     assert.equal(REV83_PCB_SPEC.heightMm, 150.0);
     assert.equal(REV83_PCB_VIAS.length, 0);
     assert.equal(drc.totalJumpers, REV83_JUMPERS.length);
-    assert.equal(drc.totalJumpers, 23);
+    assert.equal(drc.totalJumpers, 20);
     assert.equal(drc.passed, true);
 
+    // Verify ZERO wire-over-wire jumper crossings & ZERO jumpers crushed under Teensy headers or J_EXP/J_SUS wafers!
+    const ccw = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
+      (cy - ay) * (bx - ax) - (by - ay) * (cx - ax);
+    for (let i = 0; i < REV83_JUMPERS.length; i++) {
+      const a = REV83_JUMPERS[i];
+      for (let j = i + 1; j < REV83_JUMPERS.length; j++) {
+        const b = REV83_JUMPERS[j];
+        const d1 = ccw(a.x1Mm, a.y1Mm, a.x2Mm, a.y2Mm, b.x1Mm, b.y1Mm);
+        const d2 = ccw(a.x1Mm, a.y1Mm, a.x2Mm, a.y2Mm, b.x2Mm, b.y2Mm);
+        const d3 = ccw(b.x1Mm, b.y1Mm, b.x2Mm, b.y2Mm, a.x1Mm, a.y1Mm);
+        const d4 = ccw(b.x1Mm, b.y1Mm, b.x2Mm, b.y2Mm, a.x2Mm, a.y2Mm);
+        const crosses =
+          ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+        assert.equal(crosses, false, `Jumper ${a.id} crosses ${b.id} on top side`);
+      }
+      // Verify no jumper pad falls inside Teensy 4.1 footprint (69.2..130.7, y=29.76..48.0)
+      for (const [x, y] of [
+        [a.x1Mm, a.y1Mm],
+        [a.x2Mm, a.y2Mm],
+      ]) {
+        const underTeensy = x >= 69.2 && x <= 130.7 && y >= 29.76 && y <= 48.0;
+        assert.equal(underTeensy, false, `Jumper ${a.id} pad (${x}, ${y}) is crushed under Teensy 4.1 header!`);
+      }
+    }
+
     for (const tr of REV83_PCB_TRACES) {
-      assert.equal(tr.layer, 'B.Cu', `Rev 8.3 trace ${tr.id} must be on B.Cu only`);
-      assert.ok(tr.widthMm >= 0.85, `Rev 8.3 trace ${tr.id} width ${tr.widthMm}mm is below 0.85mm phenolic etching minimum`);
+      assert.equal(tr.layer, 'B.Cu', `Rev 8.4 trace ${tr.id} must be on B.Cu only`);
+      assert.ok(tr.widthMm >= 0.75, `Rev 8.4 trace ${tr.id} width ${tr.widthMm}mm is below 0.75mm architectural minimum`);
     }
 
     const pads = buildRev83PcbPads();
@@ -83,7 +108,7 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
     }
   });
 
-  it('enforces maximized phenolic / ferric-chloride widths (0.85-2.80mm main, 1.60-2.80mm subboard) and >= 0.40mm edge clearance everywhere', () => {
+  it('enforces bold coherent widths (0.90/0.75/1.20/1.30mm main, 0.90/1.30mm subboard), zero truncated stutters, clean pad exits, and concentric 45° miters', () => {
     const segSegDist = (
       x1: number,
       y1: number,
@@ -118,7 +143,9 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
       minTraceMm: number,
       minPowerMm: number,
       minPadMm: number,
-      minClearanceMm: number
+      minTraceToTraceMm: number,
+      minTraceToPadMm: number,
+      minPadToPadMm: number
     ) => {
       for (const tr of traces) {
         assert.ok(tr.widthMm >= minTraceMm, `${boardName} trace ${tr.id} (${tr.widthMm}mm) < ${minTraceMm}mm`);
@@ -151,8 +178,8 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
                 b.widthMm / 2;
               if (gap < worstTT) worstTT = gap;
               assert.ok(
-                gap >= minClearanceMm - 1e-6,
-                `${boardName} trace-to-trace clearance ${a.id} <-> ${b.id} is ${gap.toFixed(3)}mm (< ${minClearanceMm}mm)`
+                gap >= minTraceToTraceMm - 1e-6,
+                `${boardName} trace-to-trace clearance ${a.id} <-> ${b.id} is ${gap.toFixed(3)}mm (< ${minTraceToTraceMm}mm)`
               );
             }
           }
@@ -168,8 +195,8 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
               p.padDiameterMm / 2;
             if (gap < worstTP) worstTP = gap;
             assert.ok(
-              gap >= minClearanceMm - 1e-6,
-              `${boardName} trace-to-pad clearance ${a.id} <-> ${p.id} is ${gap.toFixed(3)}mm (< ${minClearanceMm}mm)`
+              gap >= minTraceToPadMm - 1e-6,
+              `${boardName} trace-to-pad clearance ${a.id} <-> ${p.id} is ${gap.toFixed(3)}mm (< ${minTraceToPadMm}mm)`
             );
           }
         }
@@ -183,42 +210,118 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
           const gap = Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) - a.padDiameterMm / 2 - b.padDiameterMm / 2;
           if (gap < worstPP) worstPP = gap;
           assert.ok(
-            gap >= minClearanceMm - 1e-6,
-            `${boardName} pad-to-pad clearance ${a.id} <-> ${b.id} is ${gap.toFixed(3)}mm (< ${minClearanceMm}mm)`
+            gap >= minPadToPadMm - 1e-6,
+            `${boardName} pad-to-pad clearance ${a.id} <-> ${b.id} is ${gap.toFixed(3)}mm (< ${minPadToPadMm}mm)`
           );
         }
       }
 
-      assert.ok(worstTT >= minClearanceMm - 1e-6);
-      assert.ok(worstTP >= minClearanceMm - 1e-6);
-      assert.ok(worstPP >= minClearanceMm - 1e-6);
+      assert.ok(worstTT >= minTraceToTraceMm - 1e-6);
+      assert.ok(worstTP >= minTraceToPadMm - 1e-6);
+      assert.ok(worstPP >= minPadToPadMm - 1e-6);
     };
 
-    verifyBoardClearance('Rev 8.3 Mainboard', buildRev83PcbPads(), REV83_PCB_TRACES, 0.85, 1.25, 1.95, 0.4);
-    verifyBoardClearance('Button Daughterboard', buildButtonSubboardPads(), BUTTON_SUBBOARD_TRACES, 1.6, 2.0, 2.0, 0.5);
+    verifyBoardClearance('Rev 8.4 Mainboard', buildRev83PcbPads(), REV83_PCB_TRACES, 0.75, 1.2, 1.95, 0.5, 0.45, 0.44);
+    verifyBoardClearance('Button Daughterboard', buildButtonSubboardPads(), BUTTON_SUBBOARD_TRACES, 0.9, 1.3, 2.0, 0.6, 0.49, 0.5);
 
-    // Verify aggressive corridor copper utilization (not subtle 0.9mm tracks!)
-    const rev83AvgWidth =
-      REV83_PCB_TRACES.reduce((sum, tr) => sum + tr.widthMm, 0) / REV83_PCB_TRACES.length;
+    // Verify clean architectural width classes (dense corridor 0.75, standard signal 0.90, power 1.20, GND 1.30)
+    const mainWidths = [...new Set(REV83_PCB_TRACES.map((t) => t.widthMm))].sort((a, b) => a - b);
+    assert.deepEqual(mainWidths, [0.75, 0.9, 1.2, 1.3], `Mainboard must use coherent classes [0.75, 0.9, 1.2, 1.3], got ${mainWidths}`);
+    const subWidths = [...new Set(BUTTON_SUBBOARD_TRACES.map((t) => t.widthMm))].sort((a, b) => a - b);
+    assert.deepEqual(subWidths, [0.9, 1.3], `Daughterboard must use ONLY 2 bold classes [0.9, 1.3], got ${subWidths}`);
+
+    // Verify ZERO truncated jog stutters (< 1.80mm orthogonal shelf sandwiched between two 45° diagonals)
+    // and ZERO crooked pad exits (orthogonal stem < padRadius + 0.30mm before turning 45°) on BOTH boards!
+    const verifyCleanMiters = (
+      boardName: string,
+      pads: ReturnType<typeof buildRev83PcbPads>,
+      traces: typeof REV83_PCB_TRACES,
+      directDiagPadExceptions: ReadonlySet<string> = new Set()
+    ) => {
+      const isOrtho = (dx: number, dy: number) => Math.abs(dx) < 0.02 || Math.abs(dy) < 0.02;
+      const isDiag = (dx: number, dy: number) => Math.abs(dx) > 0.05 && Math.abs(dy) > 0.05;
+      const stutters: string[] = [];
+      const crookedExits: string[] = [];
+
+      for (const tr of traces) {
+        const segs = [];
+        for (let i = 0; i < tr.points.length - 1; i++) {
+          const a = tr.points[i];
+          const b = tr.points[i + 1];
+          const dx = b.xMm - a.xMm;
+          const dy = b.yMm - a.yMm;
+          const len = Math.hypot(dx, dy);
+          if (len > 1e-4) segs.push({ a, b, dx, dy, len });
+        }
+        for (let i = 1; i < segs.length - 1; i++) {
+          const prev = segs[i - 1];
+          const cur = segs[i];
+          const next = segs[i + 1];
+          if (isDiag(prev.dx, prev.dy) && isOrtho(cur.dx, cur.dy) && isDiag(next.dx, next.dy) && cur.len < 1.8 - 1e-3) {
+            stutters.push(`${tr.id} seg#${i} len=${cur.len.toFixed(2)}mm`);
+          }
+        }
+        if (segs.length >= 2 && !directDiagPadExceptions.has(tr.id)) {
+          for (const [endSeg, adjSeg, endPt] of [
+            [segs[0], segs[1], segs[0].a],
+            [segs[segs.length - 1], segs[segs.length - 2], segs[segs.length - 1].b],
+          ] as const) {
+            if (isOrtho(endSeg.dx, endSeg.dy) && isDiag(adjSeg.dx, adjSeg.dy)) {
+              const pad = pads.find((p) => Math.hypot(p.xMm - endPt.xMm, p.yMm - endPt.yMm) < 0.15);
+              if (pad && endSeg.len < pad.padDiameterMm / 2 + 0.3 - 1e-3) {
+                crookedExits.push(`${tr.id} @ ${pad.id} stem=${endSeg.len.toFixed(2)}mm (< ${(pad.padDiameterMm / 2 + 0.3).toFixed(2)}mm)`);
+              }
+            }
+          }
+        }
+      }
+      assert.equal(stutters.length, 0, `${boardName} has truncated miter stutters: ${stutters.join('; ')}`);
+      assert.equal(crookedExits.length, 0, `${boardName} has crooked pad exits: ${crookedExits.join('; ')}`);
+    };
+
+    verifyCleanMiters('Rev 8.4 Mainboard', buildRev83PcbPads(), REV83_PCB_TRACES, new Set(['R83_TR_MIDI_TIP']));
+    verifyCleanMiters('Button Daughterboard', buildButtonSubboardPads(), BUTTON_SUBBOARD_TRACES);
+
+    // Verify concentric 45° miter progression on nested parallel buses (outer bevel strictly larger than inner bevel!)
+    const getDiagLegInRegion = (
+      traces: typeof REV83_PCB_TRACES,
+      id: string,
+      predicate: (x: number, y: number) => boolean
+    ) => {
+      const tr = traces.find((t) => t.id === id);
+      assert.ok(tr, `Missing trace ${id}`);
+      let maxLeg = 0;
+      for (let i = 0; i < tr.points.length - 1; i++) {
+        const a = tr.points[i];
+        const b = tr.points[i + 1];
+        const dx = Math.abs(b.xMm - a.xMm);
+        const dy = Math.abs(b.yMm - a.yMm);
+        const mx = (a.xMm + b.xMm) / 2;
+        const my = (a.yMm + b.yMm) / 2;
+        if (dx > 0.1 && dy > 0.1 && Math.abs(dx - dy) < 0.05 && predicate(mx, my)) {
+          if (dx > maxLeg) maxLeg = dx;
+        }
+      }
+      return maxLeg;
+    };
+
+    const br = (x: number, y: number) => x > 170 && y > 125;
     assert.ok(
-      rev83AvgWidth >= 1.55,
-      `Expected Rev 8.3 mean trace width >= 1.55mm for heavy phenolic copper coverage, got ${rev83AvgWidth.toFixed(2)}mm`
+      getDiagLegInRegion(REV83_PCB_TRACES, 'R83_TR_GND_BOTTOM_PERIMETER', br) >
+        getDiagLegInRegion(REV83_PCB_TRACES, 'R83_TR_ENC5_SW', br) &&
+        getDiagLegInRegion(REV83_PCB_TRACES, 'R83_TR_ENC5_SW', br) >
+          getDiagLegInRegion(REV83_PCB_TRACES, 'R83_TR_ENC6_SW', br) &&
+        getDiagLegInRegion(REV83_PCB_TRACES, 'R83_TR_ENC6_SW', br) >
+          getDiagLegInRegion(REV83_PCB_TRACES, 'R83_TR_ENC7_SW', br) &&
+        getDiagLegInRegion(REV83_PCB_TRACES, 'R83_TR_ENC7_SW', br) >
+          getDiagLegInRegion(REV83_PCB_TRACES, 'R83_TR_ENC8_SW', br),
+      'Outer GND perimeter rail & ENC5_SW..ENC8_SW bottom-right bus must form one concentric 45° miter family'
     );
-    const subAvgWidth =
-      BUTTON_SUBBOARD_TRACES.reduce((sum, tr) => sum + tr.widthMm, 0) / BUTTON_SUBBOARD_TRACES.length;
     assert.ok(
-      subAvgWidth >= 2.0,
-      `Expected Button Daughterboard mean trace width >= 2.00mm, got ${subAvgWidth.toFixed(2)}mm`
+      getDiagLegInRegion(BUTTON_SUBBOARD_TRACES, 'SUB_TR_SW6_GPB3', () => true) > 2.0 &&
+        getDiagLegInRegion(BUTTON_SUBBOARD_TRACES, 'SUB_TR_SW3_GPB4', () => true) > 2.0,
+      'Daughterboard outer parallel button turns (SW6 & SW3) must sweep with bold concentric 45° miters (> 2.0 mm)'
     );
-    for (const spineId of [
-      'R83_TR_GND_LEFT_ENC_SPINE',
-      'R83_TR_GND_RIGHT_ENC_SPINE',
-      'R83_TR_GND_TOP_PERIMETER',
-      'R83_TR_GND_BOTTOM_PERIMETER',
-    ]) {
-      const tr = REV83_PCB_TRACES.find((t) => t.id === spineId);
-      assert.ok(tr && tr.widthMm >= 2.0, `Expected ${spineId} >= 2.00mm, got ${tr?.widthMm}mm`);
-    }
   });
 
   it('achieves 100% copper-touching net connectivity across all active nets (including T-junctions and jumper bridges)', () => {
@@ -377,6 +480,17 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
       const padC = byId(`${enc.refDes}_C`);
       const padSw1 = byId(`${enc.refDes}_SW1`);
       const padSw2 = byId(`${enc.refDes}_SW2`);
+      const padTabT = byId(`${enc.refDes}_TAB_T`);
+      const padTabB = byId(`${enc.refDes}_TAB_B`);
+
+      for (const pinPad of [padA, padB, padC, padSw1, padSw2]) {
+        assert.equal(pinPad.drillMm, 1.05, `${pinPad.id} must use 1.05mm drill for flat EC11 pins`);
+        assert.equal(pinPad.padDiameterMm, 1.95, `${pinPad.id} must use 1.95mm pad`);
+      }
+      for (const tabPad of [padTabT, padTabB]) {
+        assert.equal(tabPad.drillMm, 2.4, `${tabPad.id} must use 2.40mm drill for bent snap-in EC11 tabs`);
+        assert.equal(tabPad.padDiameterMm, 3.8, `${tabPad.id} must use 3.80mm pad (0.70mm annular ring)`);
+      }
 
       assert.equal(padC.netId, 'GND');
       assert.equal(padSw1.netId, 'GND');
@@ -424,11 +538,19 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
     // Protruding rear-edge connectors sit flush near y = 0 mm so barrels/shells clear the enclosure wall
     assert.equal(byComp('J_USBC').yMm, 0.0, 'J_USBC (6P BOB-15100) must sit at yMm === 0.0');
     assert.equal(byComp('U3').yMm, 0.5, 'U3 (32x17mm GY-PCM5102A) must sit at yMm === 0.5 so P2 barrel protrudes ~2.4mm');
-    // Internal JST-XH 3-pin cable wafers (real B3B-XH-A 10.0x5.8mm) sit at yMm === 8.2, cleanly clear of JMP23 (y=2.50..7.80)
-    for (const ref of ['J_MIDI', 'J_EXP', 'J_SUS'] as const) {
-      assert.equal(byComp(ref).yMm, 8.2, `Rear JST-XH header ${ref} must sit at yMm === 8.2`);
+    // Internal JST-XH 3-pin cable wafers: J_MIDI @ y=8.2, J_EXP & J_SUS @ y=10.2 (1.40mm air gap below JMP20_B @ y=7.8!)
+    assert.equal(byComp('J_MIDI').yMm, 8.2, 'Rear JST-XH J_MIDI must sit at yMm === 8.2');
+    assert.equal(byComp('J_MIDI').heightMm, 5.8, 'Rear JST-XH J_MIDI must have real 5.8mm depth');
+    for (const ref of ['J_EXP', 'J_SUS'] as const) {
+      assert.equal(byComp(ref).yMm, 10.2, `Rear JST-XH header ${ref} must sit at yMm === 10.2 (clear of JMP20_B)`);
       assert.equal(byComp(ref).heightMm, 5.8, `Rear JST-XH header ${ref} must have real 5.8mm depth`);
     }
+    const jmp20 = REV83_JUMPERS.find((j) => j.id === 'JMP20');
+    assert.ok(jmp20, 'Missing JMP20');
+    assert.ok(
+      byComp('J_EXP').yMm - (jmp20.y2Mm + 1.0) >= 1.3,
+      `J_EXP wafer (${byComp('J_EXP').yMm}mm) must clear JMP20_B pad bottom (${jmp20.y2Mm + 1.0}mm) by >= 1.3mm`
+    );
 
     const pads = buildRev83PcbPads();
     const byId = (id: string) => {
@@ -483,7 +605,7 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
       assert.equal(Number((p1.xMm - p0.xMm).toFixed(2)), 2.54, `${ref} pin 1-2 pitch must be 2.54 mm`);
       assert.equal(Number((p2.xMm - p1.xMm).toFixed(2)), 2.54, `${ref} pin 2-3 pitch must be 2.54 mm`);
       for (const p of [p0, p1, p2]) {
-        assert.equal(p.drillMm, 1.0, `${p.id} drill must be 1.0 mm for JST-XH 2.54mm pin`);
+        assert.equal(p.drillMm, 1.05, `${p.id} drill must be unified 1.05 mm for 2.54mm JST-XH/header pin`);
         assert.equal(p.padDiameterMm, 2.1, `${p.id} pad diameter must be 2.1 mm`);
       }
     }
@@ -537,8 +659,8 @@ describe('JP-8 Single-Sided Toner-Transfer PCB Engine (Rev 8.4 — 8x EC11 + 6P 
     assert.ok(kicadMain.startsWith('(kicad_pcb (version 20221018)'));
     assert.ok(kicadMain.includes('(gr_rect (start 0 0) (end 200 150)'));
     assert.ok(kicadMain.includes('(layer "B.Cu")'));
-    assert.ok(kicadMain.includes('(width 1.1)'));
-    assert.ok(kicadMain.includes('(width 1.05)'));
+    assert.ok(kicadMain.includes('(width 1.3)'));
+    assert.ok(kicadMain.includes('(width 0.9)'));
     assert.ok(!kicadMain.includes('(layer "F.Cu")'));
     assert.ok(kicadMain.includes('rev8_4'));
 

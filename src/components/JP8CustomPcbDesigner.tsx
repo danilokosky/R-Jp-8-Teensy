@@ -970,7 +970,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                     </g>
                   )}
 
-                  {/* Daughterboard Pads (42 DIY Pads >= 1.90mm) */}
+                  {/* Daughterboard Pads (74 DIY Pads: 64 dual-footprint switch pads + 10 header pads) */}
                   <g>
                     {subPads.map((p) => {
                       const isNetActive = activeNetId === p.netId;
@@ -1671,7 +1671,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                             )}
                           </g>
 
-                          {/* J_EXP: Real 10.0x5.8mm Polarized JST-XH 3-Pin Wafer (138.0..148.0, y=8.2..14.0 — clear of JMP23!) */}
+                          {/* J_EXP: Real 10.0x5.8mm Polarized JST-XH 3-Pin Wafer (138.0..148.0, y=10.2..16.0 — 1.40mm clear of JMP20!) */}
                           <g
                             className="cursor-pointer"
                             onClick={() => {
@@ -1682,7 +1682,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                           >
                             <rect
                               x="138.0"
-                              y="8.2"
+                              y="10.2"
                               width="10.0"
                               height="5.8"
                               rx="0.5"
@@ -1690,13 +1690,13 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               stroke={selectedComponentRef === 'J_EXP' ? '#F59E0B' : '#F8FAFC'}
                               strokeWidth={selectedComponentRef === 'J_EXP' ? '0.65' : '0.45'}
                             />
-                            <rect x="140.3" y="8.2" width="5.4" height="0.95" fill="#F8FAFC" />
-                            <rect x="138.6" y="8.8" width="8.8" height="4.6" rx="0.25" fill="none" stroke="#FB923C" strokeWidth="0.2" strokeDasharray="0.9,0.5" />
+                            <rect x="140.3" y="10.2" width="5.4" height="0.95" fill="#F8FAFC" />
+                            <rect x="138.6" y="10.8" width="8.8" height="4.6" rx="0.25" fill="none" stroke="#FB923C" strokeWidth="0.2" strokeDasharray="0.9,0.5" />
                             {showSilkscreen && (
                               <g fontFamily="monospace" textAnchor="middle">
                                 <text
                                   x="143.0"
-                                  y="15.8"
+                                  y="17.8"
                                   fontSize="1.05"
                                   fontWeight="bold"
                                   fill="#FDBA74"
@@ -1709,7 +1709,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                                   { x: 143.0, lbl: 'R', fill: '#FB7185' },
                                   { x: 145.54, lbl: 'S', fill: '#7DD3FC' },
                                 ].map((p) => (
-                                  <text key={`jexp-${p.lbl}`} x={p.x} y="10.25" fontSize="1.05" fontWeight="bold" fill={p.fill}>
+                                  <text key={`jexp-${p.lbl}`} x={p.x} y="12.25" fontSize="1.05" fontWeight="bold" fill={p.fill}>
                                     {p.lbl}
                                   </text>
                                 ))}
@@ -1717,7 +1717,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                             )}
                           </g>
 
-                          {/* J_SUS: Real 10.0x5.8mm Polarized JST-XH 3-Pin Wafer (154.0..164.0, y=8.2..14.0) */}
+                          {/* J_SUS: Real 10.0x5.8mm Polarized JST-XH 3-Pin Wafer (154.0..164.0, y=10.2..16.0) */}
                           <g
                             className="cursor-pointer"
                             onClick={() => {
@@ -1728,7 +1728,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                           >
                             <rect
                               x="154.0"
-                              y="8.2"
+                              y="10.2"
                               width="10.0"
                               height="5.8"
                               rx="0.5"
@@ -1736,13 +1736,13 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                               stroke={selectedComponentRef === 'J_SUS' ? '#F59E0B' : '#F8FAFC'}
                               strokeWidth={selectedComponentRef === 'J_SUS' ? '0.65' : '0.45'}
                             />
-                            <rect x="156.3" y="8.2" width="5.4" height="0.95" fill="#F8FAFC" />
-                            <rect x="154.6" y="8.8" width="8.8" height="4.6" rx="0.25" fill="none" stroke="#FB923C" strokeWidth="0.2" strokeDasharray="0.9,0.5" />
+                            <rect x="156.3" y="10.2" width="5.4" height="0.95" fill="#F8FAFC" />
+                            <rect x="154.6" y="10.8" width="8.8" height="4.6" rx="0.25" fill="none" stroke="#FB923C" strokeWidth="0.2" strokeDasharray="0.9,0.5" />
                             {showSilkscreen && (
                               <g fontFamily="monospace" textAnchor="middle">
                                 <text
                                   x="159.0"
-                                  y="15.8"
+                                  y="17.8"
                                   fontSize="1.05"
                                   fontWeight="bold"
                                   fill="#FDBA74"
@@ -1755,7 +1755,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
                                   { x: 159.0, lbl: 'R', fill: '#64748B' },
                                   { x: 161.54, lbl: 'S', fill: '#7DD3FC' },
                                 ].map((p) => (
-                                  <text key={`jsus-${p.lbl}`} x={p.x} y="10.25" fontSize="1.05" fontWeight="bold" fill={p.fill}>
+                                  <text key={`jsus-${p.lbl}`} x={p.x} y="12.25" fontSize="1.05" fontWeight="bold" fill={p.fill}>
                                     {p.lbl}
                                   </text>
                                 ))}
@@ -2710,7 +2710,7 @@ export const JP8CustomPcbDesigner: React.FC = () => {
               <div className="p-2 rounded bg-slate-900 border border-slate-800">
                 <div className="text-[10px] text-slate-400">Trilhas (Min–Máx)</div>
                 <div className="text-slate-100 font-semibold">
-                  {isSubboard ? '1.60–2.80 mm' : '0.85–2.80 mm'}
+                  {isSubboard ? '0.90 / 1.30 mm' : '0.75–1.30 mm'}
                 </div>
               </div>
               <div className="p-2 rounded bg-slate-900 border border-slate-800">
